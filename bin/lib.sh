@@ -485,6 +485,8 @@ orchestrator_endpoint_warning() {
 # (bin/init writes it as HUB_METHOD_REF); method_repo is where bin/method fetches it (AGENT_METHOD_REPO: tests' fixture)
 method_pin() { echo v2.1.0; }
 method_repo() { echo "${AGENT_METHOD_REPO:-https://github.com/better-ade/ade-method}"; }
+# the template (ade-brain) a hub takes its releases from (story U1, ADR 0008); .ade/template.json's repo wins in bin/update
+template_repo() { echo "${AGENT_TEMPLATE_REPO:-https://github.com/better-ade/ade-brain}"; }
 # the keys only the committed hub.conf sets (never the environment, never .local/hub.conf)
 hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_PASTE_GUARD $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
 # hub.conf (written by bin/init): who this agent is and what it can reach. Names and locations only, never secrets.
@@ -493,6 +495,7 @@ hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER H
 unset HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_PASTE_GUARD
 for _v in $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); do unset "$_v"; done; unset _v   # role tables and browser profile switches too
 unset HUB_ADE_INSTALL   # story T1: the ade install switch comes from hub.conf / .local/hub.conf only
+unset HUB_UPDATE   # story U1: auto|ask|off comes from hub.conf / .local/hub.conf only
 unset HUB_USER   # story L1: <user> comes from hub.conf or the system user, never the environment
 [ -f "$(hub_root)/hub.conf" ] && . "$(hub_root)/hub.conf"
 # .local/hub.conf (story I1, .ade/context/per-machine.md): this machine's values (HUB_CLAUDE, HUB_CLAUDE_CONFIG_DIR,

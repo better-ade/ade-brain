@@ -1,0 +1,42 @@
+# templates/owned-paths: the files a template release may change in a hub (story U1, ADR 0008,
+# .ade/context/template-updates.md). One rule per line: <kind> <glob> [<source in the release>].
+#   copied    the release's file, merged three ways with the owner's edits
+#   rendered  the release's template (the source) filled with the hub's values, merged three ways
+#   settings  JSON merged: the release's hooks and permission entries replace the old release's; the owner's stay
+#   exclude   never the update's (the owner's, or pinned elsewhere); an exclude wins over every other line
+# Globs: * is any run of characters but /, ** any run including /, {{SLUG}} the hub's persona. hub.conf, .local/,
+# journal/, memory/ and STATE.md files are the owner's whatever this list says (bin/update.py). A tracked template
+# file must match a line here (tests/test_update.sh checks).
+copied bin/**
+copied templates/**
+copied tests/**
+copied .ade/rules.md
+copied .githooks/**
+copied _bmad/**
+copied launchd/**
+copied personas/**
+rendered CLAUDE.md templates/hub/CLAUDE.md
+rendered README.md templates/hub/README.md
+rendered ACCESS.md templates/hub/ACCESS.md
+rendered .claude/agents/{{SLUG}}.md templates/hub/persona-agent.md
+settings .claude/settings.json .claude/settings.json
+settings projects/*/.claude/settings.json templates/folder-settings.json
+settings ops/*/.claude/settings.json templates/folder-settings.json
+exclude _bmad/config.toml
+exclude .claude/skills/**
+exclude .ade/context/**
+exclude .ade/knowledge/**
+exclude .ade/session.md
+exclude .ade/method-version
+exclude .ade/commit-template.txt
+exclude .ade/template.json
+exclude .github/**
+exclude docs/**
+exclude journal/**
+exclude memory/**
+exclude .gitignore
+exclude .gitattributes
+exclude .bigfiles-allow
+exclude CHANGELOG.md
+exclude VERSION
+exclude LICENSE

@@ -49,6 +49,8 @@ make_hub() {
   export AGENT_AUTO_SYNC=0 AGENT_SYNC_LOG="$(mktemp -d)/sync.log" AGENT_SYNC_LOCK="$(mktemp -d)/sync.lock"
   # tests never run ade's real installer (story T1): off unless a test turns it on, and a dead local address if one does
   export AGENT_ADE_INSTALL=off ADE_CLI_INSTALL_URL="file:///nonexistent/ade-install.sh"
+  # nor ask ade-brain for its releases (story U1): bin/update's notice and --nightly see a dead local repo and no ade cache
+  export AGENT_TEMPLATE_REPO="/nonexistent/ade-brain" AGENT_ADE_LATEST="/nonexistent/ade-brain.latest"
 }
 # ade_sandbox (story T1): a temp HOME, a PATH without any ade, and a fake ade installer at ADE_CLI_INSTALL_URL. The
 # installer logs each run to $ADE_FAKE_RUNS, waits (at most 10 s) for $ADE_FAKE_RELEASE, then fails with

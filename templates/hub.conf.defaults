@@ -1,0 +1,10 @@
+# story S1: a focus session checks in (STATE.md, then a note to main) every this many minutes of work; 0: off
+HUB_CHECKIN_MINUTES=30
+# bin/keys share --link (story I6): the Onetime Secret instance a sealed keys block goes to as a one-time link (https
+# only; a location, no account)
+HUB_ONETIME_URL=https://us.onetimesecret.com
+# story T1: on installs ade (the ade-cli) when a session starts without it; off: only prints the install command
+HUB_ADE_INSTALL=on
+# story U1 (bin/update): auto: the nightly sync applies a new template release that needs no yes (no clash, checks
+# green, no hook, permission or major change) and tells you; ask: only tells; off: no check
+HUB_UPDATE=auto

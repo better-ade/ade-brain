@@ -469,6 +469,15 @@ A focus session can run Claude Code against DeepSeek instead of Anthropic. The C
   is busy, refused without gitleaks or without the git hooks (`bin/setup`), every commit to push scanned first, one
   rebase retry, never a force push. One line per run in `~/.agent-hub/<name>/logs/sync.log`. Off: `HUB_AUTO_SYNC=0`
   in `hub.conf` (or `bin/init --auto-sync off`), then `bin/schedule install` again.
+- **Template updates** (story U1, ADR 0008): a hub records the ade-brain release it came from in
+  `.ade/template.json`; `bin/update` brings it to the newest release tag. It shows what changes, asks once, merges your
+  edits three ways (only the paths in `templates/owned-paths`; hub.conf, `.local/`, journal, memory and STATE.md are
+  never touched, new hub.conf keys are appended with their defaults), runs the checks in a temporary worktree, commits
+  as you and fast-forwards; a clash or a red check changes nothing. Once a day `bin/sync --auto` runs `bin/update
+  --nightly`: `HUB_UPDATE=auto` (default) applies a release that needs no yes and tells you in the journal and to main,
+  `ask` only tells, `off` does nothing. A clash, a red check, a hook, permission, `.githooks/` or `templates/owned-paths`
+  change and a major release always wait for `bin/update` in a terminal. The session start and the briefing say once a
+  day when a newer release is out. Refused in an agent session (`.ade/context/template-updates.md`).
   `bin/sync --yes` and the session-end commit share the same lock (`~/.agent-hub/<name>/sync.lock`) and wait at least
   `AGENT_LOCK_WAIT` seconds (default 30) for it; `bin/sync --yes` now exits 1 (`another sync is running`) when the lock
   stays busy. `bin/session-end <folder> --since <epoch>` (run by hand or a launcher) logs one line per run to

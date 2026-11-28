@@ -34,6 +34,7 @@ if [ -n "${1:-}" ]; then
 fi
 w="$(orchestrator_endpoint_warning)"; [ -z "$w" ] || echo "WARNING: $w"
 ade_session_line   # story T1: ade's version and `ade help`, or its background install
+[ -x "$H/bin/update" ] && "$H/bin/update" --notice hook 2>/dev/null   # story U1: a newer template release, once a day
 echo "# $(hub_name): every folder ($(utc_today))"
 for f in $(folders); do
   echo; flag=""; [ -n "$(stale_repos "$f")" ] && flag=" (state may be stale: repo commits after STATE.md)"

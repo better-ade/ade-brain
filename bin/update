@@ -1,0 +1,206 @@
+#!/bin/bash
+# bin/update [--full|--nightly]: bring this hub to the newest ade-brain release (story U1, ADR 0008,
+# .ade/context/template-updates.md). Shows what changes, asks once, then applies it in a temporary worktree on branch
+# ade-update/<release>: writes the files (templates/owned-paths: the owner's edits merged three ways), runs the gate
+# (bin/doctor, the tests of every changed script, tests/test_root.sh; --full and --nightly: the whole suite), commits
+# as you and fast-forwards your branch. A clash or a red gate leaves the hub exactly as it was.
+#   --nightly  unattended (bin/sync --auto runs it once a day): HUB_UPDATE=auto applies a release that needs no yes,
+#              ask only tells, off does nothing; it never applies a clash, a red gate, a hook, permission, .githooks/
+#              or templates/owned-paths change, or a major release: those are told once and wait for bin/update.
+#   --notice hook|briefing   one line when a newer release is out, once a day per channel; silent offline or off.
+# Refused in an agent session; without a terminal only --nightly runs.
+# Exit 0 applied, up to date or nothing to do; 1 a clash, a red gate or a failure (nothing changed); 2 refused;
+# 3 (--nightly) a release waits for your yes.
+set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
+usage() { echo "usage: bin/update [--full|--nightly]" >&2; exit 2; }
+MODE=ask; CH=""
+case "${1:-}" in
+  "") ;; --full) MODE=full ;; --nightly) MODE=nightly ;;
+  --notice) MODE=notice; CH="${2:-}"; [ "$CH" = hook ] || [ "$CH" = briefing ] || usage ;;
+  *) usage ;;
+esac
+POL="${HUB_UPDATE:-auto}"; case "$POL" in auto|ask|off) ;; *) POL=ask ;; esac   # an unknown value never applies
+SD="$(state_dir)/update"; TJ="$H/.ade/template.json"
+tj() { python3 -c 'import json, sys
+try: print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))
+except Exception: pass' "$TJ" "$1" 2>/dev/null; }
+ver_ok() { [[ "${1:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+newest() { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1; }
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | newest)" = "$2" ]; }   # older a b: a < b
+R="${AGENT_TEMPLATE_REPO:-$(tj repo)}"; [ -n "$R" ] || R="$(template_repo)"
+CUR="$(tj release)"; ver_ok "$CUR" || CUR=""
+
+# --- the daily notice (the SessionStart hook, the briefing): never fails, never waits long
+if [ "$MODE" = notice ]; then
+  [ "$POL" != off ] && [ -f "$H/hub.conf" ] && [ "${R#-}" = "$R" ] || exit 0
+  mkdir -p "$SD" 2>/dev/null || exit 0; today="$(utc_today)"
+  [ "$(cat "$SD/told.$CH" 2>/dev/null)" = "$today" ] && exit 0
+  latest=""; c="$(cat "$SD/latest" 2>/dev/null)"
+  [ "${c%% *}" = "$today" ] && latest="${c#* }"
+  if [ -z "$latest" ]; then   # ade-cli's daily cache (story A12) when fresh, else the network (5 s at most)
+    A="${AGENT_ADE_LATEST:-$HOME/.config/ade/updates/ade-brain.latest}"
+    [ -f "$A" ] && [ -n "$(find "$A" -mmin -1440 2>/dev/null)" ] && latest="$(tr -d 'v[:space:]' < "$A" | head -c 40)"
+    ver_ok "$latest" || latest="$(GIT_TERMINAL_PROMPT=0 timeout 5 git ls-remote --tags --refs "$R" 'v*' 2>/dev/null |
+      sed -n 's#.*refs/tags/v##p' | newest)"
+    ver_ok "$latest" || exit 0
+    echo "$today $latest" > "$SD/latest" 2>/dev/null
+  fi
+  [ -n "$CUR" ] && older "$CUR" "$latest" || { [ -z "$CUR" ] && [ ! -f "$TJ" ]; } || exit 0
+  hl=""; [ "$(git cat-file -t "refs/ade-template/v$latest" 2>/dev/null)" = tag ] &&
+    hl="$(git for-each-ref --format='%(contents:subject)' "refs/ade-template/v$latest" | head -1 | tr -d '\000-\037' | cut -c1-120)"
+  echo "This hub is on ${CUR:-a release from before template updates}; $latest is out${hl:+ ($hl)}. Run \`bin/update\` (or \`ade hub update\`)."
+  echo "$today" > "$SD/told.$CH" 2>/dev/null; exit 0
+fi
+
+refuse() { echo "update: $*" >&2; exit 2; }
+in_agent_session && refuse "refused in an agent session: run bin/update yourself in a terminal (ADR 0008 item 7)"
+[ "$MODE" = nightly ] || [ -t 0 ] || refuse "no terminal: a scheduled job may run only bin/update --nightly"
+[ "$MODE" = nightly ] && [ "$POL" = off ] && exit 0
+[ -f "$H/hub.conf" ] || refuse "$H has no hub.conf: it is a template, not a hub (update it with git)"
+[ "${R#-}" = "$R" ] || refuse "the template repo '$R' is not a repository"
+BR="$(git symbolic-ref -q --short HEAD)" || refuse "not on a branch (git checkout main first)"
+# one run at a time with bin/sync: the sync lock (bin/sync --auto holds it already when it runs --nightly)
+if [ "${AGENT_SYNC_LOCKED:-}" != 1 ]; then
+  LOCK="$(sync_lock_path)"; W="$(sync_lock_wait)"; [ "$MODE" = nightly ] && W=0
+  sync_lock_take "$LOCK" "$W" || refuse "a sync is running; try again in a minute"
+fi
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/ade-update.XXXXXX")"; WT=""; BRN=""
+cleanup() {
+  [ -n "$WT" ] && { git worktree remove --force "$WT" >/dev/null 2>&1; git worktree prune 2>/dev/null; }
+  [ -n "$BRN" ] && git branch -D "$BRN" >/dev/null 2>&1
+  rm -rf "$TMP"; [ -n "${LOCK:-}" ] && sync_lock_release "$LOCK"; return 0; }
+trap cleanup EXIT; trap 'exit 130' INT TERM HUP
+say() { [ "$MODE" = nightly ] && echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') update: $*" || echo "$*"; }
+# tell <stamp> <text>: the journal and a note to main (Telegram), once per stamp value
+tell() { mkdir -p "$SD" 2>/dev/null; [ "$(cat "$SD/told.$1" 2>/dev/null)" = "$NEW" ] && return 0
+  "$H/bin/journal" hub "$2" >/dev/null 2>&1; "$H/bin/notify" main "$2" >/dev/null 2>&1; echo "$NEW" > "$SD/told.$1"; return 0; }
+
+# --- the releases: the template's v-tags, fetched into refs/ade-template/ of this hub's repo
+GIT_TERMINAL_PROMPT=0 timeout 120 git fetch -q --no-tags --force "$R" '+refs/tags/v*:refs/ade-template/v*' </dev/null 2>"$TMP/fetch.err" ||
+  { echo "update: could not fetch the releases from $R: $(tail -1 "$TMP/fetch.err")" >&2; exit 1; }
+TAGS="$(git for-each-ref --format='%(refname:strip=2)' refs/ade-template/ | sed -n 's/^v//p' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
+  sort -t. -k1,1n -k2,2n -k3,3n)"
+NEW="$(echo "$TAGS" | newest)"; [ -n "$NEW" ] || { echo "update: $R has no release tags (vX.Y.Z)" >&2; exit 1; }
+NEWREF="refs/ade-template/v$NEW"; NC="$(git rev-parse "$NEWREF^{commit}")" || exit 1
+BC="$(tj commit)"
+if [[ "$BC" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BC^{commit}" 2>/dev/null && [ -n "$CUR" ]; then BASE="$BC"
+elif [ -n "$CUR" ] && git rev-parse -q --verify "refs/ade-template/v$CUR^{commit}" >/dev/null; then BASE="refs/ade-template/v$CUR"
+else   # ADR 0008 item 8: a hub from before U1 is on the release its copied files match most
+  BASE="$(python3 "$H/bin/update.py" match "$NEWREF" $(echo "$TAGS" | sed 's#^#refs/ade-template/v#'))" || exit 1
+  CUR="${BASE##*/v}"; say "This hub has no .ade/template.json: its files match $CUR most."
+fi
+if [ "$NEW" = "$CUR" ] || older "$NEW" "$CUR" || [ "$(git rev-parse "$BASE^{commit}")" = "$NC" ]; then
+  [ "$MODE" = nightly ] || say "up to date: ade-brain $CUR"; exit 0; fi
+NOTES="$(python3 "$H/bin/update.py" notes "$CUR" "$NEWREF" 2>/dev/null)"
+HL="$(echo "$NOTES" | sed -n 's/^- //p' | head -3 | tr '\n' ';' | sed 's/;$//; s/;/; /g' | cut -c1-200)"
+if [ "$MODE" = nightly ] && [ "$POL" = ask ]; then
+  tell ask "ade-brain $NEW is out${HL:+ ($HL)}; HUB_UPDATE=ask: run bin/update in a terminal to apply it"; exit 0; fi
+
+# --- one machine applies (ADR 0008 item 6): this branch must equal its upstream
+if UP="$(git rev-parse -q --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" && [ -n "$UP" ]; then
+  RM="$(git config "branch.$BR.remote")"
+  GIT_TERMINAL_PROMPT=0 timeout 120 git fetch -q "$RM" </dev/null 2>/dev/null || { echo "update: could not fetch $RM to check this hub is in step" >&2; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}')" ] ||
+    refuse "$BR is not equal to $UP: sync first (bin/sync, ade update); one machine applies an update, the others pull it"
+fi
+
+# --- the plan: what changes, by templates/owned-paths, with the hub's values for the rendered files
+hubenv() { env HUB_NAME="${HUB_NAME:-}" HUB_PERSONA="${HUB_PERSONA:-}" HUB_PERSONA_TITLE="${HUB_PERSONA_TITLE:-}" \
+  HUB_CLIENT="${HUB_CLIENT:-}" HUB_OWNER="${HUB_OWNER:-}" HUB_MODEL="${HUB_MODEL:-}" HUB_REMOTE_HOST="${HUB_REMOTE_HOST:-}" \
+  HUB_REMOTE_USER="${HUB_REMOTE_USER:-}" HUB_REMOTE_PORT="${HUB_REMOTE_PORT:-}" HUB_REMOTE_KEY="${HUB_REMOTE_KEY:-}" \
+  HUB_REMOTE_DIR="${HUB_REMOTE_DIR:-}" HUB_STAGING_URL="${HUB_STAGING_URL:-}" HUB_SECRETS="${HUB_SECRETS:-}" \
+  UPD_FOLDERS="$(folders | tr '\n' ' ')" "$@"; }
+hubenv python3 "$H/bin/update.py" plan "$BASE" "$NEWREF" "$TMP/p" </dev/null; prc=$?
+[ "$prc" = 0 ] || [ "$prc" = 3 ] || { echo "update: could not plan the update (nothing changed)" >&2; exit 1; }
+P="$TMP/p/plan.tsv"; cut -f3 "$P" > "$TMP/paths"
+dirty="$( [ -s "$TMP/paths" ] && git status --porcelain -uall 2>/dev/null | cut -c4- | grep -Fx -f "$TMP/paths")"
+[ -z "$dirty" ] || refuse "uncommitted changes in files the update changes; commit or sync them first:
+$(echo "$dirty" | head -10)"
+rows() { awk -F'\t' -v s="$1" '$1==s{print "  " $3}' "$P"; }
+summary() {
+  echo "ade-brain $CUR -> $NEW ($R)"; [ -z "$NOTES" ] || echo "$NOTES" | sed 's/^/  /'
+  for s in A:added M:changed D:removed C:CLASH; do l="$(rows "${s%%:*}")"; [ -z "$l" ] || { echo "${s#*:}:"; echo "$l"; }; done; }
+WHY=()
+grep -q '^C' "$P" && WHY+=("a clash with your edits")
+awk -F'\t' '$2=="settings"' "$P" | grep -q . && WHY+=("a change to hooks or permission rules")
+cut -f3 "$P" | grep -q '^\.githooks/' && WHY+=("a change to .githooks/")
+cut -f3 "$P" | grep -qx 'templates/owned-paths' && WHY+=("a change to templates/owned-paths")
+[ "${NEW%%.*}" -gt "${CUR%%.*}" ] && WHY+=("a major release")
+why() { local IFS=,; echo "${WHY[*]}" | sed 's/,/, /g'; }
+if [ "$MODE" = nightly ]; then
+  summary | sed 's/^/  /' | while IFS= read -r l; do say "$l"; done
+  [ "${#WHY[@]}" = 0 ] || { tell wait "ade-brain $NEW waits for your yes ($(why)): run bin/update in a terminal"; say "waits for a yes: $(why)"; exit 3; }
+else
+  summary
+  if grep -q '^C' "$P"; then
+    echo; echo "Your edits and the release change the same lines; nothing was changed. Both sides:"
+    (cd "$TMP/p/clash" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do echo "--- $f"; cat "$f"; done)
+    echo "Resolve it in your copy (keep what you want of the release's side), commit, then run bin/update again."
+    exit 1
+  fi
+  [ "${#WHY[@]}" = 0 ] || echo "Needs your yes: $(why)."
+  printf 'Apply ade-brain %s? [y/N] ' "$NEW"; ans=""; IFS= read -r ans < /dev/tty || ans=""
+  case "$ans" in y|Y|yes|YES) ;; *) echo "Nothing changed."; exit 0 ;; esac
+fi
+
+# --- apply on ade-update/<release> in a temporary worktree, with the release's own update.py (its renderer)
+OLD="$(git rev-parse HEAD)"; BRN="ade-update/$NEW"; git worktree prune 2>/dev/null
+git show-ref -q --verify "refs/heads/$BRN" && { git branch -D "$BRN" >/dev/null 2>&1 || refuse "branch $BRN is in use"; }
+WT="$TMP/wt"; git worktree add -q -b "$BRN" "$WT" HEAD 2>"$TMP/wt.err" || { BRN=""; WT=""; echo "update: no worktree: $(cat "$TMP/wt.err")" >&2; exit 1; }
+U="$H/bin/update.py"; git cat-file blob "$NEWREF:bin/update.py" > "$TMP/update.py" 2>/dev/null && U="$TMP/update.py"
+hubenv python3 "$U" plan "$BASE" "$NEWREF" "$TMP/q" --apply "$WT" --record "$R" "$NEW" "$NC" </dev/null ||
+  { echo "update: the release could not be applied (nothing changed)" >&2; exit 1; }
+cmp -s "$P" "$TMP/q/plan.tsv" || { echo "update: the release's own plan differs from the one shown; nothing changed" >&2; diff "$P" "$TMP/q/plan.tsv" >&2; exit 1; }
+# the gate (ADR 0008 item 5), in the worktree; a test passes when it exits 0 and its last line is ok
+GATE=(); FAILED=""
+gate_test() { local t="$1" o="$TMP/out.$RANDOM" d; d="$(mktemp -d "$TMP/tmp.XXXXXX")"; GATE+=("$t")
+  (cd "$WT/tests" && env -u HUB TMPDIR="$d" bash "$t" </dev/null >"$o" 2>&1) && [ "$(tail -n 1 "$o")" = ok ] && return 0
+  FAILED="tests/$t:
+$(tail -n 15 "$o")"; return 1; }
+gate() {
+  local o="$TMP/doctor.out" t
+  GATE+=("bin/doctor"); HUB="$WT" DOCTOR_OFFLINE=1 "$WT/bin/doctor" </dev/null >"$o" 2>&1 || { FAILED="bin/doctor:
+$(tail -n 15 "$o")"; return 1; }
+  if [ "$MODE" != ask ]; then
+    GATE+=("bash tests/run.sh"); (cd "$WT" && env -u HUB bash tests/run.sh </dev/null >"$TMP/suite.out" 2>&1) && return 0
+    FAILED="bash tests/run.sh:
+$(grep -A5 '^FAIL' "$TMP/suite.out" | head -30)"; return 1
+  fi
+  { awk -F'\t' '$1!="D" && $3 ~ /^bin\/[^\/]+$/ {n=$3; sub(/^bin\//,"",n); sub(/\.[^.]*$/,"",n); print "test_" n ".sh"}' "$P"
+    awk -F'\t' '$1!="D" && $3 ~ /^tests\/test_[^\/]+\.sh$/ {sub(/^tests\//,"",$3); print $3}' "$P"
+    echo test_root.sh; awk -F'\t' '$2=="settings"' "$P" | grep -q . && echo test_update.sh; } | awk '!s[$0]++' > "$TMP/tests"
+  while IFS= read -r t; do [ -f "$WT/tests/$t" ] || continue; gate_test "$t" || return 1; done < "$TMP/tests"
+  return 0
+}
+if ! gate; then
+  echo "The checks are red, so nothing was changed. The failing lines:"; echo "$FAILED" | sed 's/^/  /'
+  [ "$MODE" = nightly ] && { tell wait "ade-brain $NEW waits for your yes (a red check: ${FAILED%%:*}): run bin/update in a terminal"; exit 3; }
+  exit 1
+fi
+# commit as the owner (the repo's git user), the standard shape (.ade/commit-template.txt)
+CH_LIST="$(awk -F'\t' '{print "- " ($1=="A"?"added":$1=="D"?"removed":"changed") ": " $3}' "$P")"
+{ echo "chore(template): ade-brain $CUR -> $NEW (story U1)"; echo
+  echo "Overview:"; echo "The hub moves from template release $CUR to $NEW."; [ -z "$NOTES" ] || echo "$NOTES"; echo
+  echo "Implementation:"; echo "$CH_LIST"; echo "- .ade/template.json: release $NEW, commit $NC"; echo
+  echo "Verification:"; echo "- $(IFS=,; echo "${GATE[*]}" | sed 's/,/, /g'): green, run by bin/update ($MODE) on $(utc_today)"; echo
+  echo "Done:"
+  echo "- [x] Each acceptance criterion is covered by an automated test (the release's own tests)"
+  echo "- [x] The verification command passes (the gate above)"
+  echo "- [x] The change stays within its story (only paths in templates/owned-paths; the owner's files untouched)"
+  echo "- [x] Shared contracts recorded (.ade/template.json)"; echo
+  echo "Related:"; echo "- ade-brain v$NEW ($R)"; echo "- ADR 0008, story U1"; } > "$TMP/msg"
+{ cat "$TMP/paths"; echo .ade/template.json; } > "$TMP/add"
+GIT_LITERAL_PATHSPECS=1 git -C "$WT" add -A --pathspec-from-file="$TMP/add" &&
+  git -C "$WT" commit -q -F "$TMP/msg" >"$TMP/commit.out" 2>&1 ||
+  { echo "update: the commit was refused (nothing changed):"; tail -5 "$TMP/commit.out"; exit 1; }
+git merge --ff-only -q "$BRN" 2>"$TMP/ff.err" || { echo "update: $BR moved meanwhile; nothing changed: $(tail -1 "$TMP/ff.err")" >&2; exit 1; }
+if [ "$MODE" = nightly ]; then
+  if [ -n "${UP:-}" ] && ! GIT_TERMINAL_PROMPT=0 git push -q </dev/null 2>/dev/null; then   # another machine was first
+    git reset -q --keep "$OLD" && GIT_TERMINAL_PROMPT=0 git pull -q --ff-only </dev/null 2>/dev/null
+    say "another machine pushed first; its commit was pulled instead"; exit 0
+  fi
+  NEW_DONE="template update: ade-brain $CUR -> $NEW applied${HL:+ ($HL)}; checks green ($(git log -1 --pretty=%h))"
+  "$H/bin/journal" hub "$NEW_DONE" >/dev/null 2>&1; "$H/bin/notify" main "$NEW_DONE" >/dev/null 2>&1
+fi
+say "ade-brain $CUR -> $NEW applied: $(git log -1 --pretty='%h %s')"
+exit 0
