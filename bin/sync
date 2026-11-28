@@ -40,7 +40,10 @@ fi
 if [ "$MODE" = "--auto" ] && [ -x "$H/bin/update" ] && ! in_agent_session; then
   ND="$(state_dir)/update"; day="$(date +%Y-%m-%d)"; mkdir -p "$ND" 2>/dev/null
   if [ "$(cat "$ND/nightly" 2>/dev/null)" != "$day" ] && echo "$day" > "$ND/nightly"; then
-    AGENT_SYNC_LOCKED=1 "$H/bin/update" --nightly < /dev/null >> "$LOG" 2>&1; log "template update: bin/update --nightly exit $?"
+    # bin/update takes the lock itself and lets it go while the whole suite runs in its worktree (minutes), so this
+    # sync lets it go here and takes it again after
+    sync_lock_release "$LOCK"; "$H/bin/update" --nightly < /dev/null >> "$LOG" 2>&1; log "template update: bin/update --nightly exit $?"
+    sync_lock_take "$LOCK" "$(sync_lock_wait)" log || { log "skipped: another sync is running"; exit 0; }
   fi
 fi
 if [ "$MODE" = "--yes" ]; then

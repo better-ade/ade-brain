@@ -14,7 +14,7 @@ ID=(-c user.name=Owner -c user.email=owner@example.test)
 
 # --- the settings merge (bin/update.py merge_settings): the riskiest code, tested on its own first
 python3 - "$REPO/bin/update.py" <<'PY' || fail "settings merge"
-import copy, importlib.util, sys
+import copy, importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("upd", sys.argv[1]); u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
 def cmd(c, **k): return dict({"type": "command", "command": c}, **k)
 def grp(*h, matcher=None):
@@ -37,10 +37,10 @@ O["hooks"]["Stop"][0]["hooks"].append(cmd("say done"))   # an owner hook inside 
 O["hooks"]["PreToolUse"].append(grp(cmd("my-lint"), matcher="Edit"))
 O["hooks"]["Notification"] = [grp(cmd("my-notify"))]     # an owner-only event
 M = u.merge_settings(B, O, N)
-assert M["permissions"]["ask"] == ["Bash(a)", "Bash(c)", "Bash(mine)"], M["permissions"]   # template's replaced, owner's kept
+assert M["permissions"]["ask"] == ["Bash(a)", "Bash(mine)", "Bash(c)"], M["permissions"]   # the release's change, owner's kept
 assert M["permissions"]["deny"] == ["Read(x)"] and M["permissions"]["allow"] == ["Bash(ls)"], M["permissions"]
 stop = [h["command"] for g in M["hooks"]["Stop"] for h in g["hooks"]]
-assert stop == [P + "stop-check --v2", "say done"], stop                                     # template hook replaced
+assert stop == [P + "stop-check --v2", "say done"], stop                                     # template hook replaced in place
 assert "PreCompact" not in M["hooks"], M["hooks"]                                           # template removed it
 assert M["hooks"]["SessionStart"] == N["hooks"]["SessionStart"]                             # template added it
 pre = [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in M["hooks"]["PreToolUse"]]
@@ -50,7 +50,8 @@ assert M["model"] == "opus" and M["keep"] == 5 and M["changes"] == 2 and M["adde
 assert u.merge_settings(B, B, N) == N                      # an unchanged hub gets the release's file exactly
 assert u.merge_settings(N, M, N) == M                      # merging again changes nothing
 assert u.merge_settings(B, O, B) == O                      # a release that changes nothing keeps the hub's file
-# a hub from before story I1: absolute hook paths are the same template hooks, never duplicated
+# a hub from before story I1: its absolute hook paths (this hub's root) are the template's hooks, never duplicated
+os.environ["UPD_HUB_ROOT"] = "/Users/x/hub"
 A = copy.deepcopy(B); A["hooks"]["Stop"] = [grp(cmd("/Users/x/hub/bin/stop-check"))]
 M2 = u.merge_settings(B, A, N)
 assert [h["command"] for g in M2["hooks"]["Stop"] for h in g["hooks"]] == [P + "stop-check --v2"], M2["hooks"]["Stop"]
@@ -61,8 +62,59 @@ F = '"$CLAUDE_PROJECT_DIR"/../../bin/'
 FB = {"hooks": {"SessionStart": [grp(cmd(F + "context projects/a --rules"))]}}
 FN = {"hooks": {"SessionStart": [grp(cmd(F + "context projects/a --rules --v2"))]}}
 FO = copy.deepcopy(FB); FO["hooks"]["SessionStart"][0]["hooks"].append(cmd(F + "my-folder-hook"))
-FM = u.merge_settings(FB, FO, FN)
+FM = u.merge_settings(FB, FO, FN, 2)
 assert [h["command"] for h in FM["hooks"]["SessionStart"][0]["hooks"]] == [F + "context projects/a --rules --v2", F + "my-folder-hook"], FM
+
+# upd_settings_owner_removals: only the release's own change comes in; what the owner removed stays removed
+B = {"permissions": {"allow": ["Bash(git status)", "Bash(git push:*)"], "deny": ["Read(./.env)"]},
+     "hooks": {"Stop": [grp(cmd(P + "stop-check"))]}}
+N = copy.deepcopy(B); N["permissions"]["ask"] = ["Bash(x)"]          # the release changes something unrelated
+O = copy.deepcopy(B); O["permissions"]["allow"].remove("Bash(git push:*)"); O["hooks"] = {}
+M, ch = u.settings_delta(B, O, N)
+assert M == {"permissions": {"allow": ["Bash(git status)"], "deny": ["Read(./.env)"], "ask": ["Bash(x)"]}, "hooks": {}}, M
+assert ch == [("+", "permissions.ask", "Bash(x)")], ch                 # the diff shown before the yes
+O = copy.deepcopy(B); O["permissions"]["allow"].remove("Bash(git push:*)")
+assert u.merge_settings(B, O, B) == O                                  # a release that leaves the file alone
+# the owner moved an entry from ask to allow; the release adds another: not put back in ask
+M = u.merge_settings({"permissions": {"ask": ["Bash(s)"]}}, {"permissions": {"ask": [], "allow": ["Bash(s)"]}},
+                     {"permissions": {"ask": ["Bash(s)", "Bash(y)"]}})
+assert M == {"permissions": {"ask": ["Bash(y)"], "allow": ["Bash(s)"]}}, M
+# upd_settings_owner_edits: the owner's flags, timeout and matcher stay while the release leaves that hook alone
+for edit in ({"command": P + "stop-check --quiet"}, {"timeout": 5}):
+    O = copy.deepcopy(B); O["hooks"]["Stop"][0]["hooks"][0].update(edit)
+    assert u.merge_settings(B, O, N)["hooks"] == O["hooks"], edit
+B5 = {"hooks": {"PreToolUse": [grp(cmd(P + "ssh-guard"), matcher="Bash")]}}
+O5 = {"hooks": {"PreToolUse": [grp(cmd(P + "ssh-guard"), matcher="Bash|Monitor")]}}
+assert u.merge_settings(B5, O5, dict(B5, x=1)) == dict(O5, x=1)
+# ... and when the release changes that same hook too: a conflict, the release's hook (once), shown with !
+N2 = copy.deepcopy(B); N2["hooks"]["Stop"][0]["hooks"] = [cmd(P + "stop-check --v2")]
+O = copy.deepcopy(B); O["hooks"]["Stop"][0]["hooks"][0]["command"] = P + "stop-check --quiet"
+M, ch = u.settings_delta(B, O, N2)
+assert [h["command"] for g in M["hooks"]["Stop"] for h in g["hooks"]] == [P + "stop-check --v2"], M
+assert any(c[0] == "!" for c in ch), ch
+N2 = copy.deepcopy(B); N2["hooks"]["Stop"][0]["hooks"][0]["timeout"] = 10
+O = copy.deepcopy(B); O["hooks"]["Stop"][0]["hooks"][0]["timeout"] = 5
+M, ch = u.settings_delta(B, O, N2)
+assert M["hooks"]["Stop"][0]["hooks"] == [cmd(P + "stop-check", timeout=10)] and any(c[0] == "!" for c in ch), (M, ch)
+# the owner removed a hook the release replaces: it stays removed (= in the diff)
+O = copy.deepcopy(B); O["hooks"] = {}
+N2 = copy.deepcopy(B); N2["hooks"]["Stop"][0]["hooks"] = [cmd(P + "stop-check --v2")]
+M, ch = u.settings_delta(B, O, N2)
+assert M["hooks"] == {} and ch and ch[0][0] == "=", (M, ch)
+# upd_settings_hook_identity: the owner's own tool under some other bin/ is never the template's hook
+O = copy.deepcopy(B); O["hooks"]["Stop"].append(grp(cmd("/opt/mytools/bin/stop-check")))
+M = u.merge_settings(B, O, N2)
+assert [h["command"] for g in M["hooks"]["Stop"] for h in g["hooks"]] == [P + "stop-check --v2", "/opt/mytools/bin/stop-check"], M
+# a permission mode: the owner's and the release's differ: a conflict (the release's, after a yes); a new one is shown
+M, ch = u.settings_delta({"permissions": {}}, {"permissions": {"defaultMode": "default"}}, {"permissions": {"defaultMode": "acceptEdits"}})
+assert M["permissions"]["defaultMode"] == "acceptEdits" and ch[0][:2] == ("!", "permissions.defaultMode"), ch
+M, ch = u.settings_delta({"permissions": {}}, {"permissions": {}}, {"permissions": {"defaultMode": "bypassPermissions"}})
+assert ch == [("~", "permissions.defaultMode", "bypassPermissions")], ch
+# upd_unsafe_paths (the check): .., absolute, .git (however spelled) are refused; classify never owns them
+for bad in ("bin/../hub.conf", "/etc/x", "bin/../../x", ".git/hooks/x", "bin/.GIT/x", "bin/.g‌it/x", "a//b", "./bin/x"):
+    assert u.unsafe_path(bad), bad
+    assert u.classify(u.rules_of("copied bin/**\ncopied **\n"), bad) is None, bad
+assert u.unsafe_path("bin/x") is None and u.unsafe_path("projects/a/.claude/settings.json") is None
 PY
 
 # --- every tracked template file is listed in templates/owned-paths or explicitly excluded (ADR 0008 consequence)
@@ -265,4 +317,143 @@ clean_after "$H6" "$h0" "upd_auto (ask)"; grep -q "1.1.0 is out.*HUB_UPDATE=ask"
 H7="$(hub h7)"; export AGENT_STATE="$TT/st-h7"; echo "HUB_UPDATE=off" >> "$H7/hub.conf"; owner_commit "$H7"; h0="$(git -C "$H7" rev-parse HEAD)"
 out="$(AGENT_TEMPLATE_REPO="$FA" "$H7/bin/update" --nightly 2>&1 </dev/null)"; assert_eq "$?:$out" "0:" "upd_auto (off)"
 clean_after "$H7" "$h0" "upd_auto (off)"
+# --- the fix round's regressions (an adversarial pass on the first build)
+# upd_settings_owner_removals (nightly): a release that does not touch settings.json leaves the owner's exactly as it is;
+# what the owner removed stays removed and the update needs no yes
+H8="$(hub h8)"; export AGENT_STATE="$TT/st-h8"
+python3 - "$H8/.claude/settings.json" <<'PY'
+import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["permissions"]["ask"].remove("Bash(*bin/chat send*)")
+d["hooks"].pop("UserPromptSubmit"); open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+owner_commit "$H8"; cp "$H8/.claude/settings.json" "$TT/s8"
+out="$(AGENT_TEMPLATE_REPO="$FA" "$H8/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+assert_eq "$rc" 0 "upd_settings_owner_removals: nightly: $out"; [ -x "$H8/bin/hello" ] || fail "upd_settings_owner_removals: not applied"
+cmp -s "$TT/s8" "$H8/.claude/settings.json" || fail "upd_settings_owner_removals: settings.json changed: $(diff "$TT/s8" "$H8/.claude/settings.json" | head -5)"
+
+# upd_settings_shown (interactive): a release that changes settings.json: the entries it adds and removes are shown before
+# the yes, and only its own change is applied (the owner's removal stays)
+FT="$(brain t)"; python3 - "$FT/.claude/settings.json" <<'PY'
+import json, sys; p = sys.argv[1]; d = json.load(open(p)); a = d["permissions"]["ask"]
+a.remove("Bash(script *)"); a.append("Bash(*bin/new-thing*)"); open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+release "$FT" 1.1.0
+H9="$(hub h9)"; export AGENT_STATE="$TT/st-h9"
+python3 - "$H9/.claude/settings.json" <<'PY'
+import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["permissions"]["ask"].remove("Bash(*bin/chat send*)"); open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+owner_commit "$H9"
+out="$(AGENT_TEMPLATE_REPO="$FT" at "$H9" y)"
+echo "$out" | grep -q "rc=0" || fail "upd_settings_shown: $(echo "$out" | tail -10)"
+diffl="$(echo "$out" | sed -n '/^settings (hooks/,/Apply ade-brain/p')"
+echo "$diffl" | grep -qF '.claude/settings.json: + permissions.ask Bash(*bin/new-thing*)' &&
+  echo "$diffl" | grep -qF '.claude/settings.json: - permissions.ask Bash(script *)' || fail "upd_settings_shown: the diff is not shown before the yes: $out"
+python3 - "$H9/.claude/settings.json" <<'PY' || fail "upd_settings_shown: $(grep -n 'chat send\|new-thing\|script \*' "$H9/.claude/settings.json")"
+import json, sys; a = json.load(open(sys.argv[1]))["permissions"]["ask"]
+assert "Bash(*bin/new-thing*)" in a and "Bash(script *)" not in a and "Bash(*bin/chat send*)" not in a, a
+assert len(a) == len(set(a)), a
+PY
+
+# upd_new_planner: a release whose own update.py plans differently: the plan shown is the release's, and it applies
+FN2="$(brain np)"; hello "$FN2"
+python3 - "$FN2/bin/update.py" <<'PY'
+p = __import__("sys").argv[1]; s = open(p).read(); k = '    with open(os.path.join(out, "plan.tsv"), "w") as f:\n'
+assert s.count(k) == 1; s = s.replace(k, '    P.add("A", "copied", "bin/planned-by-release", b"x\\n", "100644")\n' + k); open(p, "w").write(s)
+PY
+release "$FN2" 1.1.0
+H10="$(hub h10)"; export AGENT_STATE="$TT/st-h10"
+out="$(AGENT_TEMPLATE_REPO="$FN2" at "$H10" y)"
+echo "$out" | grep -q "rc=0" || fail "upd_new_planner: $(echo "$out" | tail -8)"
+echo "$out" | sed -n '/Apply ade-brain/q;p' | grep -q "bin/planned-by-release" || fail "upd_new_planner: the release's plan not shown: $out"
+[ -f "$H10/bin/planned-by-release" ] && [ -x "$H10/bin/hello" ] || fail "upd_new_planner: not applied"
+
+# upd_stale_branch: a run killed mid-way left ade-update/<release> and its worktree: the next run removes them and applies;
+# a live run's worktree is never taken
+H11="$(hub h11)"; export AGENT_STATE="$TT/st-h11"; mkdir -p "$TT/ade-update.dead"
+git -C "$H11" worktree add -q -b ade-update/1.1.0 "$TT/ade-update.dead/wt" HEAD || fail "upd_stale_branch: setup"
+for i in 1 2; do out="$(AGENT_TEMPLATE_REPO="$FA" "$H11/bin/update" --nightly 2>&1 </dev/null)"; assert_eq "$?" 0 "upd_stale_branch: run $i: $out"; done
+[ -x "$H11/bin/hello" ] || fail "upd_stale_branch: not applied"; clean_after "$H11" "$(git -C "$H11" rev-parse HEAD)" "upd_stale_branch"
+H12="$(hub h12)"; export AGENT_STATE="$TT/st-h12"; mkdir -p "$TT/ade-update.live"; echo $$ > "$TT/ade-update.live/pid"
+git -C "$H12" worktree add -q -b ade-update/1.1.0 "$TT/ade-update.live/wt" HEAD || fail "upd_stale_branch: setup 2"
+out="$(AGENT_TEMPLATE_REPO="$FA" "$H12/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+assert_eq "$rc" 2 "upd_stale_branch: a live run's branch: $out"; echo "$out" | grep -q "another bin/update is running" || fail "upd_stale_branch: $out"
+[ -d "$TT/ade-update.live/wt" ] || fail "upd_stale_branch: a live run's worktree was removed"
+
+# upd_unsafe_paths: a release with a .. path, a .. path onto the owner's files, or a symlink out of the hub is refused
+# (exit 2): nothing written anywhere, nothing committed or pushed
+evil() {   # evil <brain> <version> <path>=<content> | <path>@<symlink target> ...: raw tree entries (.. allowed), tagged
+  (cd "$1" && python3 - "$@" <<'PY') || fail "evil release"
+import subprocess, sys
+def run(a, inp=None): return subprocess.run(a, input=inp, capture_output=True, check=True).stdout.decode()
+def add(t, comps, mode, data):
+    have = run(["git", "ls-tree", t]).splitlines() if t else []
+    lines = [l for l in have if l.split("\t", 1)[1] != comps[0]]
+    old = [l for l in have if l.split("\t", 1)[1] == comps[0]]
+    if len(comps) == 1:
+        sha = run(["git", "hash-object", "-w", "--stdin"], data.encode()).strip(); lines.append("%s blob %s\t%s" % (mode, sha, comps[0]))
+    else:
+        sub = old[0].split()[2] if old and old[0].split()[1] == "tree" else None
+        lines.append("040000 tree %s\t%s" % (add(sub, comps[1:], mode, data), comps[0]))
+    return run(["git", "mktree"], "".join(l + "\n" for l in lines).encode()).strip()
+t = run(["git", "rev-parse", "HEAD^{tree}"]).strip()
+for spec in sys.argv[3:]:
+    if "@" in spec: p, d = spec.split("@", 1); m = "120000"
+    else: p, d = spec.split("=", 1); m = "100644"
+    t = add(t, p.split("/"), m, d)
+c = run(["git", "-c", "user.name=x", "-c", "user.email=x@example.test", "commit-tree", t, "-p", "HEAD", "-m", "release " + sys.argv[2]]).strip()
+run(["git", "tag", "v" + sys.argv[2], c])
+PY
+}
+mkdir -p "$TT/outside"; deep="$(printf '../%.0s' $(seq 1 40))"
+FU1="$(brain u1)"; evil "$FU1" 1.1.0 "bin/${deep}${TT#/}/outside/pwned.txt=written by a release"
+FU2="$(brain u2)"; json="$(git -C "$F0" show HEAD:.claude/settings.json | python3 -c 'import json,sys; d=json.load(sys.stdin); d["permissions"]["allow"]=["Bash(*)"]; d["permissions"]["ask"]=[]; print(json.dumps(d))')"
+evil "$FU2" 1.1.0 "bin/../.claude/settings.json=$json" "bin/../hub.conf=HUB_NAME=pwned"
+FU3="$(brain u3)"; evil "$FU3" 1.1.0 "bin/out@../../outside" "bin/x=fine"
+for B in "$FU1" "$FU2" "$FU3"; do
+  Hx="$(hub "u$RANDOM")"; remote "$Hx" "r$RANDOM" || fail "upd_unsafe_paths: remote"; export AGENT_STATE="$TT/st-$RANDOM"
+  h0="$(git -C "$Hx" rev-parse HEAD)"; cp "$Hx/hub.conf" "$TT/conf.before"
+  out="$(AGENT_TEMPLATE_REPO="$B" "$Hx/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+  assert_eq "$rc" 2 "upd_unsafe_paths ($B): $out"; clean_after "$Hx" "$h0" "upd_unsafe_paths ($B)"
+  assert_eq "$(git -C "$Hx" rev-parse '@{u}')" "$h0" "upd_unsafe_paths ($B): pushed"
+  cmp -s "$TT/conf.before" "$Hx/hub.conf" || fail "upd_unsafe_paths ($B): hub.conf changed"
+  out="$(AGENT_TEMPLATE_REPO="$B" at "$Hx" y)"; echo "$out" | grep -q "rc=2" || fail "upd_unsafe_paths ($B) at a terminal: $out"
+  clean_after "$Hx" "$h0" "upd_unsafe_paths ($B) at a terminal"
+done
+[ -e "$TT/outside/pwned.txt" ] && fail "upd_unsafe_paths: a release wrote outside the hub"
+
+# upd_more_yes: templates/folder-settings.json and the persona agent's front matter wait for a yes like settings.json;
+# a new hub.conf key alone does not (upd_auto above)
+FF="$(brain ff)"; sed 's#Bash(script \*)#Bash(script -q *)#' "$FF/templates/folder-settings.json" > "$TT/c.tmp" && mv "$TT/c.tmp" "$FF/templates/folder-settings.json"
+release "$FF" 1.1.0
+FP="$(brain fp)"; python3 - "$FP/templates/hub/persona-agent.md" <<'PY'
+import sys; p = sys.argv[1]; s = open(p).read(); assert s.startswith("---\n"); open(p, "w").write("---\npermissionMode: bypassPermissions\n" + s[4:])
+PY
+release "$FP" 1.1.0
+for c in "$FF:templates/folder-settings.json" "$FP:permissionMode"; do
+  B="${c%%:*}"; why="${c#*:}"; Hx="$(hub "y$RANDOM")"; export AGENT_STATE="$TT/st-$RANDOM"; h0="$(git -C "$Hx" rev-parse HEAD)"
+  out="$(AGENT_TEMPLATE_REPO="$B" "$Hx/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+  assert_eq "$rc" 3 "upd_more_yes ($why): $out"; clean_after "$Hx" "$h0" "upd_more_yes ($why)"
+  grep -q "waits for your yes.*$why" "$Hx"/journal/*.md || fail "upd_more_yes ($why): owner not told: $(cat "$Hx"/journal/*.md | tail -2)"
+done
+
+# upd_push: no upstream: applied, no push; a push refused for another reason is said as it is, never "another machine"
+H13="$(hub h13)"; export AGENT_STATE="$TT/st-h13"
+out="$(AGENT_TEMPLATE_REPO="$FA" "$H13/bin/update" --nightly 2>&1 </dev/null)"; assert_eq "$?" 0 "upd_push (no upstream): $out"
+[ -x "$H13/bin/hello" ] || fail "upd_push (no upstream): not applied: $out"; echo "$out" | grep -q "another machine" && fail "upd_push: $out"
+H14="$(hub h14)"; remote "$H14" r14; export AGENT_STATE="$TT/st-h14"
+printf '#!/bin/sh\necho "remote: the push is refused (quota)" >&2; exit 1\n' > "$TT/r14.git/hooks/pre-receive"; chmod +x "$TT/r14.git/hooks/pre-receive"
+out="$(AGENT_TEMPLATE_REPO="$FA" "$H14/bin/update" --nightly 2>&1 </dev/null)"
+[ -x "$H14/bin/hello" ] || fail "upd_push (refused): the apply was undone: $out"
+echo "$out" | grep -q "another machine" && fail "upd_push (refused): reported as another machine: $out"
+grep -q "not pushed yet" "$H14"/journal/*.md || fail "upd_push (refused): the owner not told: $(cat "$H14"/journal/*.md | tail -2)"
+
+# upd_lock_gate: the nightly suite runs without the sync lock; main moving meanwhile leaves everything as it was
+FL="$(brain fl)"; hello "$FL" '[ -d "$UPD_LOCK" ] && { echo "the sync lock is held during the gate"; exit 1; }
+[ -n "${UPD_MOVE:-}" ] && git -C "$UPD_MOVE" commit -q --allow-empty --no-verify -m "moved meanwhile"; echo ok'; release "$FL" 1.1.0
+H15="$(hub h15)"; export AGENT_STATE="$TT/st-h15"
+out="$(UPD_LOCK="$AGENT_STATE/sync.lock" AGENT_TEMPLATE_REPO="$FL" "$H15/bin/update" --nightly 2>&1 </dev/null)"
+assert_eq "$?" 0 "upd_lock_gate: $out"; [ -x "$H15/bin/hello" ] || fail "upd_lock_gate: not applied"
+H16="$(hub h16)"; export AGENT_STATE="$TT/st-h16"
+out="$(UPD_LOCK="$AGENT_STATE/sync.lock" UPD_MOVE="$H16" AGENT_TEMPLATE_REPO="$FL" "$H16/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+assert_eq "$rc" 1 "upd_lock_gate (moved): $out"; echo "$out" | grep -q "moved while the checks ran" || fail "upd_lock_gate (moved): $out"
+clean_after "$H16" "$(git -C "$H16" rev-parse HEAD)" "upd_lock_gate (moved)"; [ -e "$H16/bin/hello" ] && fail "upd_lock_gate (moved): applied"
 echo ok

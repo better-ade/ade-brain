@@ -5,13 +5,18 @@
   update.py plan <base> <new> <out> [--apply <worktree> --record <repo> <release> <commit>]
       run in the hub; base and new are git revisions (the old release, the new one). Writes <out>/plan.tsv, one line
       per path: <A|M|D|C>\\t<kind>\\t<path> (added, changed, removed, clash), and <out>/clash/<path> (both sides).
-      Exit 0, or 3 with a clash. --apply writes the changes into the worktree and records .ade/template.json.
+      Exit 0, 3 with a clash, 2 an unsafe path (nothing written). --apply writes the changes into the worktree and
+      records .ade/template.json. Also writes <out>/settings.txt (path, sign, where, what: each settings entry the
+      release adds +, removes -, changes ~, a conflict !, not applied =) and <out>/yes (reasons that need a yes).
+      This command line is a contract: an older bin/update runs a newer release's update.py with it.
   update.py match <newest> <tag>...   the tag whose copied files match HEAD's most (ties: the later tag)
-  update.py notes <from> <new>        the release notes in <new>'s CHANGELOG.md after <from>, up to <new>'s
+  update.py check <base> <new> [<plan.tsv>]   exit 2 if a release has an unsafe path (.., absolute, .git, a symlink
+      out of the hub), or the plan writes a path the update may not (by this hub's own copy: run before the release's)
+  update.py notes <from> <new> [<version>]    the release notes in <new>'s CHANGELOG.md after <from>, up to <new>'s
   update.py uncovered <owned-paths>   the paths on stdin no line of the list covers
   update.py owned <owned-paths>       the paths on stdin an update may write
 Hub values for the rendered files come from the environment (HUB_NAME, HUB_PERSONA, ... as bin/init wrote them)."""
-import copy, json, os, re, subprocess, sys
+import copy, json, os, posixpath, re, subprocess, sys, unicodedata
 
 # the owner's, whatever templates/owned-paths says
 DENY = ["hub.conf", ".local/**", "journal/**", "memory/**", "STATE.md", "**/STATE.md", "**/memory/**", "repos/**", ".git/**"]
@@ -42,7 +47,9 @@ def match(g, path): return bool(glob_re(g).match(path))
 
 
 def classify(rules, path):
-    """(kind, glob, source) for a path the update may write, else None"""
+    """(kind, glob, source) for a path the update may write, else None (an unsafe path never)"""
+    if unsafe_path(path): return None
+    path = posixpath.normpath(path)
     if any(match(g, path) for g in DENY): return None
     if any(k == "exclude" and match(g, path) for k, g, _ in rules): return None
     for k, g, s in rules:
@@ -60,7 +67,23 @@ def blob(rev, path):
     return out if rc == 0 else None
 
 
-def tree(rev):
+class Unsafe(Exception):
+    pass
+
+
+def unsafe_path(p):
+    """why a path from a release may not be written, else None: absolute, a . or .. or .git component (however
+    spelled: case, the characters HFS+ ignores), a backslash"""
+    if not p or p.startswith("/") or "\\" in p or "\0" in p: return "not a plain relative path"
+    for c in p.split("/"):
+        bare = "".join(x for x in c if unicodedata.category(x) != "Cf").rstrip(" .").lower()
+        if c in ("", ".", ".."): return "a '%s' component" % c
+        if bare in (".git", "git~1"): return "a .git component"
+    return None
+
+
+def tree(rev, check=False):
+    """{path: (mode, sha)} of a revision's files; check: refuse (Unsafe) a path or a symlink that leaves the tree"""
     rc, out = git("ls-tree", "-r", "-z", "--full-tree", rev)
     if rc != 0: raise SystemExit("update: cannot read %s" % rev)
     t = {}
@@ -68,7 +91,16 @@ def tree(rev):
         if not e: continue
         meta, path = e.split(b"\t", 1)
         mode, typ, sha = meta.decode().split()
-        if typ == "blob": t[path.decode("utf-8", "surrogateescape")] = (mode, sha)
+        p = path.decode("utf-8", "surrogateescape")
+        if check:
+            why = unsafe_path(p) if typ in ("blob", "commit") else None
+            if why: raise Unsafe("%s: %s" % (p, why))
+            if mode == "120000":
+                rc2, tgt = git("cat-file", "blob", sha); tgt = tgt.decode("utf-8", "surrogateescape")
+                to = posixpath.normpath(posixpath.join(posixpath.dirname(p), tgt))
+                if tgt.startswith("/") or to == ".." or to.startswith("../") or unsafe_path(to):
+                    raise Unsafe("%s: a symlink to %s, outside the hub" % (p, tgt))
+        if typ == "blob": t[p] = (mode, sha)
     return t
 
 
@@ -102,78 +134,201 @@ def render(text, rev):
     return text
 
 
-# --- the settings merge
-def hook_key(h):
-    if isinstance(h, dict) and h.get("type") == "command" and isinstance(h.get("command"), str):
-        # the same hook whatever the hub's path: "$CLAUDE_PROJECT_DIR"/bin/x, "$CLAUDE_PROJECT_DIR"/../../bin/x and a
-        # pre-I1 hub's /abs/path/bin/x are all bin/x
-        return "cmd:" + re.sub(r"^.*?/bin/", "bin/", h["command"].strip())
-    return "json:" + json.dumps(h, sort_keys=True)
+# --- the settings merge: only the release's own change (base -> new) is applied to the owner's file
+HUBP = "<hub>/"
 
 
-def hook_keys(groups):
-    return {hook_key(h) for g in (groups if isinstance(groups, list) else []) if isinstance(g, dict)
-            for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else [])}
+def norm_cmd(c, depth=0):
+    """a hook command with only the hub-root prefix made canonical: "$CLAUDE_PROJECT_DIR"/ (and ../ per folder level)
+    or the hub's absolute path (UPD_HUB_ROOT, a hub from before story I1). Nothing else: /opt/x/bin/y stays itself."""
+    c = c.strip()
+    for q in ('"$CLAUDE_PROJECT_DIR"', "$CLAUDE_PROJECT_DIR", '"${CLAUDE_PROJECT_DIR}"', "${CLAUDE_PROJECT_DIR}"):
+        pre = q + "/" + "../" * depth
+        if c.startswith(pre): return HUBP + c[len(pre):]
+    root = os.environ.get("UPD_HUB_ROOT", "").rstrip("/")
+    if root and c.startswith(root + "/"): return HUBP + c[len(root) + 1:]
+    return c
 
 
-def key3(b, o, n):
-    """one key three ways: the release's change unless the owner changed it (the owner's value wins)"""
-    if o == b: return n
-    return o
+def is_cmd(h): return isinstance(h, dict) and h.get("type") == "command" and isinstance(h.get("command"), str)
 
 
-def merge_hooks(b, o, n):
-    out = {}
-    for ev in list(n) + [e for e in o if e not in n]:
-        groups = copy.deepcopy(n.get(ev, []))
-        if not isinstance(groups, list): groups = []
-        known = hook_keys(b.get(ev, [])) | hook_keys(n.get(ev, []))
-        for g in (o.get(ev) if isinstance(o.get(ev), list) else []):
-            if not isinstance(g, dict): continue
-            extra = []
-            for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []):
-                if hook_key(h) not in known: extra.append(copy.deepcopy(h)); known.add(hook_key(h))
-            if not extra: continue
-            tgt = next((x for x in groups if isinstance(x, dict) and x.get("matcher") == g.get("matcher")), None)
-            if tgt is None:
-                ng = {k: copy.deepcopy(v) for k, v in g.items() if k != "hooks"}; ng["hooks"] = extra; groups.append(ng)
-            else:
-                tgt.setdefault("hooks", []).extend(extra)
-        if groups: out[ev] = groups
+def hook_key(h, depth=0):
+    return "cmd:" + norm_cmd(h["command"], depth) if is_cmd(h) else "json:" + json.dumps(h, sort_keys=True)
+
+
+def hook_norm(h, depth=0):
+    """a hook compared by value, its command's hub prefix made canonical"""
+    if not is_cmd(h): return h
+    x = dict(h); x["command"] = norm_cmd(h["command"], depth); return x
+
+
+def program(key):
+    """the hub script a hook runs (<hub>/bin/x), else None: an owner's tweak of a template hook keeps its program"""
+    if not key.startswith("cmd:" + HUBP): return None
+    return key[4:].split()[0] if key[4:].split() else None
+
+
+def show(v): return v if isinstance(v, str) else json.dumps(v, sort_keys=True)
+
+
+def groups_of(v): return [g for g in v if isinstance(g, dict)] if isinstance(v, list) else []
+
+
+def flat(groups, depth):
+    """{key: (matcher, hook)}: the first hook with each key"""
+    d = {}
+    for g in groups_of(groups):
+        for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []):
+            d.setdefault(hook_key(h, depth), (g.get("matcher", MISSING), h))
+    return d
+
+
+def merge_event(ev, b, o, n, depth, ch):
+    bf, nf = flat(b, depth), flat(n, depth)
+    groups = copy.deepcopy(groups_of(o)) if o is not MISSING else []
+    where = "hooks.%s" % ev
+    hooks = lambda g: g["hooks"] if isinstance(g.get("hooks"), list) else []
+    cmd = lambda h: show(h.get("command", h)) if isinstance(h, dict) else show(h)
+    nh_ = lambda h: hook_norm(h, depth)
+
+    def find(key):   # (group, hook) of the owner's hook with this key
+        for g in groups:
+            for h in hooks(g):
+                if hook_key(h, depth) == key: return g, h
+        return None
+
+    def tweak(key):  # the owner's own hook running the same hub script as the template's <key> (its flags edited)
+        pr = program(key)
+        if pr is None: return None
+        for g in groups:
+            for h in hooks(g):
+                k = hook_key(h, depth)
+                if k not in bf and k not in nf and program(k) == pr: return g, h
+        return None
+
+    def ngroup(key):
+        return next((g for g in groups_of(n) if any(hook_key(h, depth) == key for h in hooks(g))), {})
+
+    def put(matcher, key, hook, after=None):
+        if after is not None and after[0].get("matcher", MISSING) == matcher:
+            hs = hooks(after[0]); hs.insert(next(i for i, h in enumerate(hs) if h is after[1]) + 1, copy.deepcopy(hook)); return
+        same = [g for g in groups if g.get("matcher", MISSING) == matcher]
+        tgt = next((g for g in same if any(hook_key(h, depth) in bf for h in hooks(g))), same[0] if same else None)
+        if tgt is None:
+            tgt = {k: copy.deepcopy(v) for k, v in ngroup(key).items() if k != "hooks"}
+            tgt.pop("matcher", None)
+            if matcher is not MISSING: tgt["matcher"] = matcher
+            groups.append(tgt)
+        tgt.setdefault("hooks", []).append(copy.deepcopy(hook))
+
+    drop, replaced, gone = [], {}, set()
+    for key, (bm, bh) in bf.items():
+        at = find(key); tw = None if at else tweak(key)
+        if key in nf:   # the release kept it, maybe changed
+            nm, nh = nf[key]
+            if (bm, nh_(bh)) == (nm, nh_(nh)): continue
+            if at is None and tw is None: continue          # the owner removed it: it stays removed
+            g, oh = at or tw; om = g.get("matcher", MISSING)
+            if (om, nh_(oh)) == (nm, nh_(nh)): continue
+            hook_conf = tw is not None or (nh_(oh) != nh_(bh) and nh_(nh) != nh_(bh))
+            match_conf = om != bm and nm != bm
+            if hook_conf or match_conf:
+                ch.append(("!", where, "your edit of %s is replaced by the release's: %s" % (cmd(oh), cmd(nh))))
+            else: ch.append(("~", where, cmd(nh)))
+            new_h = copy.deepcopy(nh) if (nh_(nh) != nh_(bh) or hook_conf) else oh
+            new_m = nm if (nm != bm) else om
+            hs = hooks(g); i = next(j for j, h in enumerate(hs) if h is oh)
+            if new_m != om: hs.pop(i); put(new_m, key, new_h)
+            else: hs[i] = new_h
+        else:           # the release removed it (or replaced it with another command)
+            if at is None and tw is None:
+                if program(key): gone.add(program(key))       # the owner removed it already
+                continue
+            g, oh = at or tw
+            if at is not None and nh_(oh) == nh_(bh): ch.append(("-", where, cmd(bh)))
+            else: ch.append(("!", where, "your edit of %s is removed: the release changes that hook" % cmd(oh)))
+            drop.append(oh)
+            if program(key): replaced[program(key)] = (g, oh)
+    for key, (nm, nh) in nf.items():
+        if key in bf or find(key) is not None: continue
+        pr = program(key)
+        if pr in gone and pr not in replaced:
+            ch.append(("=", where, "not added: %s replaces a hook you removed" % cmd(nh))); continue
+        put(nm, key, nh, replaced.get(pr))
+        ch.append(("+", where, cmd(nh)))
+    for oh in drop:
+        for g in groups:
+            hs = hooks(g); i = next((j for j, h in enumerate(hs) if h is oh), None)
+            if i is not None: hs.pop(i); break
+    out = [g for g in groups if hooks(g)]
+    return out if out else MISSING
+
+
+def merge_hooks(b, o, n, depth, ch):
+    out = {} if not isinstance(o, dict) else copy.deepcopy(o)
+    for ev in list(b) + [e for e in n if e not in b]:
+        bv, ov, nv = b.get(ev, MISSING), out.get(ev, MISSING), n.get(ev, MISSING)
+        if bv == nv: continue
+        v = merge_event(ev, bv, ov, nv, depth, ch)
+        if v is MISSING: out.pop(ev, None)
+        else: out[ev] = v
     return out
 
 
-def merge_perms(b, o, n):
-    out = {}
-    for k in list(o) + [k for k in n if k not in o]:
-        bv, ov, nv = b.get(k, MISSING), o.get(k, MISSING), n.get(k, MISSING)
-        if isinstance(ov, list) or isinstance(nv, list):
-            bl = bv if isinstance(bv, list) else []; ol = ov if isinstance(ov, list) else []; nl = nv if isinstance(nv, list) else []
-            r = list(nl)
-            for x in ol:
-                if x not in bl and x not in r: r.append(x)   # the owner's own entries stay
-            if r or nv is not MISSING: out[k] = r
-        else:
-            v = key3(bv, ov, nv)
-            if v is not MISSING: out[k] = v
-    return out
+def three(where, b, o, n, ch):
+    """one value three ways: the release's change unless it is already there; a change the owner made too is a
+    conflict, and the release's value is taken (the change needs a yes)"""
+    if b == n or o == n: return o
+    if o != b: ch.append(("!", where, "yours %s, the release's %s" % (show(o) if o is not MISSING else "(none)", show(n) if n is not MISSING else "(none)")))
+    else: ch.append(("~", where, show(n) if n is not MISSING else "(removed)"))
+    return n
 
 
-def merge_settings(b, o, n):
-    """settings.json three ways: the release's hooks and permission entries replace the old release's; entries the
-    owner added stay; any other key takes the release's change unless the owner changed it"""
+def strings(v): return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def merge_val(where, b, o, n, depth, ch):
+    if b == n: return o
+    if where == "hooks" and all(isinstance(v, dict) or v is MISSING for v in (b, o, n)):
+        r = merge_hooks(b if b is not MISSING else {}, o, n if n is not MISSING else {}, depth, ch)
+        return r if (r or o is not MISSING) else MISSING
+    if all(isinstance(v, dict) or v is MISSING for v in (b, o, n)) and n is not MISSING:
+        bb = b if b is not MISSING else {}
+        if o is MISSING and b is not MISSING: oo = {}   # the owner removed it: only the release's additions come in
+        else: oo = o if o is not MISSING else {}
+        out = dict(oo)
+        for k in list(bb) + [k for k in n if k not in bb]:
+            v = merge_val((where + "." + k).lstrip("."), bb.get(k, MISSING), oo.get(k, MISSING), n.get(k, MISSING), depth, ch)
+            if v is MISSING: out.pop(k, None)
+            else: out[k] = v
+        return out if (out or o is not MISSING) else MISSING
+    if all(strings(v) or v is MISSING for v in (b, o, n)) and n is not MISSING:
+        bl, ol, nl = (v if v is not MISSING else [] for v in (b, o, n))
+        r = []
+        for x in ol:
+            if x in bl and x not in nl: ch.append(("-", where, x))
+            else: r.append(x)
+        for x in nl:
+            if x not in bl and x not in r: r.append(x); ch.append(("+", where, x))
+        return r if (r or o is not MISSING or b is MISSING) else MISSING
+    return three(where, b, o, n, ch)
+
+
+def settings_delta(b, o, n, depth=0):
+    """settings.json three ways: the release's change from b to n applied to the owner's o. An entry the release added
+    is added, one it removed is removed, one the owner removed stays removed; the owner's own entries and edits stay,
+    unless the release changed the same entry (a conflict: the release's is taken, and it needs a yes). Hooks are the
+    same hook by their exact command, its hub-root prefix made canonical (norm_cmd). Returns (merged, changes): each
+    change is (sign, where, what), sign + added, - removed, ~ changed, ! a conflict, = not applied."""
+    ch = []
     b = b if isinstance(b, dict) else {}; n = n if isinstance(n, dict) else {}
-    out = {}
-    for k in list(o) + [k for k in n if k not in o]:
-        bv, ov, nv = b.get(k, MISSING), o.get(k, MISSING), n.get(k, MISSING)
-        if k in ("hooks", "permissions") and all(isinstance(v, dict) or v is MISSING for v in (bv, ov, nv)):
-            d = lambda v: v if isinstance(v, dict) else {}
-            v = (merge_hooks if k == "hooks" else merge_perms)(d(bv), d(ov), d(nv))
-            if v or nv is not MISSING or ov is not MISSING: out[k] = v
-        else:
-            v = key3(bv, ov, nv)
-            if v is not MISSING: out[k] = v
-    return out
+    m = merge_val("", b, o, n, depth, ch)
+    m = m if isinstance(m, dict) else {}
+    return m, ch
+
+
+def merge_settings(b, o, n, depth=0): return settings_delta(b, o, n, depth)[0]
 
 
 # --- the plan
@@ -211,6 +366,32 @@ def merge3(plan, kind, path, b, o, n, mode, labels):
     elif r.stdout != o: plan.add("M", kind, path, r.stdout, mode)
 
 
+AGENT_KEYS = ("permissionMode", "hooks", "tools", "disallowedTools", "model", "mcpServers")
+
+
+def front(raw):
+    """a markdown file's front matter, {key: its lines}"""
+    if raw is None: return {}
+    lines = raw.decode("utf-8", "replace").split("\n")
+    if not lines or lines[0].strip() != "---": return {}
+    d, k = {}, None
+    for l in lines[1:]:
+        if l.strip() == "---": break
+        m = re.match(r"^([A-Za-z_][\w-]*):", l)
+        if m: k = m.group(1); d[k] = l[m.end():].strip()
+        elif k: d[k] += "\n" + l
+    return d
+
+
+def inside(root, p):
+    """why writing <root>/<p> would leave root (an existing symlink on the way), else None"""
+    cur = root
+    for c in p.split("/")[:-1]:
+        cur = os.path.join(cur, c)
+        if os.path.islink(cur): return "%s is a symlink" % cur[len(root) + 1:]
+    return None
+
+
 def jload(x):
     if x is None: return None
     return json.loads(x.decode())
@@ -220,8 +401,10 @@ def plan(base, new, out, apply_to=None, record=None):
     os.makedirs(out, exist_ok=True)
     rules = rules_of((blob(new, "templates/owned-paths") or b"").decode())
     if not rules: raise SystemExit("update: the release has no templates/owned-paths")
-    labels = ("this hub", "release %s" % os.path.basename(base), "release %s" % os.path.basename(new))
-    P = Plan(out); bt, nt, ot = tree(base), tree(new), tree("HEAD")
+    labels = ("this hub", "release %s" % (os.environ.get("UPD_BASE_NAME") or os.path.basename(base)),
+              "release %s" % (os.environ.get("UPD_NEW_NAME") or os.path.basename(new)))
+    bt, nt, ot = tree(base, True), tree(new, True), tree("HEAD")   # before anything is written
+    P = Plan(out)
     content = lambda t, rev, p: blob(rev, p) if p in t else None
     # copied
     for p in sorted(set(bt) | set(nt)):
@@ -239,6 +422,12 @@ def plan(base, new, out, apply_to=None, record=None):
         if ns is None: continue
         b = render(bs.decode(), base).encode() if bs is not None else None
         merge3(P, "rendered", g, b, blob("HEAD", g), render(ns.decode(), new).encode(), None, labels)
+    # the persona agent's front matter decides its permissions and model: a change there needs a yes
+    for st, kind, p in P.rows:
+        if kind == "rendered" and p.startswith(".claude/agents/") and st in ("A", "M"):
+            was, now = front(blob("HEAD", p)), front(P.files[p][0])
+            keys = sorted(k for k in set(was) | set(now) if k in AGENT_KEYS and was.get(k) != now.get(k))
+            if keys: open(os.path.join(out, "yes"), "a").write("a change to %s (%s)\n" % (p, ", ".join(keys)))
     # settings
     for k, g, src in rules:
         if k != "settings" or not src: continue
@@ -246,13 +435,18 @@ def plan(base, new, out, apply_to=None, record=None):
             if not classify(rules, p): continue
             folder = p[: -len("/.claude/settings.json")] if p.endswith("/.claude/settings.json") else ""
             fill = lambda raw: None if raw is None else raw.replace(b"{{FOLDER}}", folder.encode())
+            braw, nraw = fill(blob(base, src)), fill(blob(new, src))
+            if braw == nraw: continue   # the release did not change it: the owner's file stays exactly as it is
             try:
-                b, o, n = jload(fill(blob(base, src))), jload(blob("HEAD", p)), jload(fill(blob(new, src)))
+                b, o, n = jload(braw), jload(blob("HEAD", p)), jload(nraw)
             except ValueError as e:
                 P.clash("settings", p, ("not valid JSON, so it cannot be merged: %s\n" % e).encode()); continue
             if n is None or not isinstance(o, dict): continue
-            m = merge_settings(b or {}, o, n)
+            m, ch = settings_delta(b or {}, o, n, len(folder.split("/")) if folder else 0)
             if m != o: P.add("M", "settings", p, (json.dumps(m, indent=2) + "\n").encode())
+            if ch:
+                with open(os.path.join(out, "settings.txt"), "a") as f:
+                    for sg, w, x in ch: f.write("%s\t%s\t%s\t%s\n" % (p, sg, w, x.replace("\t", " ").replace("\n", " ")))
     # hub.conf: new keys with their defaults; an existing value is never changed
     d, cur = blob(new, "templates/hub.conf.defaults"), blob("HEAD", "hub.conf")
     if d is not None and cur is not None:
@@ -271,6 +465,9 @@ def plan(base, new, out, apply_to=None, record=None):
         for r in P.rows: f.write("\t".join(r) + "\n")
     clash = any(r[0] == "C" for r in P.rows)
     if apply_to and not clash:
+        for st, kind, p in P.rows:   # every path checked before the first write
+            why = unsafe_path(p) or inside(apply_to, p)
+            if why: raise Unsafe("%s: %s" % (p, why))
         for st, kind, p in P.rows:
             dst = os.path.join(apply_to, p)
             if st == "D":
@@ -280,6 +477,9 @@ def plan(base, new, out, apply_to=None, record=None):
             os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
             keep = os.stat(dst).st_mode & 0o777 if os.path.exists(dst) else 0o644
             if os.path.islink(dst): os.remove(dst)
+            if mode == "120000":
+                if os.path.lexists(dst): os.remove(dst)
+                os.symlink(data.decode("utf-8", "surrogateescape"), dst); continue
             open(dst, "wb").write(data)
             os.chmod(dst, 0o755 if mode == "100755" else (0o644 if mode == "100644" else keep))
         repo, release, commit = record
@@ -304,9 +504,19 @@ def main(a):
             s = sum(1 for p, (m, sha) in tt.items() if (classify(rules, p) or ("",))[0] == "copied" and ot.get(p, ("", ""))[1] == sha)
             if s >= score: best, score = t, s
         print(best); return 0
-    if a[0] == "notes" and len(a) == 3:
+    if a[0] == "check" and len(a) in (3, 4):
+        tree(a[1], True); tree(a[2], True)
+        if len(a) == 4:   # the plan another update.py made: only paths the update may write (by this hub's rules)
+            rules = rules_of((blob(a[2], "templates/owned-paths") or b"").decode())
+            for l in open(a[3]).read().splitlines():
+                st, kind, p = (l.split("\t") + ["", "", ""])[:3]
+                why = unsafe_path(p)
+                if not why and not (kind == "conf" and p == "hub.conf") and not classify(rules, p): why = "not a path the update may write"
+                if why: raise Unsafe("%s: %s" % (p, why))
+        return 0
+    if a[0] == "notes" and len(a) in (3, 4):
         ch = (blob(a[2], "CHANGELOG.md") or b"").decode()
-        to = re.sub(r"^.*/v", "", a[2]); keep, out = False, []
+        to = a[3] if len(a) == 4 else re.sub(r"^.*/v", "", a[2]); keep, out = False, []
         for l in ch.splitlines():
             m = re.match(r"^## (\d+\.\d+\.\d+)\b", l)
             if m: keep = vkey(a[1]) < vkey(m.group(1)) <= vkey(to)
@@ -324,4 +534,7 @@ def main(a):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Unsafe as e:
+        print("update: refused: the release has an unsafe path (nothing written): %s" % e, file=sys.stderr); sys.exit(2)
