@@ -287,7 +287,7 @@ hands read-only work to a **role**, and the hub decides which model runs it:
 ```bash
 bin/roles                                                  # each role, its model, why any candidate was skipped
 bin/keys                                                   # each AI tool: key stored or missing, and what it still needs
-bin/keys set glm                                           # store a tool's key from a hidden prompt (deepseek, glm, muse, gemini)
+bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, gemini)
 bin/agent --role reviewer --folder projects/app < task.md  # the task comes on stdin, never as an argument
 ```
 
@@ -350,12 +350,12 @@ secret store. There is no server, and no value is printed, written to a file or 
 that signature against the keys GitHub publishes for the sender.
 
 ```bash
-bin/keys share <github-user> deepseek glm          # sealed to <github-user>'s ssh-ed25519/ssh-rsa keys on GitHub; asks first
+bin/keys share <github-user> deepseek kimi         # sealed to <github-user>'s ssh-ed25519/ssh-rsa keys on GitHub; asks first
 bin/keys share <github-user> --all > keys.age      # every key of this hub; --days N (1-30, default 7) sets the expiry
 bin/keys receive keys.age                    # the recipient: opens it with ~/.ssh/id_ed25519 or id_rsa (-i <identity>)
 bin/keys receive --new                       # an SSH key in 1Password or on a hardware key: prints an age1… key to send
 bin/keys share age1… deepseek                # the sender then seals to that key instead
-bin/keys share <github-user> glm --as <you> -i ~/.ssh/work_ed25519   # sign as your GitHub user with another key
+bin/keys share <github-user> kimi --as <you> -i ~/.ssh/work_ed25519   # sign as your GitHub user with another key
 bin/keys receive keys.age --from <github-user>     # take only a block signed by that GitHub user
 bin/keys share <github-user> --all --link   # prints a one-time https link instead (HUB_ONETIME_URL in hub.conf)
 bin/keys receive https://us.onetimesecret.com/secret/…   # the recipient: fetches it once, then as above
@@ -397,7 +397,8 @@ bin/keys receive https://us.onetimesecret.com/secret/…   # the recipient: fetc
 
 ## Providers behind Claude Code
 
-A focus session can run Claude Code against DeepSeek instead of Anthropic. The CLI stays Claude Code, so hooks,
+A focus session can run Claude Code against DeepSeek instead of Anthropic; Kimi (Moonshot AI) and Qwen (Alibaba Cloud
+Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
 `--agents` and session end work as before; only the endpoint and models change. Rows live in `bin/lib.sh`
 (contract: `.ade/context/providers.md`).
 
@@ -426,7 +427,9 @@ A focus session can run Claude Code against DeepSeek instead of Anthropic. The C
   your Anthropic default. Claude Code's first-run prompts may show once there.
 - **Data sharing:** everything the session reads goes to DeepSeek (code, notes, tool output). That is the owner's
   decision per hub, recorded in ADR 0002; do not use it for client work.
-- GLM is disabled until it passes the same checks as DeepSeek. Meta is not offered.
+- Kimi and Qwen are disabled until they pass the same checks as DeepSeek: every feature is a no-go until the owner's
+  live spike records a verdict in `.ade/context/engines.md`. Both are owner-only too (`bin/keys set kimi|qwen`).
+  Meta is not offered.
 
 ## What a hub has
 

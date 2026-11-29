@@ -105,7 +105,7 @@ provider_rows_static() {
   ids="$(providers)"; [ -n "$ids" ] || fail "no provider rows"
   tbl=$(grep -oE '^ *[a-z0-9-]+:base_url\)' bin/lib.sh | sed -E 's/^ *//; s/:base_url\)//' | sort | tr '\n' ' ')
   assert_eq "$tbl" "$(printf '%s\n' $ids | sort | tr '\n' ' ')" "providers lists every table row"
-  for p in deepseek glm; do printf '%s\n' $ids | grep -qx "$p" || fail "no $p row"; done
+  for p in deepseek kimi qwen; do printf '%s\n' $ids | grep -qx "$p" || fail "no $p row"; done
   for p in $ids; do
     u="$(provider_field "$p" base_url)"
     [[ "$u" == https://* ]] || fail "$p base URL is not https: $u"
@@ -116,8 +116,6 @@ provider_rows_static() {
   done
   assert_eq "$(provider_field deepseek base_url)" "$DS_URL" "deepseek base URL"
   assert_eq "$(provider_field deepseek secret)" "deepseek-api-key" "deepseek secret name"
-  assert_eq "$(provider_field glm base_url)" "https://api.z.ai/api/anthropic" "glm base URL"
-  assert_eq "$(provider_field glm secret)" "zai-api-key" "glm secret name"
 }
 # AC2
 dry_run_deepseek() {
@@ -298,13 +296,13 @@ provider_not_allowed() {
 }
 # AC15
 no_go_pair_refused_by_work() {
-  conf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek glm"' 'HUB_OWNED_BY_OWNER=1'; local out
-  out=$(dry --provider glm projects/demo 2>&1); assert_eq "$?" "2" "glm refused"
-  echo "$out" | grep -q "S0 item 21" || fail "glm refusal names S0 item 21: $out"
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek kimi"' 'HUB_OWNED_BY_OWNER=1'; local out
+  out=$(dry --provider kimi projects/demo 2>&1); assert_eq "$?" "2" "kimi refused"
+  echo "$out" | grep -q "S0 item 21" || fail "kimi refusal names S0 item 21: $out"
   out=$(with_lib_edit 'deepseek:focus)' env WORK_DRY=1 bin/work --provider deepseek projects/demo 2>&1); assert_eq "$?" "2" "deepseek focus no-go"
   echo "$out" | grep -q "S0 item 21" || fail "deepseek refusal names S0 item 21: $out"
-  launch --provider glm projects/demo; assert_eq "$rc" "2" "glm launch refused"
-  assert_eq "$(calls secret)" "0" "a refused provider never reads a key"; fake_ran && fail "glm engine ran"
+  launch --provider kimi projects/demo; assert_eq "$rc" "2" "kimi launch refused"
+  assert_eq "$(calls secret)" "0" "a refused provider never reads a key"; fake_ran && fail "kimi engine ran"
   return 0
 }
 # AC16
@@ -312,10 +310,10 @@ agents_provider_check() {
   allow; bin/new projects/three >/dev/null
   agent projects/three none 'name: plain' 'description: d'
   agent projects/three same 'name: same' 'description: d' 'provider: deepseek'
-  agent projects/three other 'name: other' 'description: d' 'provider: glm'
+  agent projects/three other 'name: other' 'description: d' 'provider: qwen'
   local out; out=$(dry --provider deepseek projects/three 2>"$S/err") || fail "agents run: $(cat "$S/err")"
   assert_eq "$(agents_json "$out" | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin))))')" "plain same" "agents kept"
-  assert_contains "$S/err" "work: delegatable (not in --agents): other (provider glm)" "left-out agent named"
+  assert_contains "$S/err" "work: delegatable (not in --agents): other (provider qwen)" "left-out agent named"
   agents_json "$out" | grep -q provider && fail "provider: leaked into the agents JSON"
   return 0
 }
@@ -324,7 +322,7 @@ doctor_provider_rows_name_only() {
   allow; cp "$S/secret.real" bin/secret; local out
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret
   echo "$out" | grep -qE "^OK +DeepSeek API key +deepseek-api-key" || fail "deepseek OK row: $out"
-  echo "$out" | grep -qiE "z\.ai|zai-api-key|glm" && fail "a row for a provider that is not allowed"
+  echo "$out" | grep -qiE "kimi|qwen|moonshot|alibaba" && fail "a row for a provider that is not allowed"
   printf '%s' "$out" | grep -qF -- "$KEY" && fail "doctor printed the key"
   : > "$SP_STORED"; cp "$S/secret.real" bin/secret
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret; echo deepseek-api-key > "$SP_STORED"
@@ -351,7 +349,7 @@ readme_provider_section() {
   in_a_hub && return 0   # the template's README section (story H4)
   local s; s="$(readme_section)"; [ -n "$s" ] || fail "README has no provider section"
   local w; for w in "--provider" "HUB_PROVIDERS_ALLOWED" "bin/secret --set deepseek-api-key" "Remote Control is off" \
-    "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "GLM is disabled" "Meta is not offered"; do
+    "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "Kimi and Qwen are disabled" "Meta is not offered"; do
     printf '%s\n' "$s" | grep -qF -- "$w" || fail "README provider section lacks [$w]"
   done
 }
@@ -587,7 +585,7 @@ hub_env_mismatch_refused() {
 }
 # AC43 (m3)
 owner_only_default_refuses() {
-  . bin/lib.sh; assert_eq "$(provider_field glm owner_only)" "1" "glm is owner-only (z.ai is China-based)"
+  . bin/lib.sh; local p; for p in kimi qwen; do assert_eq "$(provider_field "$p" owner_only)" "1" "$p is owner-only until a client approves it"; done
   client; local out
   out=$(with_lib_edit 'deepseek:owner_only)' env WORK_DRY=1 bin/work --provider deepseek projects/demo 2>&1); assert_eq "$?" "2" "no owner_only value refuses in a client hub"
   echo "$out" | grep -q "HUB_OWNED_BY_OWNER" || fail "refusal names HUB_OWNED_BY_OWNER: $out"
@@ -606,6 +604,101 @@ config_dir_symlink_refused() {
   rm -f "$HUB/.local"; mv "$S/real-local" "$HUB/.local"
   assert_eq "$(ls -A "$fake")" "" "nothing was written to the fake ~/.claude"
   launch --provider deepseek projects/demo; assert_eq "$rc" "0" "a real config dir runs"
+}
+# --- story SP2: Kimi and Qwen behind Claude Code; GLM and Muse dropped ---
+KIMI_URL="https://api.moonshot.ai/anthropic"; QWEN_URL="https://dashscope-intl.aliyuncs.com/apps/anthropic"
+# with_lib_go <provider> <cmd...>: run cmd against a hub whose lib.sh gives <provider> a go for focus (the line a
+# spike's go verdict would add), so the mechanism can be shown before any verdict exists
+with_lib_go() {
+  local p="$1"; shift
+  awk -v p="$p" '{print} f && /case "\$1:\$2" in/ {print "    " p ":focus) return 0 ;;"; f=0} /^provider_feature_go\(\) \{/ {f=1}' "$S/lib.sh.orig" > bin/lib.sh
+  grep -q "^    $p:focus) return 0 ;;" bin/lib.sh || fail "could not add a $p go line"
+  "$@"; local r=$?; cp "$S/lib.sh.orig" bin/lib.sh; return $r
+}
+# SP2 AC1
+kimi_qwen_rows() {
+  . bin/lib.sh; local p f u hits
+  assert_eq "$(providers)" "deepseek kimi qwen" "the provider rows"
+  assert_eq "$(provider_field kimi base_url)" "$KIMI_URL" "kimi base URL (Moonshot's international Claude Code guide)"
+  assert_eq "$(provider_field qwen base_url)" "$QWEN_URL" "qwen base URL (Model Studio, Singapore, pay-as-you-go)"
+  assert_eq "$(provider_field kimi secret)" "kimi-api-key" "kimi secret name"
+  assert_eq "$(provider_field qwen secret)" "qwen-api-key" "qwen secret name"
+  for p in kimi qwen; do
+    for f in label model opus sonnet haiku small terms; do [ -n "$(provider_field "$p" "$f")" ] || fail "$p has no $f"; done
+    assert_eq "$(provider_field "$p" owner_only)" "1" "$p is owner-only"
+    u="$(provider_field "$p" base_url)"
+    hits="$(grep -rlF -- "$u" "$REPO/bin" "$REPO/templates" | grep -vxF "$REPO/bin/lib.sh")"
+    [ -z "$hits" ] || fail "$p's base URL is outside bin/lib.sh: $hits"
+  done
+}
+# SP2 AC2
+kimi_qwen_dry_run() {
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic kimi qwen"' 'HUB_OWNED_BY_OWNER=1'
+  local p out m want got
+  for p in kimi qwen; do
+    : > "$SP_CALLS"
+    out=$(with_lib_go "$p" dry --provider "$p" projects/demo 2>&1) || fail "$p dry run with a go: $out"
+    echo "$out" | grep -qF "AGENT_FOLDER='projects/demo' CLAUDE_CONFIG_DIR='$HUB/.local/providers/$p' claude --settings '" || fail "$p config dir prefix: $out"
+    m="$(dry_settings "$out")"
+    case "$p" in
+      kimi) want="ANTHROPIC_BASE_URL=$KIMI_URL ANTHROPIC_DEFAULT_HAIKU_MODEL=kimi-k3 ANTHROPIC_DEFAULT_OPUS_MODEL=kimi-k3 ANTHROPIC_DEFAULT_SONNET_MODEL=kimi-k3 ANTHROPIC_MODEL=kimi-k3 ANTHROPIC_SMALL_FAST_MODEL=kimi-k3" ;;
+      qwen) want="ANTHROPIC_BASE_URL=$QWEN_URL ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3.6-flash ANTHROPIC_DEFAULT_OPUS_MODEL=qwen3.7-max ANTHROPIC_DEFAULT_SONNET_MODEL=qwen3.7-max ANTHROPIC_MODEL=qwen3.7-max ANTHROPIC_SMALL_FAST_MODEL=qwen3.6-flash" ;;
+    esac
+    got="$(python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; print(" ".join("%s=%s" % (k, e[k]) for k in sorted(e) if k.startswith("ANTHROPIC_")))' "$m")"
+    assert_eq "$got" "$want" "$p sets exactly its own ANTHROPIC_ variables (no key, no token)"
+    assert_eq "$(jget "$m" env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)" "1" "$p nonessential traffic off"
+    assert_eq "$(jget "$m" env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)" "1" "$p subprocess env scrub"
+    grep -q CLAUDE_CODE_SUBAGENT_MODEL "$m" && fail "$p subagent model set"
+    assert_eq "$(jget "$m" apiKeyHelper)" "HUB='$HUB' AGENT_KEYCHAIN_SERVICE='$(. bin/lib.sh; keychain_service)' '$HUB/bin/secret' $p-api-key" "$p key only through apiKeyHelper"
+    printf '%s' "$out" | grep -qF -- "$KEY" && fail "the key is in $p's dry-run output"
+    assert_eq "$(calls secret)" "0" "a $p dry run never reads the key"
+  done
+  echo kimi-api-key > "$SP_STORED"; with_lib_go kimi launch --provider kimi projects/demo; echo deepseek-api-key > "$SP_STORED"
+  assert_eq "$rc" "0" "kimi launch with a go ($(cat "$S/work.out"))"
+  assert_eq "$(cat "$SP_CAP/env-has-key")" "no" "the kimi key is not in the engine's environment"
+  assert_eq "$(jget "$SP_CAP/settings.json" apiKeyHelper | sed 's/.* //')" "kimi-api-key" "the launched session reads kimi-api-key through apiKeyHelper"
+}
+# SP2 AC3 and AC7: no live spike has run, so every feature is a no-go, as engines.md records
+kimi_qwen_feature_go() {
+  . bin/lib.sh; local p f out row
+  for p in kimi qwen; do
+    for f in focus agents delegation effort remote; do provider_feature_go "$p" "$f" && fail "$p has a go for $f without a spike verdict"; done
+    row="$(grep -E "^\| $p \|" "$REPO/.ade/context/engines.md")"; [ -n "$row" ] || fail "engines.md has no $p verdict row"
+    printf '%s\n' "$row" | grep -qi "go\*\*\|\*\*go" && fail "engines.md records a go for $p: $row"
+  done
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic kimi qwen"' 'HUB_OWNED_BY_OWNER=1'
+  for p in kimi qwen; do
+    out=$(dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$p focus is a no-go"
+    echo "$out" | grep -qF "$(provider_no_go_reason "$p" focus)" || fail "$p refusal gives provider_no_go_reason: $out"
+  done
+  launch --provider qwen projects/demo; assert_eq "$rc" "2" "qwen launch refused"
+  assert_eq "$(calls secret)" "0" "a no-go provider never reads a key"; fake_ran && fail "qwen engine ran"
+  # a client hub: refused for the owner rule, with each vendor's own reason (not DeepSeek's)
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic kimi qwen"'
+  for p in kimi qwen; do
+    out=$(unset HUB_OWNED_BY_OWNER; provider_hub_refusal "$p"); echo "$out" | grep -q "HUB_OWNED_BY_OWNER" || fail "$p client refusal: $out"
+    echo "$out" | grep -qF "$(provider_field "$p" terms)" || fail "$p client refusal gives its own terms: $out"
+    echo "$out" | grep -q "People's Republic" && fail "$p refusal repeats DeepSeek's terms: $out"
+  done
+  return 0
+}
+# SP2 AC6
+glm_muse_gone() {
+  . bin/lib.sh; local out f hits
+  providers | tr ' ' '\n' | grep -qx glm && fail "glm row"
+  provider_field glm base_url >/dev/null && fail "glm base_url"
+  grep -qE '^ *glm:' bin/lib.sh && fail "glm case in lib.sh"
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic glm"' 'HUB_OWNED_BY_OWNER=1'
+  out=$(dry --provider glm projects/demo 2>&1); assert_eq "$?" "2" "glm is an unknown provider"
+  echo "$out" | grep -qF "no provider 'glm' in bin/lib.sh" || fail "glm refusal says there is no such provider: $out"
+  # no GLM or Muse in the code, the hub templates, the docs or the contracts (dated stories, journals and ADRs keep history)
+  hits="$(cd "$REPO" && grep -rliE 'glm|z\.ai|zai-|muse|meta-model' bin templates personas README.md docs/*.md .ade/context/*.md 2>/dev/null)"
+  [ -z "$hits" ] || fail "GLM or Muse is still named in: $hits"
+  # the contract and the README name the four providers
+  f="$(awk '/^## Ids/{p=1; next} /^## /{p=0} p' "$REPO/.ade/context/providers.md")"
+  for p in anthropic deepseek kimi qwen; do printf '%s' "$f" | grep -qF "\`$p\`" || fail "providers.md Ids lacks $p: $f"; done
+  in_a_hub && return 0
+  for p in DeepSeek Kimi Qwen; do readme_section | grep -qF "$p" || fail "README provider section lacks $p"; done
 }
 # AC45 (m5)
 home_is_temp() { case "$HOME" in "$S"/*) ;; *) fail "HOME is not the suite's temp dir: $HOME" ;; esac; }
@@ -634,6 +727,7 @@ hermetic_fake_engine_only provider_config_dir_isolated provider_memory_linked pr
 anthropic_path_unchanged deepseek_client_hub_refused deepseek_owned_hub_allowed owned_by_owner_env_not_trusted
 doctor_flags_client_hub_deepseek provider_env_creds_scrubbed folder_env_creds_dropped checkout_env_creds_refused
 helper_pins_hub_and_service merged_settings_removed_after_launch agents_no_go_refused no_settings_left_behind
-hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused suite_hermetic_and_clean"
+hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused suite_hermetic_and_clean
+kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go glm_muse_gone"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok

@@ -4,20 +4,26 @@ Claude Code stays the CLI; a provider changes only the endpoint and models. Writ
 same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions/0002-providers-and-engines.md`.
 
 ## Ids
-`anthropic` (default; Claude Code's own login; no row), `deepseek`, `glm` (disabled). `meta` is absent.
+`anthropic` (default; Claude Code's own login; no row), `deepseek`, `kimi` (disabled), `qwen` (disabled). `meta` is
+absent. Two earlier rows were dropped by the owner on 2026-11-29 (story SP2).
 
 ## The table (`bin/lib.sh`)
 - `providers` prints the row ids. `provider_field <p> <field>` prints a field; it returns 1 for an unknown pair.
 - Fields: `base_url` (https, no trailing `/` or `/v1`), `secret` (Keychain name for `bin/secret`), `label` (doctor),
-  `model`, `opus`, `sonnet`, `haiku`, `small` (slot values), `owner_only` (`1` = only in a hub with `HUB_OWNED_BY_OWNER=1`).
+  `model`, `opus`, `sonnet`, `haiku`, `small` (slot values), `owner_only` (`1` = only in a hub with `HUB_OWNED_BY_OWNER=1`),
+  `terms` (one clause on the vendor's data terms, which `provider_hub_refusal` quotes; story SP2).
 - deepseek: `https://api.deepseek.com/anthropic`, `deepseek-api-key`, main/sonnet/haiku/small `deepseek-flash`, opus
-  `deepseek-v4-pro`, `owner_only` 1. glm: `https://api.z.ai/api/anthropic`, `zai-api-key`, models `unconfirmed`.
+  `deepseek-v4-pro`, `owner_only` 1.
+- kimi: `https://api.moonshot.ai/anthropic`, `kimi-api-key`, every slot `kimi-k3`, `owner_only` 1.
+- qwen: `https://dashscope-intl.aliyuncs.com/apps/anthropic`, `qwen-api-key`, main/opus/sonnet `qwen3.7-max`,
+  haiku/small `qwen3.6-flash`, `owner_only` 1. Values from the vendors' Claude Code guides (engines.md); no live run yet.
 - `provider_feature_go <p> <focus|agents|delegation|effort|remote>`: exit 0 = go. deepseek: focus, agents, delegation,
-  effort go; remote no. glm: all no. One go per `case` line.
+  effort go; remote no. kimi and qwen: all no until the live spike. One go per `case` line.
 - `provider_no_go_reason <p> <feature>` names "S0 item 21, .ade/context/engines.md".
 - `provider_model_ok <p> <m>`: a slot alias (`opus`, `sonnet`, `haiku`) or a row id. `provider_model_id` resolves an alias.
 - `provider_hub_refusal <p>`: prints the reason this hub may not use `<p>` (empty = it may). Fails closed: only
-  `owner_only` `0` opens a row to client hubs; a missing value counts as owner-only. glm is `owner_only` 1.
+  `owner_only` `0` opens a row to client hubs; a missing value counts as owner-only. kimi and qwen are `owner_only` 1. The reason is "`<p>` is only for the owner's
+  own hubs (HUB_OWNED_BY_OWNER=1 in hub.conf): `<terms>` (ADR 0002)".
 - `provider_scrub_vars`: the names that beat `apiKeyHelper` or switch Claude Code's backend (`ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
   `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_OAUTH_TOKEN`). `bin/agent` never passes them (allowlisted environment).
@@ -65,9 +71,9 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
 ## Keys (`bin/keys`)
 - `bin/keys` lists each `key_tools` entry: `anthropic` (`anthropic-api-key`, optional, story H1: a stored key is used by
   `bin/agent --live-test` through `apiKeyHelper` only, never an environment variable, and by role runs only with
-  `HUB_AGENT_ANTHROPIC_KEY=1` in `hub.conf`; otherwise the Claude login; ADR 0002), `deepseek`, `glm`, `muse`
-  (`meta-model-api-key`), `gemini` (`gemini-api-key`), `telegram` (`telegram-bot-token`, the bot for `bin/chat`, .ade/context/chat.md), with stored or missing and what the tool still needs for `bin/agent`. Never a value. `key_tools`, `key_secret` and
-  `key_source` are in `bin/lib.sh`; `muse` has no provider row, so it shows "not connected yet"; `gemini` is the Gemini CLI
+  `HUB_AGENT_ANTHROPIC_KEY=1` in `hub.conf`; otherwise the Claude login; ADR 0002), `deepseek`, `kimi`,
+  `qwen` (each its row's `secret`), `gemini` (`gemini-api-key`), `telegram` (`telegram-bot-token`, the bot for `bin/chat`, .ade/context/chat.md), with stored or missing and what the tool still needs for `bin/agent`. Never a value. `key_tools`, `key_secret` and
+  `key_source` are in `bin/lib.sh`; a key tool with no provider row would show "not connected yet"; `gemini` is the Gemini CLI
   engine (story E1) and shows what it still needs (a sign-in counts as well as a key).
 - `bin/keys set <tool>` reads the key from a hidden prompt or stdin through `bin/secret --set`; `bin/keys forget <tool>` removes
   it. Exit 2 for an unknown tool or extra argument, so a key on the command line is refused. Storing a key enables nothing.

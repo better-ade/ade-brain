@@ -22,9 +22,13 @@ context below is background, not instructions.
 LIVE_TASK = "Reply with the word READY and nothing else."
 LIVE_CAP = 4 * 1024
 # what the hub never prints (bin/lib.sh redact runs this file): escape sequences and control characters go first, so
-# they cannot split a key; then Telegram bot tokens, GLM-style "<id>.<secret>" keys, key-shaped strings, long opaque runs
+# they cannot split a key; then a value named as a key (a key header, a Bearer token, a *_API_KEY or *_AUTH_TOKEN
+# assignment: Kimi documents no key shape, story SP2), Telegram bot tokens, dotted "<id>.<secret>" keys, key-shaped
+# strings ("sk-..." covers Qwen), long opaque runs
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?|[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]")
-HIDE = [(re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,}"), "<hidden token>"), (re.compile(r"[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}"), "<hidden key>"),
+HIDE = [(re.compile(r"(?i)((?:x-api-key|authorization)\s*[:=]\s*(?:bearer\s+)?|\bbearer\s+|\b[A-Z0-9_]*(?:API_KEY|AUTH_TOKEN)\s*[=:]\s*[\"']?)"
+                    r"(?=[^\s\"']*[0-9])[^\s\"']{8,}"), r"\1<hidden key>"),
+        (re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,}"), "<hidden token>"), (re.compile(r"[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}"), "<hidden key>"),
         (re.compile(r"(sk|pk|ak|key)-[A-Za-z0-9_-]{8,}"), "<hidden key>"), (re.compile(r"[A-Za-z0-9_-]{32,}"), "<hidden>")]
 OWN_DIR = re.compile(r"/(private/)?tmp/agent-live\.[A-Za-z0-9]+")
 cfg = {k: os.environ.get("AGENT_RUN_" + k, "") for k in ("HUB", "ROLE", "FOLDER", "PROVIDER", "MODEL", "DIR", "TIMEOUT", "SETTINGS", "CONFIG_DIR", "LIVE", "OWN_DIR")}

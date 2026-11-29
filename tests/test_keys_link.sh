@@ -34,7 +34,7 @@ as() { local h="$1"; shift; HOME="$h" "$@"; }
 # made-up values, built at run time so the test's own source never holds one
 R="$$$RANDOM"; V1="sk-link-ONE-$R"; V2="sk-link-TWO-$R"
 printf '%s\n' "$V1" | as "$HA" bin/keys set deepseek >/dev/null 2>&1 || fail "A stores deepseek"
-printf '%s\n' "$V2" | as "$HA" bin/keys set glm >/dev/null 2>&1 || fail "A stores glm"
+printf '%s\n' "$V2" | as "$HA" bin/keys set kimi >/dev/null 2>&1 || fail "A stores kimi"
 stored() { find "$1/.config/ade/secrets" -type f 2>/dev/null; }
 lines() { wc -l < "$1" | tr -d ' '; }
 armor_only() { awk 'NR==1 && $0!="-----BEGIN AGE ENCRYPTED FILE-----"{bad=1} {last=$0} END{exit (bad || last!="-----END AGE ENCRYPTED FILE-----")}' "$1"; }
@@ -44,7 +44,7 @@ rows = [json.loads(l) for l in open(sys.argv[1]) if "/conceal" in l]
 print(json.loads(rows[int(sys.argv[2]) - 1]["body"])["secret"][sys.argv[3]])' "$LOG" "$1" "$2"; }
 
 # --- AC1: --link uploads only the armored, sealed block and prints one https link
-echo y | as "$HA" bin/keys share b deepseek glm --as a --link > "$T/o1" 2> "$T/e1"; assert_eq "$?" 0 "share --link: $(cat "$T/e1")"
+echo y | as "$HA" bin/keys share b deepseek kimi --as a --link > "$T/o1" 2> "$T/e1"; assert_eq "$?" 0 "share --link: $(cat "$T/e1")"
 assert_eq "$(lines "$T/o1")" 1 "stdout is one line: $(cat "$T/o1")"
 LINK="$(cat "$T/o1")"
 [[ "$LINK" =~ ^https://ots\.test/secret/[a-z0-9]{62}$ ]] || fail "stdout is one https link on HUB_ONETIME_URL: $LINK"
@@ -99,7 +99,7 @@ FA="$(ssh-keygen -lf "$HA/.ssh/id_ed25519.pub" | cut -d' ' -f2)"
 grep -qF "from:    a (verified: signed by $FA)" "$T/e4" || fail "the signature is checked as I5 does: $(cat "$T/e4")"
 grep -q "store these? \[y/N\]" "$T/e4" || fail "receive asks before storing: $(cat "$T/e4")"
 assert_eq "$(as "$HB" bin/secret deepseek-api-key)" "$V1" "B has A's deepseek key"
-assert_eq "$(as "$HB" bin/secret zai-api-key)" "$V2" "B has A's glm key"
+assert_eq "$(as "$HB" bin/secret kimi-api-key)" "$V2" "B has A's kimi key"
 "$REAL_PY" -c 'import json, sys
 r = [json.loads(l) for l in open(sys.argv[1])][-1]
 assert r["path"] == "/api/v3/guest/secret/%s/reveal" % sys.argv[2] and json.loads(r["body"]) == {"continue": True}, r' "$LOG" "$ID" || fail "the fetch is a reveal of that secret"

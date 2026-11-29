@@ -20,11 +20,12 @@ The hub side of ade-cli's `.ade/context/hub-interface.md` (`ade setup`, A5; `ade
   UTF-8) trimmed of whitespace is exactly `READY`. Exit 1 otherwise, the last line `agent: live test of <p>:<m> failed:
   <why>; details: <err file>`, where `<why>` is a refusal, `the output is not exactly READY; it said: <last line>` or
   the engine failure plus its last line (keys hidden). `gemini` (the live test does not run E1's Gemini CLI engine yet;
-  a `gemini:<model>` role entry does) and `muse` (no provider row) exit 1.
+  a `gemini:<model>` role entry does) and `telegram` (a key tool with no provider row) exit 1.
   Exit 2: usage, a bad id, model or folder, or a stored Anthropic key that cannot be read or is empty.
 - Hidden (`agent.py --redact`, which `redact` in `bin/lib.sh` runs): escape sequences and control characters (except
-  tab and newline) are removed first, then `[0-9]{6,12}:[A-Za-z0-9_-]{30,}` (bot token), `[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}`
-  (GLM-style `<id>.<secret>`), `(sk|pk|ak|key)-[A-Za-z0-9_-]{8,}`, any `[A-Za-z0-9_-]{32,}` run.
+  tab and newline) are removed first, then a value named as a key (after `x-api-key:`, `Authorization:`, `Bearer `, or
+  a `*_API_KEY`/`*_AUTH_TOKEN` assignment; 8 or more non-space characters with a digit; story SP2), then `[0-9]{6,12}:[A-Za-z0-9_-]{30,}` (bot token), `[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}`
+  (dotted `<id>.<secret>`), `(sk|pk|ak|key)-[A-Za-z0-9_-]{8,}`, any `[A-Za-z0-9_-]{32,}` run.
 
 ## `bin/keys` and the Anthropic API key (ADR 0002)
 - `anthropic` is a `key_tools` entry: Keychain name `anthropic-api-key`, `bin/keys set anthropic` (stdin or hidden

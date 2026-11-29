@@ -1,7 +1,8 @@
 # Engines and providers: S0 item 21 findings (2026-11-09)
 
 Spike for story SP (`docs/stories/SP-providers.md`). No product code. Tested on **Claude Code 2.1.319** (macOS, native
-install). DeepSeek was tested with the owner's key; GLM and Meta come from vendor docs only (no keys stored, no requests sent).
+install). DeepSeek was tested with the owner's key; Kimi and Qwen (story SP2, 2026-11-29) come from vendor docs only (no keys
+stored, no requests sent).
 
 Method: every run used a fresh temp `CLAUDE_CONFIG_DIR`, `env -i` (no inherited shell variables), `DISABLE_AUTOUPDATER=1`,
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and a throwaway directory holding only dummy files (`notes.txt`,
@@ -15,10 +16,12 @@ spike output for the key value found nothing.
 | Provider | Focus session (`bin/work`) | `--agents` sub-agents | Delegation (headless `claude -p`) | Thinking/`--effort` | Remote Control |
 |---|---|---|---|---|---|
 | deepseek | **go** | **go** | **go** | **go** (accepted; see below) | no (not tested; off by rule) |
-| glm | **no-go until tested** (z.ai documents Claude Code support; no key, so no canary run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
-| meta | **no-go** (endpoint is official but never tested; likely rejects fields Claude Code sends, see Meta) | no-go | no-go | no-go | no (off by rule) |
+| kimi | no-go until tested (Moonshot documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| qwen | no-go until tested (Model Studio documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 
-Per SP AC18, the `meta` row does not ship in SP (no go). GLM ships only after the same canary runs with a z.ai key.
+Kimi and Qwen ship as rows with no go line (story SP2); a feature turns go only after the live spike below records
+its verdict here. Two earlier candidates were dropped by the owner on 2026-11-29 (story SP2); their findings are in git
+history.
 
 Tool restriction (AC19): none needed for DeepSeek.
 
@@ -53,16 +56,17 @@ sub-agent's `model: haiku` resolved through the slot.
   `ANTHROPIC_AUTH_TOKEN`. The Anthropic API page (https://api-docs.deepseek.com/guides/anthropic_api) says
   `ANTHROPIC_API_KEY`, and lists `x-api-key` as fully supported and `Authorization: Bearer` as an alternative. Both work.
 - Fake server: `ANTHROPIC_AUTH_TOKEN` is sent as `Authorization: Bearer <token>` only.
-- **GLM** (official guide https://docs.z.ai/devpack/tool/claude): `ANTHROPIC_AUTH_TOKEN`.
-- **Meta** (https://dev.meta.ai/docs/protocols/messages): `Authorization: Bearer`, so `ANTHROPIC_AUTH_TOKEN`. `x-api-key`
-  is not mentioned.
+- **Kimi** (https://platform.kimi.ai/docs/guide/claude-code-kimi): `ANTHROPIC_AUTH_TOKEN`; the Messages API documents
+  `Authorization: Bearer`. `x-api-key` is not mentioned.
+- **Qwen** (https://www.alibabacloud.com/help/en/model-studio/claude-code): `ANTHROPIC_AUTH_TOKEN`; the Anthropic API
+  page accepts `x-api-key` or `Authorization: Bearer`.
 
 ### Credential option: 1 (`apiKeyHelper`) passes
 - **Headers sent (fake server, run t3).** `apiKeyHelper` sends the key in both `Authorization: Bearer <key>` and
   `x-api-key: <key>`.
 - **DeepSeek accepts it (run d1).** The run exited 0 with real model output.
-- **GLM and Meta are not verified.** Meta documents only Bearer, and whether it rejects an extra `x-api-key` header is
-  unknown.
+- **Kimi and Qwen are not verified.** Kimi documents only Bearer, and whether it rejects the extra `x-api-key` header
+  is unknown; Qwen documents both headers.
 - **Children don't see the key.** A `SessionStart` hook, a `PreToolUse` hook and a Bash tool command (`printenv`) all
   saw `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` **UNSET**:
   - fake server: run t3
@@ -138,7 +142,6 @@ refuse `--resume` / `--continue` across providers, or isolate the config dir.
   the same.
 - **DeepSeek accepts both** (runs d2, d3: success, correct answers). Per DeepSeek's docs, `adaptive` counts as enabled,
   `budget_tokens` is ignored and `output_config.effort` is supported. Verdict: **go** for DeepSeek.
-- **Meta:** the docs say `thinking: disabled` is a 400 and `budget_tokens` has no effect. `adaptive` is not documented.
 
 ### Behaviour canaries, real DeepSeek (`deepseek-flash`)
 - **Run d1** (`claude -p`, headless, the same path delegation uses):
@@ -201,76 +204,72 @@ provider layer.
 ### Remote Control
 Not tested, recorded as no: it needs a claude.ai login, and SP turns it off for every provider.
 
-## GLM (z.ai), docs only
+## Kimi (Moonshot AI), docs only (story SP2, read 2026-11-29)
 
-All facts are OFFICIAL unless marked:
+No key stored, no request sent. All facts OFFICIAL, read 2026-11-29:
 
 | Item | Finding | Source |
 |---|---|---|
-| Base URL (international) | `https://api.z.ai/api/anthropic` | https://docs.z.ai/devpack/tool/claude |
-| Base URL (China) | `https://open.bigmodel.cn/api/anthropic` | https://docs.bigmodel.cn/cn/coding-plan/tool/claude |
-| Auth | `ANTHROPIC_AUTH_TOKEN` | same guide |
-| Other variables | `API_TIMEOUT_MS=3000000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000` | same guide |
-| Checked against | Claude Code 2.0.14 | same guide |
-| Models | opus and sonnet `glm-5.3[1m]`, haiku `glm-5.3-flash[1m]` | same guide |
-| Plan models | the plan may call only GLM-5.3 and GLM-5.3-Flash | https://docs.z.ai/devpack/faq.md |
+| Base URL (international) | `https://api.moonshot.ai/anthropic` (in the `kimi` row) | https://platform.kimi.ai/docs/guide/claude-code-kimi (no date on the page) |
+| Base URL (China) | `https://api.moonshot.cn/anthropic` (not used) | https://platform.kimi.com/docs/guide/claude-code-kimi |
+| Auth | `ANTHROPIC_AUTH_TOKEN`; the API takes `Authorization: Bearer` | the guide; https://platform.kimi.ai/docs/api/messages |
+| Guide's slots | every slot, `CLAUDE_CODE_SUBAGENT_MODEL` too, `kimi-k3[1m]`; also `CLAUDE_CODE_EFFORT_LEVEL=max` ("K3 always reasons", Preserved Thinking) | the guide |
+| API models | `kimi-k3.1-pro` (default), `kimi-k3.1-pro-highspeed`, `kimi-k3` | https://platform.kimi.ai/docs/api/messages |
+| Key shape | not documented | none found |
 
-- **Slot defaults contradict.** The same pages also list `GLM-5.3-Flash` in all three slots as the defaults. Confirm with
-  a test.
-- **The guide is for the GLM Coding Plan.** Its quota "may only be used within officially supported tools"
-  (https://docs.z.ai/devpack/usage-policy.md). Not found: whether a pay-as-you-go key works on `/api/anthropic`.
-- **Unsupported Anthropic fields:** none listed officially.
-- **Terms:**
-  - API content is not used to improve services unless the user opts in (Terms of Use §IV.7).
-  - Individual (subscription) users' content may be used (§IV.5).
-  - Which clause covers a Coding Plan subscriber is unclear.
-  - Processing is "real-time", "not saved", generally in Singapore (privacy policy addendum).
-- **Still needed:**
-  1. A `zai-api-key` in the Keychain, then rerun the DeepSeek canaries (d1 to d4, plus the fake-server header check is
-     already done).
-  2. Confirm the endpoint accepts `apiKeyHelper`'s dual `x-api-key` + Bearer headers.
-  3. Confirm the slot mapping.
-  4. Find out which terms clause applies to the owner's plan.
+- **Row values:** every slot `kimi-k3` (the guide's model, without the `[1m]` context suffix, which is a Claude Code
+  alias). `kimi-k3.1-pro` is the API's newer default; which to use is a live-spike question.
+- **Terms are unclear (not resolved):**
+  - The help centre says API inputs and outputs are not used for training; no retention period, no storage country
+    (https://www.kimi.com/en/help/kimi-api/api-data-security, no date).
+  - The platform privacy policy (last updated 2026-11-25; NOVASCENT PRIVATE LIMITED, users outside mainland China) says
+    user content may train models unless the user opts out (governance@moonshot.ai) and is stored "outside your country
+    of residence"; it does not apply where the company processes data for enterprise customers
+    (https://platform.kimi.ai/docs/agreement/userprivacy).
+  - The consumer data-usage page says data is stored in mainland China and may train models; whether it covers the API
+    is unclear (https://www.kimi.com/en/help/others/data-usage).
+  - Zero data retention is enterprise-only, on request; the default retention is not stated
+    (https://platform.kimi.ai/docs/guide/zero-data-retention).
+  - So the row is `owner_only` 1 and its `terms` field says the terms disagree.
 
-## Meta (Muse), docs only
+## Qwen (Alibaba Cloud Model Studio), docs only (story SP2, read 2026-11-29)
 
-| Item | Finding | Status |
+No key stored, no request sent. All facts OFFICIAL, read 2026-11-29:
+
+| Item | Finding | Source |
 |---|---|---|
-| Endpoint | `POST https://api.meta.ai/v1/messages`, documented as Anthropic-compatible, so `ANTHROPIC_BASE_URL=https://api.meta.ai` | OFFICIAL (https://dev.meta.ai/docs/protocols/messages; the old `ai.developer.meta.com/docs` redirects to `dev.meta.ai`). Inference: Claude Code appends `/v1/messages` |
-| Token counting | `POST /v1/messages/count_tokens` | OFFICIAL |
-| Auth | `Authorization: Bearer <MODEL_API_KEY>` | OFFICIAL |
-| Claude Code guide | none | not found in Meta's docs |
-| Model IDs | `muse-spark-1.3` (recommended), `muse-spark-1.2`, `muse-spark-1.1`, `muse-wonder-1.0` (preview), and `-contributor` variants of Spark 1.3 and 1.2 | OFFICIAL (https://dev.meta.ai/docs/models.md). The plan's third-party values are confirmed |
+| Base URL (pay-as-you-go, recommended) | `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/apps/anthropic` (per workspace; other regions too) | https://www.alibabacloud.com/help/en/model-studio/claude-code (updated 2026-11-25); https://www.alibabacloud.com/help/en/model-studio/anthropic-api-messages (updated 2026-11-24) |
+| Base URL (in the `qwen` row) | `https://dashscope-intl.aliyuncs.com/apps/anthropic`, the legacy domain, which "remains available" (migration recommended) | the guide's FAQ; the Anthropic API page |
+| Other plans | Coding Plan `https://coding-intl.dashscope.aliyuncs.com/apps/anthropic`; Token Plan `https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic` (not used) | the guide |
+| Auth | `ANTHROPIC_AUTH_TOKEN`; the API accepts `x-api-key` or `Authorization: Bearer` | the guide; the Anthropic API page |
+| Key shape | a pay-as-you-go key starts with `sk-` (already hidden by `(sk\|pk\|ak\|key)-...` and blocked by paste-guard) | the guide |
+| Models (pay-as-you-go) | main, opus, sonnet and sub-agent `qwen3.7-max`; haiku `qwen3.6-flash` | the guide |
 
-**Fields Meta documents as 400s:**
-- the top-level fields `stop_sequences`, `top_k`, `container`, `inference_geo`, and **any unknown field**
-- system blocks that are not text
-- `thinking: {type: "disabled"}`
-- a named `tool_choice`
-- web-search `allowed_domains` / `blocked_domains` / `max_uses`
+- **Open issue for the owner:** the recommended endpoint is per workspace, and the table holds one fixed URL (no base
+  URL override exists). The row uses the documented legacy domain; moving to the workspace URL needs a decision (for
+  example a new `hub.conf` key), not taken here.
+- **Terms** (https://docs.modelstudio.console.alibabacloud.com/en/model-studio/data-retention-policy, read 2026-11-29):
+  business data is not used for training without separate consent; prompts and responses are kept up to 30 days by
+  default; zero data retention is per workspace in non-mainland regions; safety-flagged content is kept up to 2 years;
+  metadata is outside zero retention. The row is `owner_only` 1.
 
-`budget_tokens` has no effect.
+## Kimi and Qwen: spike runs and verdicts
 
-**Compared with Claude Code 2.1.319's actual request** (fake server, run t15):
-- Claude Code sends the top-level keys `context_management`, `max_tokens`, `messages`, `metadata`, `model`,
-  `output_config`, `stream`, `system`, `thinking`, `tools`.
-- It sends `thinking: {type: "adaptive", display: "omitted"}` and text-only system blocks, with no `tool_choice` and no
-  `stop_sequences` in these runs.
-- **Risk:** whether Meta treats `context_management`, `output_config` or `thinking.type=adaptive` as unknown, and so as
-  a 400, is undocumented.
+| Date | Provider | Run | Verdict |
+|---|---|---|---|
+| 2026-11-29 | kimi | none (no key; docs only) | no-go for every feature |
+| 2026-11-29 | qwen | none (no key; docs only) | no-go for every feature |
 
-**Terms (OFFICIAL, https://dev.meta.ai/docs/pricing-rate-limits):**
-- Standard mode: content is not used to train Meta models.
-- `-contributor` models: Meta trains on prompts, code, files and outputs. Muse Code subscriptions default to Contributor
-  mode, so the hub must never use a `-contributor` id.
-- Not found: a retention period.
-
-**Still needed:**
-1. A `meta-model-api-key`.
-2. One fake-free canary request to confirm Claude Code's request shape is accepted (above all `context_management` and
-   adaptive thinking), whether a dual `x-api-key` header is tolerated, then the d1 to d4 canaries.
-
-Until then, `meta` is no-go and moves to a later story.
+**The live spike (the owner runs it; nothing here sends a request):**
+1. Store each key from the hidden prompt, in the owner's own hub: `bin/keys set kimi`, `bin/keys set qwen` (never in
+   chat, argv or a file).
+2. In that hub's `hub.conf`: `HUB_OWNED_BY_OWNER=1` and `HUB_PROVIDERS_ALLOWED="anthropic kimi qwen"`.
+3. Header and model check: `bin/agent --live-test kimi:sonnet` and `bin/agent --live-test qwen:sonnet` (a `READY` reply
+   proves the endpoint takes `apiKeyHelper`'s dual headers and the slot's model id).
+4. On a branch, add a temporary go line per feature in `provider_feature_go`, then rerun the DeepSeek canaries d1 to d4
+   above in a throwaway folder: d1 headless `claude -p` (delegation), focus with `bin/work --provider <p>`, `--agents`
+   sub-agents, and `--effort high` (thinking). Remote Control stays off.
+5. Record each run in the table above (date, run, result), then keep a go line only for a feature whose run passed.
 
 ## Owner decisions this spike surfaces (not decided here)
 
