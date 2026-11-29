@@ -6,4 +6,4 @@ permissions: { contents: write }
 jobs:
   release:
     uses: better-ade/.github/.github/workflows/release.yml@v1
-    with: { command: "bash tests/run.sh", runs-on: macos-latest }
+    with: { command: "bash tests/run.sh", runs-on: macos-latest, setup: "brew install age gitleaks" }
