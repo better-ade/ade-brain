@@ -1,6 +1,6 @@
 # SP3: the orchestrator on a provider, opt-in per hub
 
-Status: **Draft (2026-11-29)**, awaiting the owner's sign-off. Risk: high (the orchestrator sees the whole hub, handles
+Status: **Approved (2026-11-29)** by the owner ("Both, SP2 first"), after SP2; it replaces the 2026-11-21 decision. Risk: high (the orchestrator sees the whole hub, handles
 Telegram and the owner's approvals; it changes an owner decision of 2026-11-21: "the orchestrator stays on Claude
 Code", recorded in story E1).
 Owner's words (2026-11-29): "I'm thinking if we should consider deepseek and kimi3 as orchestrator too", then "let's
@@ -29,4 +29,4 @@ only when the owner opts in for that hub. Anthropic stays the default.
 6. The spike's runs and verdicts per provider are in engines.md.
 
 ## Out of scope
-Any engine other than Claude Code at the root. GLM and Muse.
+Any engine other than Claude Code at the root (Gemini stays off the root).

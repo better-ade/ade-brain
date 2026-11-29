@@ -1,6 +1,6 @@
-# SP2: Kimi and Qwen as providers behind Claude Code
+# SP2: Kimi and Qwen as providers behind Claude Code; GLM and Muse dropped
 
-Status: **Draft (2026-11-29)**, awaiting the owner's approval. Risk: high (two new vendors receive the client's code and
+Status: **Approved (2026-11-29)** by the owner ("Both, SP2 first"; GLM and Muse dropped, Gemini kept). Risk: high (two new vendors receive the client's code and
 the hub's notes; new keys).
 Owner's words (2026-11-29): "I'm thinking if we should consider deepseek and kimi3 as orchestrator too", then "let's
 also add Qwen", then "Anthropic, DeepSeek, Kimi and Qwen" ... "let's plan around these". This story covers the provider rows; the orchestrator is story SP3.
@@ -29,7 +29,10 @@ build time. A role, `bin/work --provider` and `bin/agent` can then name them for
    feature exits 2 with `provider_no_go_reason`.
 4. `kimi_qwen_keys` (tests/test_keys.sh): `bin/keys` lists both, stored or missing, never a value.
 5. `kimi_qwen_redaction` (tests/test_agent.sh): their key shapes are masked in delegated output.
-6. engines.md records each spike run and verdict; providers.md lists the rows.
+6. `glm_muse_gone` (tests/test_providers.sh, tests/test_keys.sh): no `glm` row, no `muse` key tool, and `bin/work --provider glm`
+   exits 2 as an unknown provider; docs, README and the contract name the providers as anthropic, deepseek, kimi, qwen
+   (Gemini stays as an engine, story E1). Existing GLM tests move to Kimi or Qwen where they test the mechanism.
+7. engines.md records each spike run and verdict; providers.md lists the rows.
 
 ## Out of scope
-The orchestrator on a provider (SP3). GLM and Muse stay as they are.
+The orchestrator on a provider (SP3). Gemini (stays, story E1).
