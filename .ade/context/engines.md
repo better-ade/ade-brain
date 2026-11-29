@@ -239,14 +239,15 @@ No key stored, no request sent. All facts OFFICIAL, read 2026-11-29:
 | Item | Finding | Source |
 |---|---|---|
 | Base URL (pay-as-you-go, recommended) | `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/apps/anthropic` (per workspace; other regions too) | https://www.alibabacloud.com/help/en/model-studio/claude-code (updated 2026-11-25); https://www.alibabacloud.com/help/en/model-studio/anthropic-api-messages (updated 2026-11-24) |
-| Base URL (in the `qwen` row) | `https://dashscope-intl.aliyuncs.com/apps/anthropic`, the legacy domain, which "remains available" (migration recommended) | the guide's FAQ; the Anthropic API page |
+| Base URL (in the `qwen` row) | `https://dashscope-intl.aliyuncs.com/apps/anthropic`, the pay-as-you-go URL the guide's FAQ gives (not workspace-specific) | the guide's FAQ |
+| Legacy endpoint | `/api/v2/apps/claude-code-proxy`, which serves retired models only (not used) | the guide's FAQ |
 | Other plans | Coding Plan `https://coding-intl.dashscope.aliyuncs.com/apps/anthropic`; Token Plan `https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic` (not used) | the guide |
 | Auth | `ANTHROPIC_AUTH_TOKEN`; the API accepts `x-api-key` or `Authorization: Bearer` | the guide; the Anthropic API page |
 | Key shape | a pay-as-you-go key starts with `sk-` (already hidden by `(sk\|pk\|ak\|key)-...` and blocked by paste-guard) | the guide |
 | Models (pay-as-you-go) | main, opus, sonnet and sub-agent `qwen3.7-max`; haiku `qwen3.6-flash` | the guide |
 
 - **Open issue for the owner:** the recommended endpoint is per workspace, and the table holds one fixed URL (no base
-  URL override exists). The row uses the documented legacy domain; moving to the workspace URL needs a decision (for
+  URL override exists). The row uses the FAQ's pay-as-you-go URL; moving to the workspace URL needs a decision (for
   example a new `hub.conf` key), not taken here.
 - **Terms** (https://docs.modelstudio.console.alibabacloud.com/en/model-studio/data-retention-policy, read 2026-11-29):
   business data is not used for training without separate consent; prompts and responses are kept up to 30 days by
@@ -264,12 +265,22 @@ No key stored, no request sent. All facts OFFICIAL, read 2026-11-29:
 1. Store each key from the hidden prompt, in the owner's own hub: `bin/keys set kimi`, `bin/keys set qwen` (never in
    chat, argv or a file).
 2. In that hub's `hub.conf`: `HUB_OWNED_BY_OWNER=1` and `HUB_PROVIDERS_ALLOWED="anthropic kimi qwen"`.
-3. Header and model check: `bin/agent --live-test kimi:sonnet` and `bin/agent --live-test qwen:sonnet` (a `READY` reply
+3. On a branch, add temporary go lines in `provider_feature_go` first: `kimi:delegation` and `qwen:delegation` (the
+   live test is refused without them, because `candidate_refusal` checks the delegation go), plus one per feature the
+   canaries in step 5 cover.
+4. Header and model check: `bin/agent --live-test kimi:sonnet` and `bin/agent --live-test qwen:sonnet` (a `READY` reply
    proves the endpoint takes `apiKeyHelper`'s dual headers and the slot's model id).
-4. On a branch, add a temporary go line per feature in `provider_feature_go`, then rerun the DeepSeek canaries d1 to d4
-   above in a throwaway folder: d1 headless `claude -p` (delegation), focus with `bin/work --provider <p>`, `--agents`
-   sub-agents, and `--effort high` (thinking). Remote Control stays off.
-5. Record each run in the table above (date, run, result), then keep a go line only for a feature whose run passed.
+5. Rerun the DeepSeek canaries d1 to d4 above in a throwaway folder: d1 headless `claude -p` (delegation), focus with
+   `bin/work --provider <p>`, `--agents` sub-agents, and `--effort high` (thinking). Remote Control stays off.
+6. Record each run in the table above (date, run, result), then keep a go line only for a feature whose run passed;
+   drop the other temporary lines.
+
+**Questions the spike answers:**
+- Qwen: does a workspace (pay-as-you-go) key work on `dashscope-intl.aliyuncs.com`? The FAQ says the base URL and the
+  key are a matched pair, so a key from a workspace endpoint may be refused there.
+- Kimi: `kimi-k3` (the guide's model, in the row) or `kimi-k3.1-pro` (the API's default)?
+- Both: the fable slot (`ANTHROPIC_DEFAULT_FABLE_MODEL`, the row's `opus` value): does `/model fable` reach the
+  vendor's model and work?
 
 ## Owner decisions this spike surfaces (not decided here)
 

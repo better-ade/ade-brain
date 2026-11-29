@@ -23,9 +23,11 @@ The hub side of ade-cli's `.ade/context/hub-interface.md` (`ade setup`, A5; `ade
   a `gemini:<model>` role entry does) and `telegram` (a key tool with no provider row) exit 1.
   Exit 2: usage, a bad id, model or folder, or a stored Anthropic key that cannot be read or is empty.
 - Hidden (`agent.py --redact`, which `redact` in `bin/lib.sh` runs): escape sequences and control characters (except
-  tab and newline) are removed first, then a value named as a key (after `x-api-key:`, `Authorization:`, `Bearer `, or
-  a `*_API_KEY`/`*_AUTH_TOKEN` assignment; 8 or more non-space characters with a digit; story SP2), then `[0-9]{6,12}:[A-Za-z0-9_-]{30,}` (bot token), `[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}`
-  (dotted `<id>.<secret>`), `(sk|pk|ak|key)-[A-Za-z0-9_-]{8,}`, any `[A-Za-z0-9_-]{32,}` run.
+  tab and newline) are removed first, then a value named as a key: after `x-api-key`, `Authorization` (with or without
+  `Bearer`) or a `*_API_KEY`/`*_AUTH_TOKEN` name, quoted or not, then `:` or `=` (JSON too), the next 8 to 512 non-space
+  non-quote characters; after a bare `Bearer `, the same only when it holds a digit (story SP2). Then
+  `[0-9]{6,12}:[A-Za-z0-9_-]{30,}` (bot token), `(?<![A-Za-z0-9])[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}` (dotted
+  `<id>.<secret>`; the look-behind keeps a long line linear), `(sk|pk|ak|key)-[A-Za-z0-9_-]{8,}`, any `[A-Za-z0-9_-]{32,}` run.
 
 ## `bin/keys` and the Anthropic API key (ADR 0002)
 - `anthropic` is a `key_tools` entry: Keychain name `anthropic-api-key`, `bin/keys set anthropic` (stdin or hidden

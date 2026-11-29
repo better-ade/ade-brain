@@ -95,7 +95,9 @@ absent. Two earlier rows were dropped by the owner on 2026-11-29 (story SP2).
   the hand-off): the folder's settings minus any `provider_scrub_vars` name in `env`, plus `apiKeyHelper`
   (`HUB='<hub>' AGENT_KEYCHAIN_SERVICE='<svc>' '<hub>/bin/secret' <secret>`, the hub and Keychain service the key
   pre-check used), `skipWebFetchPreflight: true`, and an `env` block (provider keys win) with
-  `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`,
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, `ANTHROPIC_DEFAULT_FABLE_MODEL`
+  (the row's `opus` value, so `/model fable` or an agent's `model: fable` never sends an Anthropic id to a vendor; story
+  SP2), `ANTHROPIC_SMALL_FAST_MODEL`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`. Never `CLAUDE_CODE_SUBAGENT_MODEL`,
   never a key.
 - Config dir `<hub>/.local/providers/<p>` holds memory links like `bin/setup`'s:

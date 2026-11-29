@@ -137,7 +137,7 @@ provider_field() {
     kimi:label) echo "Kimi (Moonshot AI) API key" ;;
     kimi:model|kimi:opus|kimi:sonnet|kimi:haiku|kimi:small) echo "kimi-k3" ;;
     kimi:owner_only) echo 1 ;;
-    kimi:terms) echo "Moonshot's data terms for the API disagree (no training per its help centre, training unless you opt out per its privacy policy) and name no storage country" ;;
+    kimi:terms) echo "Moonshot's data terms disagree on training (none per its help centre, unless you opt out per its privacy policy) and on storage, which may be in mainland China" ;;
     qwen:base_url) echo "https://dashscope-intl.aliyuncs.com/apps/anthropic" ;;
     qwen:secret) echo "qwen-api-key" ;;
     qwen:label) echo "Qwen (Alibaba Cloud Model Studio) API key" ;;
@@ -241,13 +241,15 @@ provider_key_ok() {
   ( key="$(HUB="$H" AGENT_KEYCHAIN_SERVICE="$v" "$H/bin/secret" "$s" 2>/dev/null)" && [ -n "$key" ]; r=$?; unset key; exit "$r" )
 }
 # provider_settings_write <src json> <dst> <provider> <main model id> <small model id>: src plus the provider layer, whose
-# env wins; never a key value. The helper pins the hub and Keychain service the key check used; src's credentials and
+# env wins; never a key value. The fable slot takes the opus value, so /model fable or an agent's model: fable never
+# sends an Anthropic id to a vendor (story SP2). The helper pins the hub and Keychain service the key check used; src's credentials and
 # switches are dropped.
 provider_settings_write() {
   local H p="$3"; H="$(hub_root)"
   WORK_PENV="ANTHROPIC_BASE_URL=$(provider_field "$p" base_url)
 ANTHROPIC_MODEL=$4
 ANTHROPIC_DEFAULT_OPUS_MODEL=$(provider_field "$p" opus)
+ANTHROPIC_DEFAULT_FABLE_MODEL=$(provider_field "$p" opus)
 ANTHROPIC_DEFAULT_SONNET_MODEL=$(provider_field "$p" sonnet)
 ANTHROPIC_DEFAULT_HAIKU_MODEL=$(provider_field "$p" haiku)
 ANTHROPIC_SMALL_FAST_MODEL=$5

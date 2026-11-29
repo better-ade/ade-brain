@@ -129,6 +129,7 @@ dry_run_deepseek() {
   assert_eq "$(jget "$m" env.ANTHROPIC_BASE_URL)" "$DS_URL" "base URL"
   assert_eq "$(jget "$m" env.ANTHROPIC_MODEL)" "deepseek-flash" "main model"
   assert_eq "$(jget "$m" env.ANTHROPIC_DEFAULT_OPUS_MODEL)" "deepseek-v4-pro" "opus slot"
+  assert_eq "$(jget "$m" env.ANTHROPIC_DEFAULT_FABLE_MODEL)" "deepseek-v4-pro" "fable slot takes the opus value (never an Anthropic id to a vendor)"
   assert_eq "$(jget "$m" env.ANTHROPIC_DEFAULT_SONNET_MODEL)" "deepseek-flash" "sonnet slot"
   assert_eq "$(jget "$m" env.ANTHROPIC_DEFAULT_HAIKU_MODEL)" "deepseek-flash" "haiku slot"
   assert_eq "$(jget "$m" env.ANTHROPIC_SMALL_FAST_MODEL)" "deepseek-flash" "small-fast slot"
@@ -328,6 +329,14 @@ doctor_provider_rows_name_only() {
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret; echo deepseek-api-key > "$SP_STORED"
   echo "$out" | grep -qE "^MISSING +DeepSeek API key +deepseek-api-key" || fail "deepseek MISSING row: $out"
   rm -f hub.conf; DOCTOR_OFFLINE=1 bin/doctor | grep -q "DeepSeek" && fail "no row when only anthropic is allowed"
+  return 0
+}
+# SP2 fix round: an allowlist entry whose row is gone (glm after SP2) is flagged; anthropic and gemini have no row and are fine
+doctor_flags_dropped_provider() {
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek glm gemini"' 'HUB_OWNED_BY_OWNER=1'; cp "$S/secret.real" bin/secret; local out
+  out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret
+  echo "$out" | grep -qE "^MISSING .*glm is no longer in bin/lib.sh; remove it from HUB_PROVIDERS_ALLOWED" || fail "dropped glm is flagged: $out"
+  echo "$out" | grep -qE "(anthropic|gemini|deepseek) is no longer" && fail "a valid entry is flagged: $out"
   return 0
 }
 readme_section() { awk '/^## /{p=($0=="## Providers behind Claude Code")} p' README.md; }
@@ -641,8 +650,8 @@ kimi_qwen_dry_run() {
     echo "$out" | grep -qF "AGENT_FOLDER='projects/demo' CLAUDE_CONFIG_DIR='$HUB/.local/providers/$p' claude --settings '" || fail "$p config dir prefix: $out"
     m="$(dry_settings "$out")"
     case "$p" in
-      kimi) want="ANTHROPIC_BASE_URL=$KIMI_URL ANTHROPIC_DEFAULT_HAIKU_MODEL=kimi-k3 ANTHROPIC_DEFAULT_OPUS_MODEL=kimi-k3 ANTHROPIC_DEFAULT_SONNET_MODEL=kimi-k3 ANTHROPIC_MODEL=kimi-k3 ANTHROPIC_SMALL_FAST_MODEL=kimi-k3" ;;
-      qwen) want="ANTHROPIC_BASE_URL=$QWEN_URL ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3.6-flash ANTHROPIC_DEFAULT_OPUS_MODEL=qwen3.7-max ANTHROPIC_DEFAULT_SONNET_MODEL=qwen3.7-max ANTHROPIC_MODEL=qwen3.7-max ANTHROPIC_SMALL_FAST_MODEL=qwen3.6-flash" ;;
+      kimi) want="ANTHROPIC_BASE_URL=$KIMI_URL ANTHROPIC_DEFAULT_FABLE_MODEL=kimi-k3 ANTHROPIC_DEFAULT_HAIKU_MODEL=kimi-k3 ANTHROPIC_DEFAULT_OPUS_MODEL=kimi-k3 ANTHROPIC_DEFAULT_SONNET_MODEL=kimi-k3 ANTHROPIC_MODEL=kimi-k3 ANTHROPIC_SMALL_FAST_MODEL=kimi-k3" ;;
+      qwen) want="ANTHROPIC_BASE_URL=$QWEN_URL ANTHROPIC_DEFAULT_FABLE_MODEL=qwen3.7-max ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3.6-flash ANTHROPIC_DEFAULT_OPUS_MODEL=qwen3.7-max ANTHROPIC_DEFAULT_SONNET_MODEL=qwen3.7-max ANTHROPIC_MODEL=qwen3.7-max ANTHROPIC_SMALL_FAST_MODEL=qwen3.6-flash" ;;
     esac
     got="$(python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; print(" ".join("%s=%s" % (k, e[k]) for k in sorted(e) if k.startswith("ANTHROPIC_")))' "$m")"
     assert_eq "$got" "$want" "$p sets exactly its own ANTHROPIC_ variables (no key, no token)"
@@ -728,6 +737,6 @@ anthropic_path_unchanged deepseek_client_hub_refused deepseek_owned_hub_allowed 
 doctor_flags_client_hub_deepseek provider_env_creds_scrubbed folder_env_creds_dropped checkout_env_creds_refused
 helper_pins_hub_and_service merged_settings_removed_after_launch agents_no_go_refused no_settings_left_behind
 hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused suite_hermetic_and_clean
-kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go glm_muse_gone"
+kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go glm_muse_gone doctor_flags_dropped_provider"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok
