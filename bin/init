@@ -197,12 +197,14 @@ fi
 PERSONA_TEXT="$(awk '/^---$/{n++; next} n>=2' "$P" | CLIENT="$CLIENT" OWNER="$OWNER" python3 -c 'import os, sys
 print(sys.stdin.read().replace("{{CLIENT}}", os.environ["CLIENT"]).replace("{{OWNER}}", os.environ["OWNER"]), end="")')"
 render() {  # template output: fill placeholders (multi-line values via python, so no sed escaping problems)
-  NAME="$NAME" TITLE="$TITLE" CLIENT="$CLIENT" OWNER="$OWNER" PERSONA="$PERSONA_TEXT" SLUG="$PERSONA" MODEL="${MODEL:-inherit}" \
+  # (each value under its own name: bash 4+ lets a later prefix assignment see an earlier one, so PERSONA=<text>
+  # SLUG="$PERSONA" gave the agent the text as its name; the persona text goes as PERSONA_TXT)
+  NAME="$NAME" TITLE="$TITLE" CLIENT="$CLIENT" OWNER="$OWNER" PERSONA_TXT="$PERSONA_TEXT" SLUG="$PERSONA" MODEL="${MODEL:-inherit}" \
   REPO_ROWS="$REPO_ROWS" REMOTE_TXT="$REMOTE_TXT" STAGING_TXT="${STAGING:-none}" SECRETS_TXT="$SECRETS_TXT" FOLDER_LIST="$FOLDER_LIST" \
   python3 - "$1" "$2" <<'PY'
 import os, sys
 s = open(sys.argv[1]).read()
-for k, e in [("NAME","NAME"),("TITLE","TITLE"),("CLIENT","CLIENT"),("OWNER","OWNER"),("PERSONA","PERSONA"),("SLUG","SLUG"),("MODEL","MODEL"),
+for k, e in [("NAME","NAME"),("TITLE","TITLE"),("CLIENT","CLIENT"),("OWNER","OWNER"),("PERSONA","PERSONA_TXT"),("SLUG","SLUG"),("MODEL","MODEL"),
              ("REPO_ROWS","REPO_ROWS"),("REMOTE","REMOTE_TXT"),("STAGING","STAGING_TXT"),("SECRETS","SECRETS_TXT"),("FOLDER_LIST","FOLDER_LIST")]:
     s = s.replace("{{%s}}" % k, os.environ[e])
 open(sys.argv[2], "w").write(s)
