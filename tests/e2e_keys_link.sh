@@ -15,12 +15,12 @@ printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"; export PATH="$
 ssh-keygen -q -t ed25519 -N '' -C b -f "$HB/.ssh/id_ed25519" && ssh-keygen -q -t ed25519 -N '' -C a -f "$HA/.ssh/id_ed25519" || fail "ssh-keygen"
 cut -d' ' -f1,2 "$HB/.ssh/id_ed25519.pub" > "$T/gh/b.keys"; cut -d' ' -f1,2 "$HA/.ssh/id_ed25519.pub" > "$T/gh/a.keys"
 FA="$(ssh-keygen -lf "$HA/.ssh/id_ed25519.pub" | cut -d' ' -f2)"
-for t in deepseek glm gemini; do printf 'e2el-%s-value-%s\n' "$t" "$$" | HOME="$HA" bin/keys set "$t" >/dev/null 2>&1 || fail "A sets $t"; done
+for t in deepseek kimi gemini; do printf 'e2el-%s-value-%s\n' "$t" "$$" | HOME="$HA" bin/keys set "$t" >/dev/null 2>&1 || fail "A sets $t"; done
 echo y | HOME="$HA" bin/keys share b --all --as a --link > "$T/link" 2> "$T/e0"; assert_eq "$?" 0 "A shares by link: $(cat "$T/e0")"
 [[ "$(cat "$T/link")" =~ ^https://ots\.test/secret/[a-z0-9]+$ ]] || fail "A gets one https link: $(cat "$T/link")"
 echo y | HOME="$HB" bin/keys receive "$(cat "$T/link")" > "$T/o1" 2> "$T/e1"; assert_eq "$?" 0 "B receives by the link: $(cat "$T/e1")"
 grep -qF "from:    a (verified: signed by $FA)" "$T/e1" || fail "B sees A verified: $(cat "$T/e1")"
-for t in deepseek glm gemini; do
+for t in deepseek kimi gemini; do
   assert_eq "$(HOME="$HB" bin/secret "$(HOME="$HB" bash -c '. bin/lib.sh; key_secret "$1"' _ "$t")")" "e2el-$t-value-$$" "B holds A's $t key"; done
 HOME="$HB" bin/keys > "$T/o2" 2>&1; grep -q "^deepseek .*stored" "$T/o2" || fail "B's bin/keys shows deepseek stored: $(cat "$T/o2")"
 # the second receive: the link is gone; B's store is unchanged (nothing asked, nothing replaced)

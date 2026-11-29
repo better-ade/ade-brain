@@ -141,7 +141,7 @@ live_test_gates_but_not_the_allowlist() {
   rm -f "$S/val/deepseek-api-key"; conf 'HUB_OWNED_BY_OWNER=1'; live deepseek; assert_eq "$rc" 1 "no key"
   last_line | grep -q "bin/secret --set deepseek-api-key" || fail "the missing key is named [$(last_line)]"
   live gemini; assert_eq "$rc" 1 "gemini has no engine yet"; last_line | grep -q "E1" || fail "gemini reason [$(last_line)]"
-  live muse; assert_eq "$rc" 1 "muse has no row"; last_line | grep -q "not connected" || fail "muse reason [$(last_line)]"
+  live telegram; assert_eq "$rc" 1 "telegram has no row"; last_line | grep -q "not connected" || fail "telegram reason [$(last_line)]"
   ran && fail "a refused provider ran"; return 0
 }
 anthropic_key_goes_through_the_helper() {
@@ -169,10 +169,10 @@ chat_logs_tail_with_tokens_hidden() {
   bin/chat logs > "$S/out" 2>&1; assert_eq "$?" 0 "no log yet"; assert_eq "$(cat "$S/out")" "" "nothing printed without a log"
   mkdir -p "$ST/logs"; local i; for i in $(seq 1 60); do echo "chat: line $i"; done > "$ST/logs/chat.log"
   printf 'chat: token %s and key %s\n' "$TOK" "$KEY" >> "$ST/logs/chat.log"
-  printf 'chat: glm 0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOp split sk-\033[0mABCDEFGH12345678 bell\a\n' >> "$ST/logs/chat.log"
+  printf 'chat: dotted 0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOp split sk-\033[0mABCDEFGH12345678 bell\a\n' >> "$ST/logs/chat.log"
   echo "chat: last" >> "$ST/logs/chat.log"
   bin/chat logs -n 4 > "$S/out" || fail "logs -n 4"; assert_eq "$(wc -l < "$S/out" | tr -d ' ')" 4 "four lines"
-  grep -q -e AbCdEfGhIjKlMnOp -e ABCDEFGH12345678 "$S/out" && fail "a GLM key's tail or an escape-split key is shown [$(cat "$S/out")]"
+  grep -q -e AbCdEfGhIjKlMnOp -e ABCDEFGH12345678 "$S/out" && fail "a dotted key's tail or an escape-split key is shown [$(cat "$S/out")]"
   LC_ALL=C grep -q "$(printf '[\033\007]')" "$S/out" && fail "control characters are printed"
   assert_eq "$(head -1 "$S/out")" "chat: line 60" "the last lines, in order"; assert_eq "$(tail -1 "$S/out")" "chat: last" "ends at the end"
   no_value_in "$S/out"; grep -q hidden "$S/out" || fail "secrets shown as hidden [$(cat "$S/out")]"

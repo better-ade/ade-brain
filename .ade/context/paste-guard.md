@@ -7,8 +7,8 @@
   `suppressOriginalPrompt` keeps Claude Code's block message from repeating the prompt (it would show the key).
   The reason names only the kind(s) and `ade keys set <tool>` / `bin/keys set <tool>`; never the key.
 - Anything else, a malformed input, a missing `python3` or an internal error: exit 0, nothing on stdout (the prompt goes on).
-- The key shapes are one list, `KEYS` in `bin/paste-guard`: Anthropic, OpenAI-style `sk-`, GitHub, GitLab, Slack, AWS
-  `AKIA`/`ASIA`, Google `AIza`, Telegram bot token, PEM or PGP private key header, GLM `<32 hex>.<16>`. No generic
+- The key shapes are one list, `KEYS` in `bin/paste-guard`: Anthropic, OpenAI-style `sk-` (Qwen's Model Studio keys too), GitHub, GitLab, Slack, AWS
+  `AKIA`/`ASIA`, Google `AIza`, Telegram bot token, PEM or PGP private key header, a dotted `<32 hex>.<16>` key (no tool). No generic
   long-random-string rule. The prompt is checked as given and after removing escapes and zero-width characters, NFKC
   folding, dash lookalikes, and joining a key hard-wrapped over two lines.
 - `HUB_PASTE_GUARD=off` in the committed hub.conf turns it off. The hook reads it itself, from its own hub's hub.conf

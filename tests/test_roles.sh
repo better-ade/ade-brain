@@ -116,7 +116,7 @@ gate_matches_bin_work() {
   owner 'HUB_DEEPSEEK_SMALL_MODEL=gpt'; run --role reviewer --folder projects/demo; assert_eq "$rc" 0 "bad hub.conf model: fallback"; [ ! -e "$C/settings.json" ] || fail "bad small model accepted"
   reset; owner 'HUB_ROLE_REVIEWER="deepseek:gpt-5 anthropic:haiku"'; run --role reviewer --folder projects/demo; assert_eq "$(arg_after --model)" haiku "bad provider model skipped"
   reset; owner 'HUB_CLAUDE=mywrap'; bin/roles | grep -q "skipped deepseek:sonnet: .*plain claude" || fail "a wrapper is refused"
-  reset; owner 'HUB_ROLE_X="glm:sonnet"' 'HUB_PROVIDERS_ALLOWED="anthropic glm"'; run --role x --folder projects/demo; assert_eq "$rc" 2 "glm has no delegation go"; grep -q "no go for delegation" "$S/err" || fail "glm reason"
+  reset; owner 'HUB_ROLE_X="qwen:sonnet"' 'HUB_PROVIDERS_ALLOWED="anthropic qwen"'; run --role x --folder projects/demo; assert_eq "$rc" 2 "qwen has no delegation go"; grep -q "no go for delegation" "$S/err" || fail "qwen reason"
   reset; owner; mkdir -p "$S/co/.claude"; printf '{"env":{"ANTHROPIC_API_KEY":"x"}}' > "$S/co/.claude/settings.json"
   printf '\n## Code\n| Repo | Checkout |\n|---|---|\n| o/co | %s |\n' "$S/co" >> projects/demo/ACCESS.md
   run --role reviewer --folder projects/demo; assert_eq "$rc" 0 "checkout: fallback"; [ ! -e "$C/settings.json" ] || fail "checkout setting a credential must refuse the provider"

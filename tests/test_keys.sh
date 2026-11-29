@@ -4,32 +4,31 @@
 make_hub; cd "$HUB"; stub_security
 K=sk-test-VALUE-123
 out=$(bin/keys) || fail "list"
-for t in anthropic deepseek glm muse gemini; do echo "$out" | grep -qE "^$t " || fail "no $t line [$out]"; done
+for t in anthropic deepseek kimi qwen gemini; do echo "$out" | grep -qE "^$t " || fail "no $t line [$out]"; done
 echo "$out" | grep -E '^deepseek ' | grep -q missing || fail "deepseek starts missing [$out]"
 echo "$out" | grep -E '^anthropic ' | grep -q missing || fail "anthropic starts missing [$out]"
 echo "$out" | grep -A2 -E '^anthropic ' | grep -qi "claude login" || fail "without a key anthropic uses the Claude login [$out]"
-echo "$out" | grep -q "bin/keys set glm" || fail "list says how to set a key [$out]"
-for pair in anthropic:anthropic-api-key deepseek:deepseek-api-key glm:zai-api-key muse:meta-model-api-key gemini:gemini-api-key; do
+echo "$out" | grep -q "bin/keys set kimi" || fail "list says how to set a key [$out]"
+for pair in anthropic:anthropic-api-key deepseek:deepseek-api-key kimi:kimi-api-key qwen:qwen-api-key gemini:gemini-api-key; do
   t=${pair%%:*}; n=${pair#*:}; printf '%s-%s\n' "$K" "$t" | bin/keys set "$t" >o 2>e || fail "set $t [$(cat e)]"
   assert_eq "$(bin/secret "$n")" "$K-$t" "$t is stored under $n"; grep -q "$K" o e && fail "set $t printed the key"; done
 grep -q "$K" "$STORE.argv" && fail "a key reached a security argument"
 out=$(bin/keys); echo "$out" | grep -q "$K" && fail "list printed a key"
-echo "$out" | grep -E '^glm ' | grep -q stored || fail "glm is stored [$out]"
+echo "$out" | grep -E '^kimi ' | grep -q stored || fail "kimi is stored [$out]"
 echo "$out" | grep -Eq '^anthropic +stored' || fail "anthropic is stored [$out]"
-echo "$out" | grep -q "muse is not connected yet" || fail "muse says it is not connected [$out]"
 echo "$out" | grep -q "gemini is not connected yet" && fail "gemini is an engine now (story E1) [$out]"
 echo "$out" | grep -A2 -E '^gemini ' | grep -q "not usable yet: gemini is not in HUB_PROVIDERS_ALLOWED" || fail "a stored key does not enable gemini [$out]"
 echo "$out" | grep -q "HUB_PROVIDERS_ALLOWED" || fail "a stored key does not enable deepseek [$out]"
 [ ! -e hub.conf ] || ! grep -q deepseek hub.conf || fail "set changed hub.conf"
 printf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek"\nHUB_OWNED_BY_OWNER=1\n' > hub.conf
 bin/keys | grep -A1 -E '^deepseek ' | grep -q ready || fail "an allowed provider with a key is ready [$(bin/keys)]"
-bin/keys forget glm 2>/dev/null || fail "forget"; bin/secret --has zai-api-key && fail "forget left the key"
-bin/keys forget glm >/dev/null 2>&1; assert_eq "$?" "1" "forgetting a missing key exits 1"
-out=$(bin/keys set glm "$K" 2>&1); assert_eq "$?" "2" "a key as an argument is refused"; echo "$out" | grep -q "$K" && fail "the refusal repeated the key"
+bin/keys forget kimi 2>/dev/null || fail "forget"; bin/secret --has kimi-api-key && fail "forget left the key"
+bin/keys forget kimi >/dev/null 2>&1; assert_eq "$?" "1" "forgetting a missing key exits 1"
+out=$(bin/keys set kimi "$K" 2>&1); assert_eq "$?" "2" "a key as an argument is refused"; echo "$out" | grep -q "$K" && fail "the refusal repeated the key"
 out=$(bin/keys set "$K" </dev/null 2>&1); assert_eq "$?" "2" "unknown tool"; echo "$out" | grep -q "$K" && fail "a key typed as the tool was repeated"
-bin/secret --has gemini-api-key || fail "forgetting glm removed another tool's key"
-printf '\n' | bin/keys set glm >/dev/null 2>&1; assert_eq "$?" "1" "an empty key is refused"; bin/secret --has zai-api-key && fail "an empty key was stored"
-printf 'x\n' | SECURITY_FAIL=1 bin/keys set glm >/dev/null 2>e; assert_eq "$?" "1" "a failed store exits 1"; assert_contains e "could not store" "a failed store says so"
+bin/secret --has gemini-api-key || fail "forgetting kimi removed another tool's key"
+printf '\n' | bin/keys set kimi >/dev/null 2>&1; assert_eq "$?" "1" "an empty key is refused"; bin/secret --has kimi-api-key && fail "an empty key was stored"
+printf 'x\n' | SECURITY_FAIL=1 bin/keys set kimi >/dev/null 2>e; assert_eq "$?" "1" "a failed store exits 1"; assert_contains e "could not store" "a failed store says so"
 NS="$(mktemp -d)"; for c in bash dirname sed grep awk tr cat python3 git; do ln -s "$(command -v "$c")" "$NS/$c"; done
 PATH="$NS" bin/keys bogus >/dev/null 2>&1; assert_eq "$?" "2" "without security, a bad command is still a usage error"
 PATH="$NS" bin/keys >/dev/null 2>e; assert_eq "$?" "1" "without security, the list stops"; assert_contains e "macOS Keychain" "it says why"
@@ -61,36 +60,36 @@ readme_keys_safe() {
     grep -E '^names = \[' bin/agent | grep -qF "\"$p\"" || fail "README deny pattern $p is not in bin/agent's deny names"; done
 }
 set_says_where() {
-  local line="keys: glm stored in the Keychain; agents never see it. Share it sealed: bin/keys share <github-user> glm"
-  printf '%s\n' "$K-k1" | bin/keys set glm >o 2>e || fail "set glm [$(cat e)]"
-  assert_eq "$(bin/secret zai-api-key)" "$K-k1" "set glm stores the key"
-  grep -qxF -- "$line" e || fail "set glm says where, on stderr [$(cat e)]"; grep -q "stored in" o && fail "the line is on stderr only"
+  local line="keys: qwen stored in the Keychain; agents never see it. Share it sealed: bin/keys share <github-user> qwen"
+  printf '%s\n' "$K-k1" | bin/keys set qwen >o 2>e || fail "set qwen [$(cat e)]"
+  assert_eq "$(bin/secret qwen-api-key)" "$K-k1" "set qwen stores the key"
+  grep -qxF -- "$line" e || fail "set qwen says where, on stderr [$(cat e)]"; grep -q "stored in" o && fail "the line is on stderr only"
   # the label comes from secret_store_label: the Linux file store names its folder
   local FH; FH="$(mktemp -d)"; chmod 700 "$FH"
-  printf '%s\n' "$K-k1f" | HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux bin/keys set glm >o 2>e || fail "set glm in the file store [$(cat e)]"
-  grep -qxF -- "keys: glm stored in the file store ($FH/.config/ade/secrets); agents never see it. Share it sealed: bin/keys share <github-user> glm" e ||
+  printf '%s\n' "$K-k1f" | HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux bin/keys set qwen >o 2>e || fail "set qwen in the file store [$(cat e)]"
+  grep -qxF -- "keys: qwen stored in the file store ($FH/.config/ade/secrets); agents never see it. Share it sealed: bin/keys share <github-user> qwen" e ||
     fail "the file store's label [$(cat e)]"
-  assert_eq "$(HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux bin/secret zai-api-key)" "$K-k1f" "stored in the file store"
+  assert_eq "$(HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux bin/secret qwen-api-key)" "$K-k1f" "stored in the file store"
   grep -rlF -- "$K-k1f" "$FH" | grep -v "^$FH/.config/ade/secrets/" | grep -q . && fail "the value is in a file outside the store"
   rm -rf "$FH"
 }
 set_fail_quiet() {
   local rc
-  printf 'x\n' | SECURITY_FAIL=1 bin/keys set glm >o 2>e; assert_eq "$?" 1 "a failed store exits 1 (bin/secret's status)"
+  printf 'x\n' | SECURITY_FAIL=1 bin/keys set qwen >o 2>e; assert_eq "$?" 1 "a failed store exits 1 (bin/secret's status)"
   grep -q "stored in" o e && fail "a failed store says stored in [$(cat e)]"
-  printf '\n' | bin/keys set glm >o 2>e; assert_eq "$?" 1 "a cancelled (empty) store exits 1"
+  printf '\n' | bin/keys set qwen >o 2>e; assert_eq "$?" 1 "a cancelled (empty) store exits 1"
   grep -q "stored in" o e && fail "a cancelled store says stored in [$(cat e)]"
-  bin/keys set glm </dev/null >o 2>e; assert_eq "$?" 1 "no input exits 1"
+  bin/keys set qwen </dev/null >o 2>e; assert_eq "$?" 1 "no input exits 1"
   grep -q "stored in" o e && fail "no input says stored in [$(cat e)]"
   # a refused store (the file store's folder is loose)
   local FH; FH="$(mktemp -d)"; chmod 700 "$FH"; mkdir -p "$FH/.config/ade/secrets"; chmod 755 "$FH/.config/ade/secrets"
-  printf 'x\n' | HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux bin/keys set glm >o 2>e; rc=$?; [ "$rc" != 0 ] || fail "a refused store exits non-zero"
+  printf 'x\n' | HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux bin/keys set qwen >o 2>e; rc=$?; [ "$rc" != 0 ] || fail "a refused store exits non-zero"
   grep -q "stored in" o e && fail "a refused store says stored in [$(cat e)]"; rm -rf "$FH"
   # a TERM while it waits for the value: nothing stored, nothing said
-  bin/secret --forget zai-api-key >/dev/null 2>&1
-  { sleep 3; printf 'sk-TERM-k1\n'; } | bin/keys set glm >o 2>e & local pid=$!
+  bin/secret --forget qwen-api-key >/dev/null 2>&1
+  { sleep 3; printf 'sk-TERM-k1\n'; } | bin/keys set qwen >o 2>e & local pid=$!
   sleep 1; kill -TERM "$pid" 2>/dev/null; wait "$pid"; rc=$?; [ "$rc" != 0 ] || fail "a TERM exits non-zero"; sleep 3
-  bin/secret --has zai-api-key && fail "a key was stored after a TERM"; grep -q "stored" e && fail "a TERM says stored [$(cat e)]"
+  bin/secret --has qwen-api-key && fail "a key was stored after a TERM"; grep -q "stored" e && fail "a TERM says stored [$(cat e)]"
   return 0
 }
 set_no_value() {
@@ -107,7 +106,7 @@ set_no_value() {
   [ -z "$(grep -nE '(^|[;|&(!] *|\$\()/(usr/|opt/)?s?bin/' bin/keys bin/secret bin/lib.sh | grep -v ':1:#!')" ] ||
     fail "bin/keys, bin/secret and bin/lib.sh call nothing by an absolute path"
   printf '%s\n' "$V" | PATH="$W:$PATH" env SHELLOPTS=xtrace bin/keys set deepseek >o 2>e || fail "set under xtrace [$(head -c 300 e)]"
-  printf '%s\n' "$V" | PATH="$W:$PATH" bin/keys set muse >>o 2>>e || fail "set muse"
+  printf '%s\n' "$V" | PATH="$W:$PATH" bin/keys set qwen >>o 2>>e || fail "set qwen"
   printf '%s\n' "$V" | PATH="$W:$PATH" HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux env SHELLOPTS=xtrace bin/keys set gemini >>o 2>>e ||
     fail "set gemini in the file store"
   grep -q '^ARGV .*/security -i' "$W.log" && grep -q '^ARGV .*/mv ' "$W.log" || fail "the wrappers saw the store's commands"
@@ -123,5 +122,26 @@ set_no_value() {
   git grep --untracked -qF -- "$V" && fail "the value is in the hub (git grep)"
   rm -rf "$FH" "$W" "$W.log"
 }
-readme_keys_safe; set_says_where; set_fail_quiet; set_no_value
+# --- story SP2: Kimi and Qwen keys; GLM and Muse gone ---
+kimi_qwen_keys() {
+  local t n out V="$K-sp2-$$"
+  for t in kimi qwen; do bin/keys forget "$t" >/dev/null 2>&1; done
+  out=$(bin/keys) || fail "list"
+  for t in kimi qwen; do echo "$out" | grep -E "^$t " | grep -q missing || fail "$t starts missing [$out]"; done
+  for t in kimi qwen; do n="$t-api-key"; printf '%s-%s\n' "$V" "$t" | bin/keys set "$t" >o 2>e || fail "set $t [$(cat e)]"
+    assert_eq "$(bin/secret "$n")" "$V-$t" "$t is stored under $n"; grep -qF -- "$V" o e && fail "set $t printed the key"; done
+  out=$(bin/keys); echo "$out" | grep -qF -- "$V" && fail "list printed a key"
+  for t in kimi qwen; do echo "$out" | grep -E "^$t " | grep -q stored || fail "$t is stored [$out]"
+    echo "$out" | grep -A2 -E "^$t " | grep -q "not usable yet" || fail "a stored key does not enable $t [$out]"; done
+  grep -qF -- "$V" "$STORE.argv" && fail "a key reached a security argument"
+  return 0
+}
+glm_muse_gone() {
+  local t out; out=$(bin/keys)
+  for t in glm muse; do echo "$out" | grep -qE "^$t " && fail "bin/keys lists $t [$out]"
+    printf 'x\n' | bin/keys set "$t" >/dev/null 2>&1; assert_eq "$?" "2" "$t is an unknown tool"; done
+  . bin/lib.sh; key_secret glm >/dev/null && fail "glm has a key name"; key_secret muse >/dev/null && fail "muse has a key name"
+  return 0
+}
+readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys; glm_muse_gone
 echo ok

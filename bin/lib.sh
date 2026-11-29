@@ -119,8 +119,10 @@ fi
 # Providers behind Claude Code (story SP; contract in .ade/context/providers.md, findings in .ade/context/engines.md).
 # One row per provider; anthropic (Claude Code's own login) has no row. Base URLs live only here: no override, ever.
 # Fields: base_url, secret (Keychain name for bin/secret), label (doctor), model/opus/sonnet/haiku/small (slots),
-# owner_only (1 = only in a hub with HUB_OWNED_BY_OWNER=1; owner rule 2026-11-09, ADR 0002; a row without it is owner-only too).
-providers() { echo "deepseek glm"; }
+# owner_only (1 = only in a hub with HUB_OWNED_BY_OWNER=1; owner rule 2026-11-09, ADR 0002; a row without it is owner-only too),
+# terms (why a client hub may not use it: the vendor's data terms, in one clause; story SP2).
+# kimi and qwen (story SP2): from each vendor's Claude Code guide, read 2026-11-29 (.ade/context/engines.md); no live run yet.
+providers() { echo "deepseek kimi qwen"; }
 provider_field() {
   case "$1:$2" in
     deepseek:base_url) echo "https://api.deepseek.com/anthropic" ;;
@@ -129,11 +131,20 @@ provider_field() {
     deepseek:model|deepseek:sonnet|deepseek:haiku|deepseek:small) echo "deepseek-flash" ;;
     deepseek:opus) echo "deepseek-v4-pro" ;;
     deepseek:owner_only) echo 1 ;;
-    glm:base_url) echo "https://api.z.ai/api/anthropic" ;;
-    glm:secret) echo "zai-api-key" ;;
-    glm:label) echo "z.ai API key" ;;
-    glm:owner_only) echo 1 ;;
-    glm:model|glm:opus|glm:sonnet|glm:haiku|glm:small) echo "unconfirmed" ;;
+    deepseek:terms) echo "its terms allow training on API data and store it in the People's Republic of China" ;;
+    kimi:base_url) echo "https://api.moonshot.ai/anthropic" ;;
+    kimi:secret) echo "kimi-api-key" ;;
+    kimi:label) echo "Kimi (Moonshot AI) API key" ;;
+    kimi:model|kimi:opus|kimi:sonnet|kimi:haiku|kimi:small) echo "kimi-k3" ;;
+    kimi:owner_only) echo 1 ;;
+    kimi:terms) echo "Moonshot's data terms disagree on training (none per its help centre, unless you opt out per its privacy policy) and on storage, which may be in mainland China" ;;
+    qwen:base_url) echo "https://dashscope-intl.aliyuncs.com/apps/anthropic" ;;
+    qwen:secret) echo "qwen-api-key" ;;
+    qwen:label) echo "Qwen (Alibaba Cloud Model Studio) API key" ;;
+    qwen:model|qwen:opus|qwen:sonnet) echo "qwen3.7-max" ;;
+    qwen:haiku|qwen:small) echo "qwen3.6-flash" ;;
+    qwen:owner_only) echo 1 ;;
+    qwen:terms) echo "no client has approved sending its code to Alibaba Cloud, which keeps prompts and responses up to 30 days" ;;
     gemini:secret) echo "gemini-api-key" ;;
     gemini:label) echo "Gemini API key" ;;
     gemini:owner_only) echo 1 ;;
@@ -169,7 +180,7 @@ provider_hub_refusal() {
     [ "${HUB_GEMINI_CLIENT_APPROVED:-}" = 1 ] && return 0
     echo "gemini runs only in the owner's own hubs (HUB_OWNED_BY_OWNER=1), or in a client hub whose client approved it (HUB_GEMINI_CLIENT_APPROVED=1 in hub.conf): Google's unpaid API and free-login terms let it use prompts and code to improve its products (ADR 0002)"
   elif [ "$o" = 1 ]; then
-    echo "$1 is only for the owner's own hubs (HUB_OWNED_BY_OWNER=1 in hub.conf): its terms allow training on API data and store it in the People's Republic of China (ADR 0002)"
+    echo "$1 is only for the owner's own hubs (HUB_OWNED_BY_OWNER=1 in hub.conf): $(provider_field "$1" terms || echo "its data terms are not recorded in bin/lib.sh") (ADR 0002)"
   else
     echo "$1 has no owner_only value in bin/lib.sh, so it is refused outside the owner's own hubs (HUB_OWNED_BY_OWNER=1 in hub.conf, ADR 0002)"
   fi
@@ -230,13 +241,15 @@ provider_key_ok() {
   ( key="$(HUB="$H" AGENT_KEYCHAIN_SERVICE="$v" "$H/bin/secret" "$s" 2>/dev/null)" && [ -n "$key" ]; r=$?; unset key; exit "$r" )
 }
 # provider_settings_write <src json> <dst> <provider> <main model id> <small model id>: src plus the provider layer, whose
-# env wins; never a key value. The helper pins the hub and Keychain service the key check used; src's credentials and
+# env wins; never a key value. The fable slot takes the opus value, so /model fable or an agent's model: fable never
+# sends an Anthropic id to a vendor (story SP2). The helper pins the hub and Keychain service the key check used; src's credentials and
 # switches are dropped.
 provider_settings_write() {
   local H p="$3"; H="$(hub_root)"
   WORK_PENV="ANTHROPIC_BASE_URL=$(provider_field "$p" base_url)
 ANTHROPIC_MODEL=$4
 ANTHROPIC_DEFAULT_OPUS_MODEL=$(provider_field "$p" opus)
+ANTHROPIC_DEFAULT_FABLE_MODEL=$(provider_field "$p" opus)
 ANTHROPIC_DEFAULT_SONNET_MODEL=$(provider_field "$p" sonnet)
 ANTHROPIC_DEFAULT_HAIKU_MODEL=$(provider_field "$p" haiku)
 ANTHROPIC_SMALL_FAST_MODEL=$5
@@ -363,9 +376,9 @@ os.replace(tmp, dst)
 ' "$1" "$2"
 }
 # AI tools whose key bin/keys manages. A tool here need not be connected yet: a stored key enables nothing.
-key_tools() { echo "anthropic deepseek glm muse gemini telegram"; }
-key_secret() { case "$1" in anthropic) echo "anthropic-api-key" ;; deepseek|glm) provider_field "$1" secret ;; muse) echo "meta-model-api-key" ;; gemini) echo "gemini-api-key" ;; telegram) channel_secret telegram ;; *) return 1 ;; esac; }
-key_source() { case "$1" in anthropic) echo "console.anthropic.com" ;; deepseek) echo "platform.deepseek.com" ;; glm) echo "z.ai" ;; muse) echo "dev.meta.ai" ;; gemini) echo "aistudio.google.com" ;; telegram) echo "@BotFather in Telegram" ;; *) return 1 ;; esac; }
+key_tools() { echo "anthropic deepseek kimi qwen gemini telegram"; }
+key_secret() { case "$1" in anthropic) echo "anthropic-api-key" ;; deepseek|kimi|qwen) provider_field "$1" secret ;; gemini) echo "gemini-api-key" ;; telegram) channel_secret telegram ;; *) return 1 ;; esac; }
+key_source() { case "$1" in anthropic) echo "console.anthropic.com" ;; deepseek) echo "platform.deepseek.com" ;; kimi) echo "platform.kimi.ai, Kimi API Platform" ;; qwen) echo "Alibaba Cloud Model Studio, Singapore" ;; gemini) echo "aistudio.google.com" ;; telegram) echo "@BotFather in Telegram" ;; *) return 1 ;; esac; }
 # anthropic_settings_write <dst>: the settings of an Anthropic run with a stored API key (story H1): Claude Code reads the
 # key through apiKeyHelper (bin/secret anthropic-api-key, the hub and Keychain service pinned), never an environment variable
 anthropic_settings_write() {
@@ -376,8 +389,8 @@ anthropic_settings_write() {
 # anthropic_key_ok: the stored Anthropic API key can be read and is not empty (read once, in a subshell, never printed)
 anthropic_key_ok() { local H; H="$(hub_root)"
   ( key="$(HUB="$H" AGENT_KEYCHAIN_SERVICE="$(keychain_service)" "$H/bin/secret" "$(key_secret anthropic)" 2>/dev/null)" && [ -n "$key" ]; r=$?; unset key; exit "$r" ); }
-# redact: stdin to stdout with escape sequences and control characters removed, then bot tokens, GLM-style keys,
-# key-shaped strings and long opaque runs hidden (the patterns live in agent.py, the live test's printer)
+# redact: stdin to stdout with escape sequences and control characters removed, then named keys (a key header, a Bearer
+# token, a *_API_KEY or *_AUTH_TOKEN value), bot tokens, dotted "<id>.<secret>" keys, key-shaped strings and long opaque runs hidden (the patterns live in agent.py, the live test's printer)
 redact() { python3 -I "$(dirname "${BASH_SOURCE[0]}")/agent.py" --redact; }
 # anthropic_model_ok <model>: an Anthropic model name a role or a live test may use
 anthropic_model_ok() { local am='^((opus|sonnet|haiku)(\[1m\])?|claude-[A-Za-z0-9._-]+(\[1m\])?)$'; [[ "$1" =~ $am ]]; }

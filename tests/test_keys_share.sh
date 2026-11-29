@@ -35,7 +35,7 @@ ssh-keygen -q -t rsa -b 2048 -N '' -C b -f "$T/b_rsa" && ssh-keygen -q -t ecdsa 
 R="$$$RANDOM"; V1="sk-share-ONE-$R"; V2="graf ana TWO-$R"; V3="sk-share-THREE-$R"; V4="sk-share-NEW-$R"
 printf '%s\n' "$V1" | as "$HA" bin/keys set deepseek >/dev/null 2>&1 || fail "A stores deepseek"
 printf '%s\n' "$V2" | as "$HA" bin/secret --set grafana-token >/dev/null 2>&1 || fail "A stores grafana-token"
-printf '%s\n' "$V3" | as "$HA" bin/keys set glm >/dev/null 2>&1 || fail "A stores glm"
+printf '%s\n' "$V3" | as "$HA" bin/keys set kimi >/dev/null 2>&1 || fail "A stores kimi"
 # bob's "GitHub keys": ed25519, rsa and ecdsa lines (only the first two are usable)
 KF="$T/bob.keys"; { cut -d' ' -f1,2 "$HB/.ssh/id_ed25519.pub"; cut -d' ' -f1,2 "$T/b_rsa.pub"; cut -d' ' -f1,2 "$T/b_ecdsa.pub"; } > "$KF"
 # each GitHub user's keys in $GHK/<user>.keys ({user}: a test-only placeholder, story I5)
@@ -59,12 +59,12 @@ while True:
 open(sys.argv[1], "wb").write(out); os.waitpid(pid, 0)' "$o" "$@"; }
 
 ac1_share_receive_ssh() {
-  echo y | as "$HA" bin/keys share bob deepseek grafana-token glm > "$T/b1" 2> "$T/e1"; assert_eq "$?" 0 "share to bob: $(cat "$T/e1")"
+  echo y | as "$HA" bin/keys share bob deepseek grafana-token kimi > "$T/b1" 2> "$T/e1"; assert_eq "$?" 0 "share to bob: $(cat "$T/e1")"
   armor_only "$T/b1" || fail "stdout is the armored block alone: $(cat "$T/b1")"
   echo y | as "$HB" bin/keys receive "$T/b1" > "$T/o1r" 2> "$T/e1r"; assert_eq "$?" 0 "receive: $(cat "$T/e1r")"
   assert_eq "$(as "$HB" bin/secret deepseek-api-key)" "$V1" "deepseek's value arrived"
   assert_eq "$(as "$HB" bin/secret grafana-token)" "$V2" "a secret with spaces arrived"
-  assert_eq "$(as "$HB" bin/secret zai-api-key)" "$V3" "glm's value arrived"
+  assert_eq "$(as "$HB" bin/secret kimi-api-key)" "$V3" "kimi's value arrived"
   grep -q "deepseek-api-key" "$T/e1r" && grep -q "grafana-token" "$T/e1r" || fail "receive lists the names stored: $(cat "$T/e1r")"
 }
 ac2_github_user() {
@@ -119,7 +119,7 @@ ac4_refusals() {
   echo y | as "$HE" bin/keys receive "$T/b1" > "$T/o4f" 2> "$T/e4f"; assert_eq "$?" 1 "a block for another hub is refused"
   grep -q "another hub\|for hub" "$T/e4f" || fail "says which hub: $(cat "$T/e4f")"; assert_eq "$(as "$HE" bin/secret --list)" "" "nothing stored (other hub)"
   echo y | as "$HE" bin/keys receive --any-hub "$T/b1" > "$T/o4g" 2> "$T/e4g"; assert_eq "$?" 0 "--any-hub takes it: $(cat "$T/e4g")"
-  assert_eq "$(as "$HE" bin/secret zai-api-key)" "$V3" "--any-hub stored it in this hub's store"
+  assert_eq "$(as "$HE" bin/secret kimi-api-key)" "$V3" "--any-hub stored it in this hub's store"
   printf 'HUB_SECRET_STORE=file\n' > hub.conf
   mkdir -p projects/x; cut -d' ' -f1,2 "$HB/.ssh/id_ed25519.pub" > projects/x/key.pub; cp projects/x/key.pub k
   for r in projects/x/key.pub ./k k projects; do echo y | as "$HA" bin/keys share "$r" deepseek > "$T/o4h" 2> "$T/e4h"; assert_eq "$?" 2 "a path recipient ($r) is refused"
@@ -268,7 +268,7 @@ i5_forwarded() {
   grep -q "sent to bob, not you" "$T/efw2" || fail "--any-to warns before the confirm: $(cat "$T/efw2")"
   as "$HC" bin/secret --has grafana-token && fail "--any-to and no stored a key"
   # an age1 to: is the receiver when an identity's public key is that key; the summary says how old the block is
-  echo y | AGENT_KEYS_NOW=$(( $(date -u +%s) - 3 * 86400 - 60 )) as "$HA" bin/keys share "$(cat "$T/pub")" glm --as alice > "$T/s1age" 2> "$T/es1age"; assert_eq "$?" 0 "signed share to an age key: $(cat "$T/es1age")"
+  echo y | AGENT_KEYS_NOW=$(( $(date -u +%s) - 3 * 86400 - 60 )) as "$HA" bin/keys share "$(cat "$T/pub")" kimi --as alice > "$T/s1age" 2> "$T/es1age"; assert_eq "$?" 0 "signed share to an age key: $(cat "$T/es1age")"
   echo n | as "$HC" bin/keys receive "$T/s1age" > "$T/oag" 2> "$T/eag"
   grep -q "verified" "$T/eag" && grep -q "store these" "$T/eag" || fail "an age1 to: that is carol's opens: $(cat "$T/eag")"
   grep -q "not you" "$T/eag" && fail "carol's own age key is not 'not you': $(cat "$T/eag")"
