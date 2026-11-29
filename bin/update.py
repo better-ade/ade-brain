@@ -499,7 +499,10 @@ def main(a):
     if a[0] == "match" and len(a) >= 3:
         rules = rules_of((blob(a[1], "templates/owned-paths") or b"").decode())
         ot, best, score = tree("HEAD"), None, -1
-        for t in a[2:]:
+        # a hub with no template.json predates U1, so it is on no release that brought the updater (review F1: a hub
+        # made from main between releases otherwise matches the newer one and is called up to date)
+        old = [t for t in a[2:] if "bin/update.py" in ot or "bin/update.py" not in tree(t)] or a[2:]
+        for t in old:
             tt = tree(t)
             s = sum(1 for p, (m, sha) in tt.items() if (classify(rules, p) or ("",))[0] == "copied" and ot.get(p, ("", ""))[1] == sha)
             if s >= score: best, score = t, s
