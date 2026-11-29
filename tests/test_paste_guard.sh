@@ -35,10 +35,10 @@ K_PAT="github""_pat_$(body 22)_$(body 59)"; K_GL="glpat""-$(body 20)"
 K_SLB="xox""b-$(body 12 0123456789)-$(body 13 0123456789)-$(body 24)"; K_SLA="xox""a-2-$(body 30)"; K_SLP="xox""p-$(body 40)"
 K_SLR="xox""r-$(body 40)"; K_SLS="xox""s-$(body 40)"
 K_AKIA="AK""IA$(body 16 $UP)"; K_ASIA="AS""IA$(body 16 $UP)"; K_GOO="AI""za$(body 35)"
-K_TG="$(body 10 123456789):$(body 35)"; K_GLM="$(body 32 $HEX).$(body 16)"
+K_TG="$(body 10 123456789):$(body 35)"; K_DOT="$(body 32 $HEX).$(body 16)"
 PEM1="-----BEGIN ""RSA PRIVATE KEY-----"; PEM2="-----BEGIN ""OPENSSH PRIVATE KEY-----"; PEM3="-----BEGIN ""PRIVATE KEY-----"
 PEM4="-----BEGIN ""EC PRIVATE KEY-----"; PEM5="-----BEGIN ""PGP PRIVATE KEY BLOCK-----"
-ALL="$K_ANT $K_PROJ $K_SK $K_GHP $K_GHO $K_GHU $K_GHS $K_GHR $K_PAT $K_GL $K_SLB $K_SLA $K_SLP $K_SLR $K_SLS $K_AKIA $K_ASIA $K_GOO $K_TG $K_GLM"
+ALL="$K_ANT $K_PROJ $K_SK $K_GHP $K_GHO $K_GHU $K_GHS $K_GHR $K_PAT $K_GL $K_SLB $K_SLA $K_SLP $K_SLR $K_SLS $K_AKIA $K_ASIA $K_GOO $K_TG $K_DOT"
 
 # --- 1. guard_blocks_known: each kind, alone and inside a sentence, is blocked with its kind named
 while IFS='|' read -r k kind; do
@@ -64,7 +64,7 @@ $K_AKIA|AWS access key
 $K_ASIA|AWS access key
 $K_GOO|Google API key
 $K_TG|Telegram bot token
-$K_GLM|GLM key
+$K_DOT|dotted key
 EOF
 for p in "$PEM1" "$PEM2" "$PEM3" "$PEM4" "$PEM5"; do
   blocked "$p" "private key" "guard_blocks_known: PEM header alone"
@@ -89,7 +89,7 @@ s=$SECONDS; blocked "$(python3 -c 'print("sk-" * 20000 + " xoxb-" * 20000)') $K_
 [ $((SECONDS - s)) -lt 5 ] || fail "guard_blocks_known: many prefixes took $((SECONDS - s)) s"
 # the tool, where the kind names one the hub stores keys for
 guard "$K_TG"; echo "$OUT" | grep -qF "ade keys set telegram (or bin/keys set telegram)" || fail "guard_blocks_known: telegram tool [$OUT]"
-guard "$K_GLM"; echo "$OUT" | grep -qF "ade keys set glm (or bin/keys set glm)" || fail "guard_blocks_known: glm tool [$OUT]"
+guard "$K_DOT"; echo "$OUT" | grep -qF "ade keys set <tool> (or bin/keys set <tool>)" || fail "guard_blocks_known: a dotted key names no tool [$OUT]"
 guard "$K_ANT"; echo "$OUT" | grep -qF "ade keys set anthropic (or bin/keys set anthropic)" || fail "guard_blocks_known: anthropic tool [$OUT]"
 guard "$K_GHP"; echo "$OUT" | grep -qF "ade keys set <tool> (or bin/keys set <tool>)" || fail "guard_blocks_known: generic tool [$OUT]"
 

@@ -51,7 +51,11 @@ if [ -f "$H/.local/brain.db" ]; then st=$("$H/bin/brain" status 2>/dev/null | aw
 else line MISSING "brain index" "none yet: bin/brain index"; fi
 k="$(remote_key)"; [ -z "$k" ] || { [ -f "$k" ] && line OK "remote ssh key" "$k" || line MISSING "remote ssh key" "$k (ask the owner; never copy it into the hub)"; }
 # providers behind Claude Code (story SP): the key's name and whether it is stored, never its value
-for p in ${HUB_PROVIDERS_ALLOWED:-}; do s="$(provider_field "$p" secret)" || continue; l="$(provider_field "$p" label)"
+for p in ${HUB_PROVIDERS_ALLOWED:-}; do
+  # anthropic and gemini (an engine, story E1) have no row; any other id without one was dropped (story SP2)
+  case "$p" in anthropic|gemini) continue ;; esac
+  providers | tr ' ' '\n' | grep -qxF -- "$p" || { line MISSING "provider" "$p is no longer in bin/lib.sh; remove it from HUB_PROVIDERS_ALLOWED"; continue; }
+  s="$(provider_field "$p" secret)" || continue; l="$(provider_field "$p" label)"
   "$H/bin/secret" --has "$s" && line OK "$l" "$s in the Keychain" || line MISSING "$l" "$s: bin/secret --set $s"
   [ -z "$(provider_hub_refusal "$p")" ] || line MISSING "client hub" "HUB_PROVIDERS_ALLOWED lists $p, which needs HUB_OWNED_BY_OWNER=1 (owner's own hubs only, ADR 0002); remove it"
 done
