@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+Hubs keep themselves up to date: `bin/update` takes the template's releases, and `bin/sync --auto` applies them nightly
+(U1). Also Kimi and Qwen rows, ade in your own terminal, `bin/ssh`, focus check-ins, and fixes.
 
 - **A hub takes the template's releases with `bin/update` (U1, ADR 0008):** a hub was a copy that never heard from the
   template again. `bin/init` now records the release in `.ade/template.json`; `bin/update` fetches ade-brain's
