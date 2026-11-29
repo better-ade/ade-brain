@@ -3,7 +3,7 @@
 Status: **Draft (2026-11-29)**, awaiting the owner's approval. Risk: high (two new vendors receive the client's code and
 the hub's notes; new keys).
 Owner's words (2026-11-29): "I'm thinking if we should consider deepseek and kimi3 as orchestrator too", then "let's
-also add Qwen". This story covers the provider rows; the orchestrator is story SP3.
+also add Qwen", then "Anthropic, DeepSeek, Kimi and Qwen" ... "let's plan around these". This story covers the provider rows; the orchestrator is story SP3.
 Earlier record: story SP (providers), ADR 0002, `.ade/context/providers.md`, `.ade/context/engines.md`.
 Verification command: `bash tests/run.sh`.
 
