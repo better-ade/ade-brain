@@ -6,7 +6,8 @@ python3 -c "import json; d=json.load(open('.claude/settings.json')); assert 'bin
 grep -rqiE "(api[_-]?key|token|password)\s*[:=]\s*[A-Za-z0-9_-]{16,}" templates personas CLAUDE.md README.md && fail "something secret-looking in the template"
 grep -rqi "orillia\|arjuns57\|jared" bin templates personas docs README.md CLAUDE.md && fail "a client-specific name is left in the template"
 # bin/init copies the whole template into each hub: hub agents are rendered by bin/init, never shipped pre-made
-[ -z "$(ls -A .claude/agents 2>/dev/null)" ] || fail "the template ships agents in .claude/agents (bin/init renders a hub's agents)"
+# (an initialized hub, one with hub.conf, has its own: bin/update runs this test in a hub, story U1)
+[ -f "$REPO/hub.conf" ] || [ -z "$(ls -A .claude/agents 2>/dev/null)" ] || fail "the template ships agents in .claude/agents (bin/init renders a hub's agents)"
 # every relative link in an llms.txt index points at a file the hub actually has
 [ ! -f llms.txt ] || for l in $(grep -oE '\]\([^)]+\)' llms.txt | sed -E 's/^\]\(//; s/\)$//' | grep -v '://'); do [ -e "$l" ] || fail "llms.txt links to missing $l"; done
 # .ade/rules.md "Commit as the user": every hub turns Claude Code's AI attribution off, in commits and in PRs
@@ -22,7 +23,9 @@ n=$(ls personas/*.md | wc -l | tr -d ' '); [ "$n" -ge 10 ] || fail "persona libr
 for p in personas/*.md; do for k in title folders briefing_focus; do grep -q "^$k: ." "$p" || fail "$p has no $k"; done
   grep -q "{{CLIENT}}" "$p" && grep -q "{{OWNER}}" "$p" || fail "$p does not name the client and owner"; done
 # Docker is documented as recommended, with the macOS install line (story V4)
-for d in README.md docs/index.html .ade/context/server.md; do
+# (in an initialized hub README.md is the hub's own, rendered from templates/hub/README.md: story U1)
+R=README.md; [ ! -f "$REPO/hub.conf" ] || R=""
+for d in $R docs/index.html .ade/context/server.md; do
   grep -qi "docker.*recommended\|recommended.*docker" "$d" && grep -q "colima docker docker-compose" "$d" || fail "$d does not name Docker as recommended"; done
 # the ADE rules are ade-method's own (story C1): test_method.sh keeps .ade/rules.md equal to the pinned ref
 echo ok

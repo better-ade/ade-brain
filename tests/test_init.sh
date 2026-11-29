@@ -264,5 +264,20 @@ init_repo_branch() {
     fail "init writes the checkout's master branch, not main: $(grep -rh 'acme/legacy' "$W/hub/projects" "$W/hub/ops" 2>/dev/null)"
 }
 
-init_persona_forgives; init_persona_flag; init_asks_again; init_resume_line; init_runs_again; init_no_terminal; init_existing_repo; init_client_needs_a_letter; init_repo_branch
+# init_agent_name (story U1): the persona agent's front matter names the slug, under every bash. bash 4+ (Linux) makes a
+# prefix assignment see an earlier one in the same command, so SLUG="$PERSONA" after PERSONA=<text> took the text.
+# /bin/bash on macOS is 3.2: a newer bash on the machine (Homebrew's) runs bin/init too, so a Mac catches it as well.
+init_agent_name() {
+  local W b seen="" n=0
+  W="$(mktemp -d)"
+  for b in /bin/bash $(type -ap bash) /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [ -x "$b" ] || continue; case " $seen " in *" $b "*) continue ;; esac; seen="$seen $b"; n=$((n + 1))
+    "$b" bin/init --persona tech-lead --client "Acme Corp" --owner "Sam Lee" --dest "$W/h$n" >/dev/null 2>&1 </dev/null ||
+      fail "init_agent_name: bin/init under $b failed"
+    assert_eq "$(sed -n 2,3p "$W/h$n/.claude/agents/tech-lead.md" | tr '\n' '|')" "name: tech-lead|model: sonnet|" \
+      "init_agent_name: the agent's front matter under $b (bash $("$b" -c 'echo $BASH_VERSION'))"
+  done
+}
+
+init_agent_name; init_persona_forgives; init_persona_flag; init_asks_again; init_resume_line; init_runs_again; init_no_terminal; init_existing_repo; init_client_needs_a_letter; init_repo_branch
 echo ok

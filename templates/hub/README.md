@@ -46,5 +46,6 @@ A task runs one of four ways; the main agent names the one it picks when it star
 | `bin/work --force <folder>`, `bin/sessions` | a second session for a folder already running (refused without it); the running sessions (`--mine`: yours) |
 | `bin/sync`, then `bin/sync --yes` | review, then commit and push hub files only |
 | `bin/sync --auto` | the same, unattended (the 30-minute job and each session end); log `~/.agent-hub/{{NAME}}/logs/sync.log` |
+| `bin/update` (`--full`) | bring the hub to the newest ade-brain release: shows what changes, asks once, keeps your edits, runs the checks, commits; a clash or a red check changes nothing. Once a day `bin/sync --auto` runs `bin/update --nightly` (`HUB_UPDATE=auto\|ask\|off` in hub.conf) |
 
 Rules: [CLAUDE.md](CLAUDE.md). Verification: `bash tests/run.sh`.

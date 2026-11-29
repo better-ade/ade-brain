@@ -17,6 +17,8 @@ BEGIN QUOTED DATA (waiting)
 $WAITING
 END QUOTED DATA (waiting)
 "
+# story U1: a newer template release, in the journaled briefing once a day
+NOTE=""; [ -x "$H/bin/update" ] && NOTE="$("$H/bin/update" --notice briefing 2>/dev/null)"
 # story T1: an unattended run never installs ade (its own SessionStart hook runs bin/context too)
 out=$(AGENT_ADE_INSTALL=off "$(claude_cmd)" -p "You are $(hub_name)'s $(persona_title) for ${HUB_OWNER:-the owner}. Read the output of bin/context. Write a morning briefing in under 25 lines: \
 1) what is live and whether it is healthy, 2) anything broken (ALERT or failed lines in the journal), \
@@ -32,7 +34,8 @@ if [ "$rc" -ne 0 ] || [ -z "${out//[[:space:]]/}" ]; then
   exit 1
 fi
 "$H/bin/journal" hub "briefing:
-$out"
+$out${NOTE:+
+$NOTE}"
 [ -z "$LEARNED" ] || "$H/bin/learn" recent --mark "$T" >/dev/null 2>&1   # nothing listed: no mark to move, no state written
 notify "Morning briefing is in the journal"
 exit 0

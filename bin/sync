@@ -5,7 +5,7 @@
 # --auto: unattended --yes for the 30-minute launchd job and the end of every focus session. One run at a time
 # (lock), skips while git is busy (index.lock, rebase, merge), refuses without gitleaks, rebases once if the push is rejected,
 # one line per run in $AGENT_SYNC_LOG (default $(state_dir)/logs/sync.log). HUB_AUTO_SYNC=0 in hub.conf turns it off.
-# Exit 0 = synced, nothing to do or skipped; 1 = failed.
+# Once a day --auto also runs bin/update --nightly (story U1). Exit 0 = synced, nothing to do or skipped; 1 = failed.
 set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
 PATHS="README.md CLAUDE.md ACCESS.md memory journal reports projects ops docs bin templates tests .claude .githooks .github .gitignore .bigfiles-allow launchd .ade _bmad _bmad-output llms.txt"
 MODE="${1:-}"
@@ -34,6 +34,17 @@ if [ "$MODE" = "--auto" ]; then
   done
   command -v gitleaks >/dev/null || { log "refused: gitleaks not installed (the secret check must run on every auto commit)"; exit 1; }
   [ "$(git config core.hooksPath)" = .githooks ] || { log "refused: core.hooksPath is not .githooks (run bin/setup), so the pre-commit secret check would not run"; exit 1; }
+fi
+# story U1 (ADR 0008): once a day the template update, unattended (bin/update --nightly, HUB_UPDATE in hub.conf); before
+# this sync's commit, so the line it journals goes out with it. Never in an agent session (bin/update refuses there).
+if [ "$MODE" = "--auto" ] && [ -x "$H/bin/update" ] && ! in_agent_session; then
+  ND="$(state_dir)/update"; day="$(date +%Y-%m-%d)"; mkdir -p "$ND" 2>/dev/null
+  if [ "$(cat "$ND/nightly" 2>/dev/null)" != "$day" ] && echo "$day" > "$ND/nightly"; then
+    # bin/update takes the lock itself and lets it go while the whole suite runs in its worktree (minutes), so this
+    # sync lets it go here and takes it again after
+    sync_lock_release "$LOCK"; "$H/bin/update" --nightly < /dev/null >> "$LOG" 2>&1; log "template update: bin/update --nightly exit $?"
+    sync_lock_take "$LOCK" "$(sync_lock_wait)" log || { log "skipped: another sync is running"; exit 0; }
+  fi
 fi
 if [ "$MODE" = "--yes" ]; then
   # the same lock as --auto, but waits at least AGENT_LOCK_WAIT seconds (default 30) for it (never AGENT_HOOK_LOCK_WAIT)

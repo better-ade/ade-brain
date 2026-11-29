@@ -197,12 +197,14 @@ fi
 PERSONA_TEXT="$(awk '/^---$/{n++; next} n>=2' "$P" | CLIENT="$CLIENT" OWNER="$OWNER" python3 -c 'import os, sys
 print(sys.stdin.read().replace("{{CLIENT}}", os.environ["CLIENT"]).replace("{{OWNER}}", os.environ["OWNER"]), end="")')"
 render() {  # template output: fill placeholders (multi-line values via python, so no sed escaping problems)
-  NAME="$NAME" TITLE="$TITLE" CLIENT="$CLIENT" OWNER="$OWNER" PERSONA="$PERSONA_TEXT" SLUG="$PERSONA" MODEL="${MODEL:-inherit}" \
+  # (each value under its own name: bash 4+ lets a later prefix assignment see an earlier one, so PERSONA=<text>
+  # SLUG="$PERSONA" gave the agent the text as its name; the persona text goes as PERSONA_TXT)
+  NAME="$NAME" TITLE="$TITLE" CLIENT="$CLIENT" OWNER="$OWNER" PERSONA_TXT="$PERSONA_TEXT" SLUG="$PERSONA" MODEL="${MODEL:-inherit}" \
   REPO_ROWS="$REPO_ROWS" REMOTE_TXT="$REMOTE_TXT" STAGING_TXT="${STAGING:-none}" SECRETS_TXT="$SECRETS_TXT" FOLDER_LIST="$FOLDER_LIST" \
   python3 - "$1" "$2" <<'PY'
 import os, sys
 s = open(sys.argv[1]).read()
-for k, e in [("NAME","NAME"),("TITLE","TITLE"),("CLIENT","CLIENT"),("OWNER","OWNER"),("PERSONA","PERSONA"),("SLUG","SLUG"),("MODEL","MODEL"),
+for k, e in [("NAME","NAME"),("TITLE","TITLE"),("CLIENT","CLIENT"),("OWNER","OWNER"),("PERSONA","PERSONA_TXT"),("SLUG","SLUG"),("MODEL","MODEL"),
              ("REPO_ROWS","REPO_ROWS"),("REMOTE","REMOTE_TXT"),("STAGING","STAGING_TXT"),("SECRETS","SECRETS_TXT"),("FOLDER_LIST","FOLDER_LIST")]:
     s = s.replace("{{%s}}" % k, os.environ[e])
 open(sys.argv[2], "w").write(s)
@@ -254,15 +256,9 @@ HUB_COMPACT_WINDOW=$(q "$CWIN")
 HUB_BASH_MAX_CHARS=$(q "$BMAX")
 # 1: bin/sync --auto pushes the hub every 30 minutes (bin/schedule) and at each focus session end; 0: off
 HUB_AUTO_SYNC=$([ "$ASYNC" = off ] && echo 0 || echo 1)
-# story S1: a focus session checks in (STATE.md, then a note to main) every this many minutes of work; 0: off
-HUB_CHECKIN_MINUTES=30
 # the ade-method tag this hub's .ade/rules.md and _bmad/custom/ come from (bin/method sync; the template's pin)
 HUB_METHOD_REF=$(q "$(method_pin)")
-# bin/keys share --link (story I6): the Onetime Secret instance a sealed keys block goes to as a one-time link (https
-# only; a location, no account)
-HUB_ONETIME_URL=https://us.onetimesecret.com
-# story T1: on installs ade (the ade-cli) when a session starts without it; off: only prints the install command
-HUB_ADE_INSTALL=on
+$(cat "$T/templates/hub.conf.defaults")
 CONF
 # this machine's values (story I1, .ade/context/per-machine.md): gitignored, read after hub.conf; bin/setup writes them
 # on a clone
@@ -274,6 +270,15 @@ HUB_CLAUDE_CONFIG_DIR=$(q "$CFG")
 HUB_REMOTE_KEY=$(q "$RKEY")
 HUB_BRAIN_PATHS=$(q "${BPATHS[*]+${BPATHS[*]}}")
 CONF
+# story U1 (ADR 0008): the template release and commit this hub comes from, the base of its first bin/update; the
+# commit only when the template is a repo of its own (names and versions only)
+TC=""; [ "$(git -C "$T" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$T" && pwd -P)" ] && TC="$(git -C "$T" rev-parse HEAD 2>/dev/null)"
+mkdir -p "$H/.ade"
+python3 - "$H/.ade/template.json" "$(template_repo)" "$(tr -d '[:space:]' < "$T/VERSION" 2>/dev/null)" "$TC" <<'PY' || { echo "init: could not write .ade/template.json" >&2; exit 1; }
+import json, sys
+p, repo, release, commit = sys.argv[1:]
+open(p, "w").write(json.dumps({"repo": repo, "release": release, "commit": commit}, indent=2) + "\n")
+PY
 render "$T/templates/hub/CLAUDE.md" "$H/CLAUDE.md"
 render "$T/templates/hub/ACCESS.md" "$H/ACCESS.md"
 render "$T/templates/hub/README.md" "$H/README.md"
