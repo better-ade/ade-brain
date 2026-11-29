@@ -279,6 +279,45 @@ echo "$out" | grep -q "match 1.0.0" || fail "upd_old_hub: not matched to 1.0.0: 
 [ -x "$H4/bin/hello" ] || fail "upd_old_hub: not updated"
 grep -q '"release": "1.1.0"' "$H4/.ade/template.json" || fail "upd_old_hub: release not recorded"
 
+# --- upd_from_outside (story U2): a hub with no updater at all is updated by a release checkout's bin/update
+# from <runner> <hub> <answer>: HUB=<hub> <runner>/bin/update at a terminal, that answer typed (as at)
+from() { local r="$1" h="$2" a="$3" d="$TT/done.$RANDOM"
+  printf '#!/bin/bash\nHUB="%s" "%s/bin/update"; echo "rc=$?"; touch "%s"\n' "$h" "$r" "$d" > "$TT/run.sh"
+  { sleep 1; printf '%s\n' "$a"; n=0; while [ ! -e "$d" ] && [ "$n" -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; } |
+    in_pty bash "$TT/run.sh" 2>&1 | tr -d '\r'; }
+# a template whose 1.0.0 (the hub's release) predates the updater; 1.1.0 brings it
+# (and changes a script the hub has, as a real release does: matching counts the files a hub has)
+UF="bin/update bin/update.py templates/owned-paths templates/hub.conf.defaults"
+FO="$(brain o)"; for f in $UF; do cp "$FO/$f" "$TT/o.$(basename "$f")"; done
+git -C "$FO" rm -q $UF && git "${ID[@]}" -C "$FO" commit -qm "before U1" && git -C "$FO" tag -f v1.0.0 >/dev/null || fail "upd_from_outside: brain"
+for f in $UF; do cp "$TT/o.$(basename "$f")" "$FO/$f"; done; hello "$FO"; echo "# 1.1.0" >> "$FO/bin/lib.sh"; release "$FO" 1.1.0
+H8="$(hub h8)"; export AGENT_STATE="$TT/st-h8"
+git -C "$H8" rm -q $UF .ade/template.json; owner_commit "$H8" "a hub from before U1"
+h0="$(git -C "$H8" rev-parse HEAD)"
+out="$(AGENT_TEMPLATE_REPO="$FO" from "$FO" "$H8" n)"
+clean_after "$H8" "$h0" "upd_from_outside (no)"; [ -e "$H8/bin/update" ] && fail "upd_from_outside: no, but updated: $out"
+echo "$out" | grep -q "Apply ade-brain 1.1.0?" && echo "$out" | grep -q "Nothing changed." && echo "$out" | grep -q "rc=0" ||
+  fail "upd_from_outside: no: not asked, or not declined cleanly: $(echo "$out" | tail -8)"
+out="$(AGENT_TEMPLATE_REPO="$FO" from "$FO" "$H8" y)"
+echo "$out" | grep -q "rc=0" || fail "upd_from_outside: $(echo "$out" | tail -15)"
+echo "$out" | grep -q "match 1.0.0" || fail "upd_from_outside: not matched to 1.0.0: $(echo "$out" | head -5)"
+[ -x "$H8/bin/hello" ] && [ -x "$H8/bin/update" ] && [ -f "$H8/bin/update.py" ] || fail "upd_from_outside: not updated"
+grep -q '"release": "1.1.0"' "$H8/.ade/template.json" || fail "upd_from_outside: release not recorded"
+# review F1, F2: a hub made from main after 1.0.0, with 1.1.0's scripts but not its updater, is not "up to date" (no
+# hub with 1.1.0's updater files lacks template.json); HUB as a path relative to where it runs works
+HM="$(hub hm)"; export AGENT_STATE="$TT/st-hm"; echo "# 1.1.0" >> "$HM/bin/lib.sh"; cp "$FO/bin/hello" "$HM/bin/hello"
+git -C "$HM" rm -q $UF .ade/template.json; owner_commit "$HM" "a hub made from main between 1.0.0 and U1"
+printf '#!/bin/bash\ncd "%s" && HUB=hm "%s/bin/update"; echo "rc=$?"; touch "%s"\n' "$TT" "$FO" "$TT/donem" > "$TT/runm.sh"
+out="$({ sleep 1; echo y; n=0; while [ ! -e "$TT/donem" ] && [ "$n" -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; } |
+  AGENT_TEMPLATE_REPO="$FO" in_pty bash "$TT/runm.sh" 2>&1 | tr -d '\r')"
+echo "$out" | grep -q "up to date: ade-brain" && fail "upd_from_outside: a hub without the updater called up to date: $(echo "$out" | head -5)"
+echo "$out" | grep -q "rc=0" && [ -x "$HM/bin/update" ] && [ -f "$HM/bin/update.py" ] ||
+  fail "upd_from_outside: main-made hub (relative HUB) not updated: $(echo "$out" | tail -10)"
+# no HUB: the checkout itself is a template, not a hub: refused, nothing written
+h0="$(git -C "$FO" rev-parse HEAD)"; out="$(cd "$TT" && AGENT_TEMPLATE_REPO="$FO" "$FO/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+assert_eq "$rc" 2 "upd_from_outside: no HUB: $out"; assert_eq "$(git -C "$FO" rev-parse HEAD)" "$h0" "upd_from_outside: no HUB moved the checkout"
+[ -z "$(git -C "$FO" status --porcelain)" ] || fail "upd_from_outside: no HUB changed the checkout"
+
 # --- upd_auto: by default the nightly sync applies a clash-free green update, pushes it and tells the owner
 GL="$TT/gl"; mkdir -p "$GL"; printf '#!/bin/bash\n[ "$1" = detect ] && exit 0\nexit 0\n' > "$GL/gitleaks"; chmod +x "$GL/gitleaks"
 remote() { git init -q --bare "$TT/$2.git" && git -C "$1" remote add origin "$TT/$2.git" && git -C "$1" push -q -u origin main 2>/dev/null; }

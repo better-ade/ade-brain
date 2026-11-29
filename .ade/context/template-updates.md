@@ -52,8 +52,16 @@ that changes the planner shows and applies its own plan; the apply's plan must e
 worktree may hold only the paths it lists. Its command line (`plan <base> <new> <out> [--apply <wt> --record <repo>
 <release> <commit>]`, `notes <from> <rev> [<version>]`, exit 0/2/3) is a contract: an older `bin/update` runs it.
 Extra inputs come by environment (`UPD_HUB_ROOT`, `UPD_BASE_NAME`, `UPD_NEW_NAME`, the hub values).
+The path checks (`check`) and the match (`match`) run the hub's own `bin/update.py`; a hub from before U1 has none,
+so they run the one beside the `bin/update` that runs (a release checkout, story U2). `HUB` may be relative; it is made
+absolute first. Before the yes, the run reads the hub's own `hub.conf` and `.local/hub.conf` (sourced as bash) and its
+`bin/update.py` if it has one: the hub is trusted as its owner's code. `match` never picks a release that has
+`bin/update.py` for a hub without one: no such hub lacks `.ade/template.json`.
 
 ## Commands and exit codes
+- `HUB=<hub> <a release checkout>/bin/update [...]` (story U2): updates a hub that has no updater yet (from before
+  U1). The hub's own `bin/update.py` when it has one, else the one beside the running script; all else as below. It
+  is what ade-cli's `ade update` runs on such a hub.
 - `bin/update [--full]`: needs a terminal; refused in an agent session (`in_agent_session`). Asks `Apply ade-brain X?
   [y/N]`. Gate: `bin/doctor` (`DOCTOR_OFFLINE=1`), `tests/test_<name>.sh` for each changed `bin/<name>[.ext]`, changed
   `tests/test_*.sh`, `tests/test_root.sh`, `tests/test_update.sh` when settings change; `--full`/`--nightly`: `bash

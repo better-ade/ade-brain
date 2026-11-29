@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A hub from before `bin/update` can take a release (U2):** `HUB=<hub> <release checkout>/bin/update` uses the
+  release's own `bin/update.py` when the hub has none, so `ade update` can bring an older hub onto the updater.
+
 ## 1.1.0
 
 Hubs keep themselves up to date: `bin/update` takes the template's releases, and `bin/sync --auto` applies them nightly
