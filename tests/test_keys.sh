@@ -35,10 +35,12 @@ PATH="$NS" bin/keys bogus >/dev/null 2>&1; assert_eq "$?" "2" "without security,
 PATH="$NS" bin/keys >/dev/null 2>e; assert_eq "$?" "1" "without security, the list stops"; assert_contains e "macOS Keychain" "it says why"
 bin/keys set anthropic "$K" </dev/null >/dev/null 2>&1; assert_eq "$?" "2" "an Anthropic key as an argument is refused"
 bin/keys bogus >/dev/null 2>&1; assert_eq "$?" "2" "unknown command"
-assert_contains README.md "bin/keys set" "README documents bin/keys"; assert_contains templates/hub/CLAUDE.md "bin/keys" "hub rules name bin/keys"
+in_a_hub || assert_contains README.md "bin/keys set" "README documents bin/keys"   # the template's README (story H4)
+assert_contains templates/hub/CLAUDE.md "bin/keys" "hub rules name bin/keys"
 # --- story K1: users are told how their keys are kept safe ---
 readme_keys_safe() {
   local sec rest n p
+  in_a_hub && return 0   # the template's README section (story H4)
   grep -n '^## ' README.md | grep -A1 -x '[0-9]*:## Keeping your keys safe' | tail -n 1 | grep -q ':## Handing keys to another person$' ||
     fail "README: 'Keeping your keys safe' comes just before 'Handing keys to another person'"
   sec="$(awk '/^## Keeping your keys safe$/{x=1; next} /^## /{x=0} x' README.md)"

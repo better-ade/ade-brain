@@ -23,6 +23,9 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 assert_eq() { [ "$1" = "$2" ] || fail "$3: got [$1] want [$2]"; }
 assert_contains() { grep -qF -- "$2" "$1" || fail "$3: [$2] not in $1"; }
+# an initialized hub (bin/init wrote hub.conf; make_hub never copies it): its README.md is its own, rendered from
+# templates/hub/README.md, so a check of the template's README is skipped there (story H4, as U1 did in test_root.sh)
+in_a_hub() { [ -f "$REPO/hub.conf" ]; }
 make_hub() {
   # results never depend on the tester's shell: no Anthropic credential or backend switch reaches a test
   local v; for v in $(compgen -e); do case "$v" in ANTHROPIC_*|CLAUDE_CODE_USE_*|CLAUDE_CODE_OAUTH_TOKEN) unset "$v" ;; esac; done

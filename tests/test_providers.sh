@@ -337,7 +337,7 @@ readme_section() { awk '/^## /{p=($0=="## Providers behind Claude Code")} p' REA
 meta_row_only_with_a_go() {
   . bin/lib.sh; providers | grep -qx meta && fail "meta row in the table"
   grep -qE '^ *meta:' bin/lib.sh && fail "meta case in lib.sh"
-  [ -n "$(readme_section)" ] || fail "README has no provider section"
+  in_a_hub || [ -n "$(readme_section)" ] || fail "README has no provider section"   # the template's README (story H4)
   readme_section | grep -i meta | grep -v "not offered" | grep -q . && fail "README offers meta"
   return 0
 }
@@ -348,6 +348,7 @@ allowed_tools_applied() {
 }
 # AC20
 readme_provider_section() {
+  in_a_hub && return 0   # the template's README section (story H4)
   local s; s="$(readme_section)"; [ -n "$s" ] || fail "README has no provider section"
   local w; for w in "--provider" "HUB_PROVIDERS_ALLOWED" "bin/secret --set deepseek-api-key" "Remote Control is off" \
     "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "GLM is disabled" "Meta is not offered"; do

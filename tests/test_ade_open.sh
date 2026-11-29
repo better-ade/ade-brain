@@ -422,6 +422,7 @@ the_checks_use_only_stubs() {
 }
 # C17
 readme_documents_the_ade_path() {
+  in_a_hub && return 0   # the template's README section (story H4)
   local sec; sec="$(awk '/^## /{p=($0=="## Deep work inside ADE")} p' README.md)"
   [ -n "$sec" ] || fail "README has no 'Deep work inside ADE' section"
   local w; for w in ADE_HOOK_BIN ADE_HOOK_PORT ADE_HOOK_TOKEN ADE_PTY_ID AGENT_TERMINAL=ade "ade open" "--focus" "story 9"; do

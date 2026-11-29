@@ -357,13 +357,15 @@ ac1_share_receive_ssh; ac2_github_user; ac3_receive_new; ac4_refusals; ac4b_conf
 i5_ac1_signed; i5_share_checks_key; i5_ac2_tampered; i5_ac3_unpublished_key; i5_ac4_from; i5_forwarded; i5_strict_bytes; i5_trap
 i5_ac5_unsigned; i5_ac6_signing_tools
 ac6_hygiene; ac6_no_value_leaks; ac7_doctor_and_setup
-assert_contains README.md "bin/keys share" "README documents bin/keys share"; assert_contains docs/index.html "bin/keys share" "the docs page documents bin/keys share"
+# the template's README documents it; a hub's README is its own (story H4): there the contract file is checked alone
+RM=README.md; ! in_a_hub || RM=""
+[ -z "$RM" ] || assert_contains README.md "bin/keys share" "README documents bin/keys share"; assert_contains docs/index.html "bin/keys share" "the docs page documents bin/keys share"
 assert_contains .ade/context/keys-share.md "bin/keys share <new person>" "the I2 adopt text is recorded (AC8, deferred to I2)"
-for d in README.md .ade/context/keys-share.md; do assert_contains "$d" "--from <github-user>" "$d documents receive --from (I5)"; done
+for d in $RM .ade/context/keys-share.md; do assert_contains "$d" "--from <github-user>" "$d documents receive --from (I5)"; done
 assert_contains docs/index.html "--from &lt;github-user&gt;" "the docs page documents receive --from (I5)"
 assert_contains .ade/context/keys-share.md "ade-keys-share 2" "the contract records the signed format (I5)"
-for f in README.md .ade/context/keys-share.md; do assert_contains "$f" "--any-to" "$f names --any-to (I5)"; assert_contains "$f" "--unsigned" "$f names --unsigned (I5)"
+for f in $RM .ade/context/keys-share.md; do assert_contains "$f" "--any-to" "$f names --any-to (I5)"; assert_contains "$f" "--unsigned" "$f names --unsigned (I5)"
   assert_contains "$f" "proves who signed it and for whom, not that it is the latest" "$f states the replay limit (I5)"; done
-for d in README.md .ade/context/keys-share.md; do assert_contains "$d" "not verified" "$d says the sender is not verified"
+for d in $RM .ade/context/keys-share.md; do assert_contains "$d" "not verified" "$d says the sender is not verified"
   assert_contains "$d" "What this does not protect" "$d has the limits section"; done
 echo ok

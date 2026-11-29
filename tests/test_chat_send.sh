@@ -229,7 +229,7 @@ PY
 documented() {
   for s in "bin/chat send" "sendPhoto" "sendDocument" "10 MB" "20 MB" "locked" ".env" "ade shot screen" "bin//chat send" "the boundary"; do
     assert_contains .ade/context/chat.md "$s" "the contract"; done
-  assert_contains README.md "bin/chat send" "the README"
+  in_a_hub || assert_contains README.md "bin/chat send" "the README"   # the template's README (story H4)
   assert_contains docs/stories/C8-chat-send.md "tests/test_chat_send.sh" "the story names its tests"
   bin/chat 2>&1 | grep -q 'send \[--document\] <file>' || fail "the usage names send"
 }
