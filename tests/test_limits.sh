@@ -9,7 +9,9 @@ js() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get(
 # --- the hub root settings (the template's own .claude/settings.json): the two limits, no model, no env ---
 assert_eq "$(js "$REPO/.claude/settings.json" autoCompactWindow)" "200000" "hub root compacts around 200k"
 assert_eq "$(js "$REPO/.claude/settings.json" bashOutputMaxChars)" "8000" "hub root caps inline Bash output"
-assert_eq "$(js "$REPO/.claude/settings.json" model)" "<none>" "the template itself names no model"
+# in a hub bin/init wrote the root model into the root settings: there it is hub.conf's HUB_ROOT_MODEL (story H4)
+if in_a_hub; then assert_eq "$(js "$REPO/.claude/settings.json" model)" "$(. "$REPO/hub.conf"; echo "${HUB_ROOT_MODEL:-}")" "the hub root names its root model"
+else assert_eq "$(js "$REPO/.claude/settings.json" model)" "<none>" "the template itself names no model"; fi
 
 # --- bin/init: the root model, and the limits in hub.conf and the hub root settings ---
 D="$(mktemp -d)/h1"; bin/init --persona tech-lead --client A --owner B --dest "$D" >/dev/null || fail "init defaults"
