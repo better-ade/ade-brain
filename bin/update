@@ -105,14 +105,14 @@ TAGS="$(git for-each-ref --format='%(refname:strip=2)' refs/ade-template/ | sed 
 NEW="$(echo "$TAGS" | newest)"; [ -n "$NEW" ] || { echo "update: $R has no release tags (vX.Y.Z)" >&2; exit 1; }
 NC="$(git rev-parse -q --verify "refs/ade-template/v$NEW^{commit}")" || exit 1   # the release, resolved once
 BC="$(tj commit)"
-if [[ "$BC" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BC^{commit}" 2>/dev/null && [ -n "$CUR" ]; then BASE="$BC"
+if [[ "$BC" =~ ^[0-9a-f]{40,64}$ ]] && git cat-file -e "$BC^{commit}" 2>/dev/null && [ -n "$CUR" ]; then BASE="$BC"
 elif [ -n "$CUR" ] && git rev-parse -q --verify "refs/ade-template/v$CUR^{commit}" >/dev/null; then BASE="refs/ade-template/v$CUR"
 else   # ADR 0008 item 8: a hub from before U1 is on the release its copied files match most
   BASE="$(python3 -I "$UPY" match "$NC" $(echo "$TAGS" | sed 's#^#refs/ade-template/v#'))" || exit 1
   if [[ "$BASE" =~ ^[0-9a-f]{40,64}$ ]]; then   # a template commit no tag points at (story U7): recorded as 0.0.0
     CUR=0.0.0; NT="$NEW"
     for t in $TAGS; do git merge-base --is-ancestor "$BASE" "refs/ade-template/v$t" 2>/dev/null && { NT="$t"; break; }; done
-    say "This hub came from template commit $(git rev-parse --short "$BASE") of $(git show -s --format=%cs "$BASE"), before release $NT"
+    say "This hub came from template commit $(git rev-parse --short "$BASE") of $(git show -s --format=%cs "$BASE"), before release $NT (kept in .local/template.json: delete it to match again)"
     mkdir -p "$H/.local" && python3 -c 'import json, sys
 open(sys.argv[1], "w").write(json.dumps({"repo": sys.argv[2], "release": "0.0.0", "commit": sys.argv[3]}, indent=2) + "\n")' \
       "$LTJ" "$R" "$BASE" || { echo "update: could not record the base in $LTJ" >&2; exit 1; }

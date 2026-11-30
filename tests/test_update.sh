@@ -305,15 +305,15 @@ perl -pi -e 's/^#1 c1$/#1 v1/' "$FQ/bin/hello2"; release "$FQ" 1.0.0; QT="$(git 
 echo "more docs" >> "$FQ/docs/architecture.md"; qc "docs only" >/dev/null
 printf '#!/bin/bash\necho extra\n' > "$FQ/bin/extra"; chmod +x "$FQ/bin/extra"; qc "adds bin/extra" >/dev/null
 perl -pi -e 's/^#1 v1$/#1 v11/' "$FQ/bin/hello2"; release "$FQ" 1.1.0; QN="$(git -C "$FQ" rev-parse 'v1.1.0^{commit}')"
-hub_at() {   # hub_at <commit> <name>: a hub with that commit's copied files and no .ade/template.json
+hub_at() {   # hub_at <commit> <name>: a hub with that commit's copied files ($HB, else $FQ; $HP the paths) and no .ade/template.json
   local h p; h="$(hub "$2")" || return 1
-  for p in bin/hello2 bin/lib.sh bin/extra; do
-    if git -C "$FQ" cat-file -e "$1:$p" 2>/dev/null; then git -C "$FQ" show "$1:$p" > "$h/$p"; else rm -f "$h/$p"; fi; done
+  for p in ${HP:-bin/hello2 bin/lib.sh bin/extra}; do
+    if git -C "${HB:-$FQ}" cat-file -e "$1:$p" 2>/dev/null; then git -C "${HB:-$FQ}" show "$1:$p" > "$h/$p"; else rm -f "$h/$p"; fi; done
   git -C "$h" rm -q .ade/template.json && owner_commit "$h" "a hub copied from $1" && echo "$h"; }
 # pre_release_hub_finds_its_commit: Q1 is the base, said in one line, and with no hub edits the plan has no clash
 HQ="$(hub_at "$Q1" hq)" || fail "pre_release_hub_finds_its_commit: hub"; export AGENT_STATE="$TT/st-hq"; h0="$(git -C "$HQ" rev-parse HEAD)"
 out="$(AGENT_TEMPLATE_REPO="$FQ" at "$HQ" n)"
-line="This hub came from template commit $(git -C "$FQ" rev-parse --short "$Q1") of $(git -C "$FQ" show -s --format=%cs "$Q1"), before release 1.0.0"
+line="This hub came from template commit $(git -C "$FQ" rev-parse --short "$Q1") of $(git -C "$FQ" show -s --format=%cs "$Q1"), before release 1.0.0 (kept in .local/template.json: delete it to match again)"
 echo "$out" | grep -qxF "$line" || fail "pre_release_hub_finds_its_commit: no [$line]: $(echo "$out" | head -5)"
 echo "$out" | grep -q "CLASH" && fail "pre_release_hub_finds_its_commit: a clash with no hub edits: $out"
 echo "$out" | grep -q "Apply ade-brain 1.1.0?" && echo "$out" | grep -q "rc=0" ||
@@ -346,6 +346,20 @@ echo "$out" | grep -q "CLASH" && fail "tagged_hub_unchanged: a clash: $out"
 [ -e "$HQT/.local/template.json" ] && fail "tagged_hub_unchanged: a base recorded in .local/"
 m="$(cd "$HQT" && python3 bin/update.py match "$QN" refs/ade-template/v1.0.0 refs/ade-template/v1.1.0)"
 assert_eq "$m" "refs/ade-template/v1.0.0" "tagged_hub_unchanged: match"
+# fewest_missing_wins (story U7, review): A adds bin/f, B only adds bin/g, C (v1.0.0) changes bin/f. A hub copied from A
+# ties with B on matching files, but lacks B's bin/g: A is its base, so the plan changes bin/f and adds bin/g (with B as
+# base, bin/g would look removed by the owner and never come)
+FW="$(brain w)"; git -C "$FW" tag -d v1.0.0 >/dev/null || fail "fewest_missing_wins: untag"
+printf '#!/bin/bash\necho f\n' > "$FW/bin/f"; chmod +x "$FW/bin/f"
+git -C "$FW" add -A && git "${ID[@]}" -C "$FW" commit -qm "A" || fail "fewest_missing_wins: A"; WA="$(git -C "$FW" rev-parse HEAD)"
+printf '#!/bin/bash\necho g\n' > "$FW/bin/g"; chmod +x "$FW/bin/g"
+git -C "$FW" add -A && git "${ID[@]}" -C "$FW" commit -qm "B" || fail "fewest_missing_wins: B"
+printf '#!/bin/bash\necho f2\n' > "$FW/bin/f"; release "$FW" 1.0.0; WC="$(git -C "$FW" rev-parse 'v1.0.0^{commit}')"
+HW="$(HB="$FW" HP="bin/f bin/g" hub_at "$WA" hw)" || fail "fewest_missing_wins: hub"; export AGENT_STATE="$TT/st-hw"
+out="$(AGENT_TEMPLATE_REPO="$FW" at "$HW" n)"
+assert_eq "$(cd "$HW" && python3 bin/update.py match "$WC" refs/ade-template/v1.0.0)" "$WA" "fewest_missing_wins: match"
+echo "$out" | sed -n '/^changed:/,/^[A-Z]/p' | grep -qx "  bin/f" && echo "$out" | sed -n '/^added:/,/^[a-zA-Z]/p' | grep -qx "  bin/g" ||
+  fail "fewest_missing_wins: the plan does not change bin/f and add bin/g: $(echo "$out" | head -20)"
 
 # --- upd_from_outside (story U2): a hub with no updater at all is updated by a release checkout's bin/update
 # from <runner> <hub> <answer>: HUB=<hub> <runner>/bin/update at a terminal, that answer typed (as at)
