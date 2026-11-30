@@ -50,5 +50,15 @@ Reviewer, 2026-12-01, on 6ea3fca (branch u7-pre-release-base), risk high.
 - Adversarial pass: on 35 commits of this repo's own history, `match` on an exact copy returns a commit whose copied
   files are identical to it. On 16 hubs with owner edits, the walk gives the same result as a brute-force scoring of
   every commit.
-- Result: not Done. One fix round: a test for the fewest-missing tie-break, and the story's tie rule amended to the
-  order the code uses (needs the owner's ok).
+- Result on 6ea3fca: not Done. One fix round: a test for the fewest-missing tie-break, and the story's tie rule
+  amended to the order the code uses (needs the owner's ok).
+
+Fix round, reviewer, 2026-12-01, on 5a65446 (worktree clean), no new review round.
+- `bash tests/run.sh`, with nothing else running: rc=0, 61 ok, 2218 s; tail: `ok test_work.sh`, `ok e2e_adopt.sh`,
+  `ok e2e_keys_link.sh`, `ok e2e_keys.sh`, `ok e2e_share.sh`.
+- Mutation check: with the fewest-missing key removed, test_update.sh fails with
+  `FAIL: fewest_missing_wins: match: got [c788b4a...] want [9325141...]`.
+- Scope: the round changes only bin/update (a 40 to 64 hex recorded commit is reused; the base line names
+  .local/template.json), tests/test_update.sh (fewest_missing_wins), .ade/context/template-updates.md and this story
+  (the 4-step tie order). All are inside U7.
+- Result: Done.
