@@ -2,7 +2,8 @@
 # bin/update [--full|--nightly]: bring this hub to the newest ade-brain release (story U1, ADR 0008,
 # .ade/context/template-updates.md). Shows what changes, asks once, then applies it in a temporary worktree on branch
 # ade-update/<release>: writes the files (templates/owned-paths: the owner's edits merged three ways), runs the gate
-# (bin/doctor, the tests of every changed script, tests/test_root.sh; --full and --nightly: the whole suite), commits
+# (bin/doctor on the updated hub; the tests of every changed script and tests/test_root.sh, --full and --nightly the
+# whole suite, in a clean checkout of the release commit with the merged files laid over it: story U3), commits
 # as you and fast-forwards your branch. A clash or a red gate leaves the hub exactly as it was.
 #   --nightly  unattended (bin/sync --auto runs it once a day): HUB_UPDATE=auto applies a release that needs no yes,
 #              ask only tells, off does nothing; it never applies a clash, a red gate, a settings, folder-settings,
@@ -73,7 +74,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/ade-update.XXXXXX")"; WT=""; BRN=""; echo $$ >
 cleanup() {
   [ -n "$WT" ] && { git worktree remove --force "$WT" >/dev/null 2>&1; git worktree prune 2>/dev/null; }
   [ -n "$BRN" ] && git branch -D "$BRN" >/dev/null 2>&1
-  rm -rf "$TMP"; [ -n "${LOCK:-}" ] && sync_lock_release "$LOCK"; return 0; }
+  rm -rf "$TMP" 2>/dev/null || { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }; [ -n "${LOCK:-}" ] && sync_lock_release "$LOCK"; return 0; }
 # a branch ade-update/<release> a killed run left: its worktree is removed unless a live bin/update holds it
 stale_branch() {
   git worktree prune 2>/dev/null; git show-ref -q --verify "refs/heads/$1" || return 0
@@ -148,6 +149,7 @@ rows() { awk -F'\t' -v s="$1" '$1==s{print "  " $3}' "$P"; }
 summary() {
   echo "ade-brain $CUR -> $NEW ($R)"; [ -z "$NOTES" ] || echo "$NOTES" | sed 's/^/  /'
   for s in A:added M:changed D:removed C:CLASH; do l="$(rows "${s%%:*}")"; [ -z "$l" ] || { echo "${s#*:}:"; echo "$l"; }; done
+  echo "Checks: the release's tests in a clean checkout of its commit ${NC:0:12} with this hub's merged files; bin/doctor in this hub, updated."
   [ -s "$TMP/p/settings.txt" ] || return 0
   echo "settings (hooks and permission rules; + added, - removed, ~ changed, ! your edit, = not applied):"
   awk -F'\t' '{print "  " $1 ": " $2 " " $3 " " $4}' "$TMP/p/settings.txt"; }
@@ -186,12 +188,37 @@ hubenv python3 -I "$U" plan "$BASE" "$NC" "$TMP/q" --apply "$WT" --record "$R" "
 cmp -s "$P" "$TMP/q/plan.tsv" || { echo "update: the plan applied differs from the one shown; nothing changed" >&2; diff "$P" "$TMP/q/plan.tsv" >&2; exit 1; }
 extra="$(git -C "$WT" status --porcelain -uall | cut -c4- | grep -vFx -f <(cat "$TMP/paths"; echo .ade/template.json))"
 [ -z "$extra" ] || refuse "the release wrote paths its plan does not list; nothing changed: $(echo "$extra" | head -3 | tr '\n' ' ')"
-# --full and --nightly: the whole suite runs in the worktree without the sync lock; it is taken again to commit
+# the release's tests run in a clean checkout of exactly the planned commit $NC (story U3): its own repo, fetched from
+# this hub's objects by the commit id (allowed on git protocol v0 too), so no template-only file is missing, no hub
+# file leaks in, and a test never touches the hub's refs or config. Removed with $TMP whatever the outcome.
+REL="$TMP/release"
+{ git -c init.defaultBranch=main init -q "$REL" && git -C "$REL" fetch -q --no-tags \
+  --upload-pack='git -c uploadpack.allowAnySHA1InWant=true upload-pack' "$H" "$NC" &&
+  git -C "$REL" -c core.hooksPath=/dev/null checkout -q -B main "$NC" && [ "$(git -C "$REL" rev-parse HEAD)" = "$NC" ]; } </dev/null >"$TMP/rel.err" 2>&1 ||
+  { echo "update: no clean checkout of the release (nothing changed): $(tail -1 "$TMP/rel.err")" >&2; exit 1; }
+# the files merged with the owner's edits are tested as the hub gets them (owner, 2026-11-30: "Test merged files too"):
+# each copied path the plan writes whose merged content in the worktree differs from the release's is laid over the
+# checkout; rendered files, settings (the hub's carry its own model and entries) and template-only files stay the
+# release's, so the tests run in the release's layout on what this hub gets
+awk -F'\t' '($1=="A" || $1=="M") && $2=="copied" {print $3}' "$P" > "$TMP/merged"
+while IFS= read -r p; do
+  { [ -e "$REL/$p" ] || [ -L "$REL/$p" ]; } && { [ -e "$WT/$p" ] || [ -L "$WT/$p" ]; } || continue
+  if [ -L "$WT/$p" ] || [ -L "$REL/$p" ]; then [ "$(readlink "$WT/$p")" = "$(readlink "$REL/$p")" ] && continue
+  elif cmp -s "$WT/$p" "$REL/$p" && [ "$(test -x "$WT/$p" && echo x)" = "$(test -x "$REL/$p" && echo x)" ]; then continue; fi
+  rm -f "$REL/$p" && cp -pP "$WT/$p" "$REL/$p" ||
+    { echo "update: could not lay the merged $p over the release checkout (nothing changed)" >&2; exit 1; }
+done < "$TMP/merged"
+# --full and --nightly: the whole suite runs without the sync lock; it is taken again to commit
 if [ -n "${LOCK:-}" ] && [ "$MODE" != ask ]; then sync_lock_release "$LOCK"; LOCK=""; fi
-# the gate (ADR 0008 item 5), in the worktree; a test passes when it exits 0 and its last line is ok
+# the gate (ADR 0008 item 5): bin/doctor on the updated hub worktree, the release's tests in its clean checkout; a test
+# passes when it exits 0 and its last line is ok
 GATE=(); FAILED=""
-gate_test() { local t="$1" o="$TMP/out.$RANDOM" d; d="$(mktemp -d "$TMP/tmp.XXXXXX")"; GATE+=("$t")
-  (cd "$WT/tests" && env -u HUB TMPDIR="$d" bash "$t" </dev/null >"$o" 2>&1) && [ "$(tail -n 1 "$o")" = ok ] && return 0
+# the tests get none of the owner's environment but HOME: no HUB, AGENT_* (the state dir, the overrides) or Claude's
+# config dir, so a test never writes into this hub's state
+CLEAN=(-u HUB -u CLAUDE_CONFIG_DIR -u CLAUDE_HOME); for v in $(compgen -e); do case "$v" in AGENT_*) CLEAN+=(-u "$v") ;; esac; done
+gate_test() { local t="$1" o="$TMP/out.$RANDOM" d; GATE+=("$t")
+  d="$(mktemp -d "$TMP/tmp.XXXXXX")" && [ -d "$d" ] || { echo "update: no temporary folder for the checks (nothing changed)" >&2; exit 1; }
+  (cd "$REL/tests" && env "${CLEAN[@]}" TMPDIR="$d" bash "$t" </dev/null >"$o" 2>&1) && [ "$(tail -n 1 "$o")" = ok ] && return 0
   FAILED="tests/$t:
 $(tail -n 15 "$o")"; return 1; }
 gate() {
@@ -199,14 +226,14 @@ gate() {
   GATE+=("bin/doctor"); HUB="$WT" DOCTOR_OFFLINE=1 "$WT/bin/doctor" </dev/null >"$o" 2>&1 || { FAILED="bin/doctor:
 $(tail -n 15 "$o")"; return 1; }
   if [ "$MODE" != ask ]; then
-    GATE+=("bash tests/run.sh"); (cd "$WT" && env -u HUB bash tests/run.sh </dev/null >"$TMP/suite.out" 2>&1) && return 0
+    GATE+=("bash tests/run.sh"); (cd "$REL" && env "${CLEAN[@]}" bash tests/run.sh </dev/null >"$TMP/suite.out" 2>&1) && return 0
     FAILED="bash tests/run.sh:
 $(grep -A5 '^FAIL' "$TMP/suite.out" | head -30)"; return 1
   fi
   { awk -F'\t' '$1!="D" && $3 ~ /^bin\/[^\/]+$/ {n=$3; sub(/^bin\//,"",n); sub(/\.[^.]*$/,"",n); print "test_" n ".sh"}' "$P"
     awk -F'\t' '$1!="D" && $3 ~ /^tests\/test_[^\/]+\.sh$/ {sub(/^tests\//,"",$3); print $3}' "$P"
     echo test_root.sh; awk -F'\t' '$2=="settings"' "$P" | grep -q . && echo test_update.sh; } | awk '!s[$0]++' > "$TMP/tests"
-  while IFS= read -r t; do [ -f "$WT/tests/$t" ] || continue; gate_test "$t" || return 1; done < "$TMP/tests"
+  while IFS= read -r t; do [ -f "$REL/tests/$t" ] || continue; gate_test "$t" || return 1; done < "$TMP/tests"
   return 0
 }
 if ! gate; then

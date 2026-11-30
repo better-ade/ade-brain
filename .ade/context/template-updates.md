@@ -58,12 +58,29 @@ absolute first. Before the yes, the run reads the hub's own `hub.conf` and `.loc
 `bin/update.py` if it has one: the hub is trusted as its owner's code. `match` never picks a release that has
 `bin/update.py` for a hub without one: no such hub lacks `.ade/template.json`.
 
+## The gate (story U3)
+Two halves, each where it means something. The release's tests (the tests chosen: `tests/test_<name>.sh` for each
+changed `bin/<name>[.ext]`, changed `tests/test_*.sh`, `tests/test_root.sh`, `tests/test_update.sh` when settings
+change; `--full`/`--nightly`: `bash tests/run.sh`) run in a clean checkout of the release, `$TMPDIR/ade-update.XXXXXX/release`:
+a repo of its own on `main` at exactly the commit the plan came from (fetched from the hub's objects by its id, so a
+tag moved after the plan changes nothing), never the hub's worktree, so no template-only file (`.ade/context/`,
+`docs/`, `.github/`, `CHANGELOG.md`) is the hub's old copy and no hub file (folders, journal, memory, settings) reaches
+a test hub. The files merged with the owner's edits are tested too (owner, 2026-11-30: "Test merged files too"): each
+`copied` path the plan writes whose merged content in the hub worktree differs from the release's is laid over the
+checkout before the tests run, so they run in the release's layout on what the hub gets; rendered files, settings (a
+hub's carry its root model and its own entries) and template-only files stay the release's. The tests get the owner's
+`HOME` but no `HUB`, `AGENT_*`, `CLAUDE_CONFIG_DIR` or `CLAUDE_HOME`; no temporary folder for a test: exit 1 before any
+runs. `bin/doctor` (`DOCTOR_OFFLINE=1`) runs on the updated hub worktree. Both are removed whatever the outcome,
+Ctrl-C included. The summary before the yes says `Checks: the release's tests in a clean checkout of its commit
+<sha12> with this hub's merged files; bin/doctor in this hub, updated.` A hub's own `bin/update` from before U3 still runs the tests in its
+worktree; `HUB=<hub> <release checkout>/bin/update` (U2) runs the new gate.
+
 ## Commands and exit codes
 - `HUB=<hub> <a release checkout>/bin/update [...]` (story U2): updates a hub that has no updater yet (from before
   U1). The hub's own `bin/update.py` when it has one, else the one beside the running script; all else as below. It
   is what ade-cli's `ade update` runs on such a hub.
 - `bin/update [--full]`: needs a terminal; refused in an agent session (`in_agent_session`). Asks `Apply ade-brain X?
-  [y/N]`. Gate: `bin/doctor` (`DOCTOR_OFFLINE=1`), `tests/test_<name>.sh` for each changed `bin/<name>[.ext]`, changed
+  [y/N]`. Gate (see above): `bin/doctor` (`DOCTOR_OFFLINE=1`), `tests/test_<name>.sh` for each changed `bin/<name>[.ext]`, changed
   `tests/test_*.sh`, `tests/test_root.sh`, `tests/test_update.sh` when settings change; `--full`/`--nightly`: `bash
   tests/run.sh`. No journal line.
 - `bin/update --nightly`: unattended. Applies, pushes when the branch has an upstream (a push rejected because the

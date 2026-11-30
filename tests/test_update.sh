@@ -136,6 +136,17 @@ mkdir -p "$F0/tests" "$F0/journal"; cp "$REPO/tests/helpers.sh" "$REPO/tests/run
 stub() { printf '#!/bin/bash\necho %s >> "${UPD_LOG:-/dev/null}"\n%s\n' "$2" "${3:-echo ok}" > "$1"; chmod +x "$1"; }
 stub "$F0/tests/test_root.sh" test_root; stub "$F0/tests/test_update.sh" test_update; stub "$F0/bin/doctor" doctor "exit 0"
 echo 1.0.0 > "$F0/VERSION"
+# (bin/hello2 defines and calls f: an owner's edit and a release's can merge cleanly into a script that breaks, story U3)
+printf '#!/bin/bash\nf() { echo a; }\n#1\n#2\n#3\nf\n#4\n#5\n#6\n' > "$F0/bin/hello2"; chmod +x "$F0/bin/hello2"
+printf '#!/bin/bash\nbash ../bin/hello2 >/dev/null 2>&1 || { echo "hello2 is broken"; exit 1; }\necho ok\n' > "$F0/tests/test_hello2.sh"
+# (the template-only files story U3's gate test reads; a hub's copy of them may be old, never missing here)
+for f in .ade/context/template-updates.md docs/architecture.md .github/pull_request_template.md; do
+  [ -f "$F0/$f" ] || { mkdir -p "$F0/$(dirname "$f")"; echo "# $f" > "$F0/$f"; }; done
+# (the template's root settings name no model; in a hub's gate this copy is the hub's own, where bin/init wrote one)
+python3 - "$F0/.claude/settings.json" <<'PY' || fail "fake brain settings"
+import json, sys; p = sys.argv[1]; d = json.load(open(p))
+if d.pop("model", None) is not None: open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
 git -C "$F0" init -q && git -C "$F0" add -A && git "${ID[@]}" -C "$F0" commit -qm "release 1.0.0" && git -C "$F0" tag v1.0.0 || fail "fake brain"
 # release <brain> <version> [highlights]: the release notes in CHANGELOG, VERSION, a commit and the tag
 release() {
@@ -495,4 +506,137 @@ H16="$(hub h16)"; export AGENT_STATE="$TT/st-h16"
 out="$(UPD_LOCK="$AGENT_STATE/sync.lock" UPD_MOVE="$H16" AGENT_TEMPLATE_REPO="$FL" "$H16/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
 assert_eq "$rc" 1 "upd_lock_gate (moved): $out"; echo "$out" | grep -q "moved while the checks ran" || fail "upd_lock_gate (moved): $out"
 clean_after "$H16" "$(git -C "$H16" rev-parse HEAD)" "upd_lock_gate (moved)"; [ -e "$H16/bin/hello" ] && fail "upd_lock_gate (moved): applied"
+
+# --- story U3: the release's tests run in a clean checkout of the release commit; bin/doctor on the updated hub
+# no_tmp <dir> <what>: no temporary checkout or worktree of bin/update is left there
+no_tmp() { ls -d "$1"/ade-update.* >/dev/null 2>&1 && fail "$2: a temporary checkout was left: $(ls -d "$1"/ade-update.*)"; return 0; }
+# upd_gate_template_files: a release test checks new text in files an update never writes in a hub (.ade/context/,
+# docs/, .github/); the hub's older copies do not turn the gate red and stay as they are
+TF=".ade/context/template-updates.md docs/architecture.md .github/pull_request_template.md"
+FG="$(brain g)"; hello "$FG" 'for f in '"$TF"'; do grep -q "U3 release text" "../$f" || { echo "an old copy of $f"; exit 1; }; done; echo ok'
+for f in $TF; do echo "U3 release text" >> "$FG/$f"; done; release "$FG" 1.1.0
+HG="$(hub hg)"; export AGENT_STATE="$TT/st-hg"; RT="$TT/rt-hg"; mkdir -p "$RT"
+for f in $TF; do [ -f "$HG/$f" ] || fail "upd_gate_template_files: the hub has no $f"; done
+tf_sums() { (cd "$1" && for f in $TF; do cksum "$f"; done); }; tsum="$(tf_sums "$HG")"
+# (on git protocol v0 too: the release commit is fetched by its id, which v0 allows only when asked)
+out="$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=protocol.version GIT_CONFIG_VALUE_1=0 TMPDIR="$RT" AGENT_TEMPLATE_REPO="$FG" at "$HG" y)"
+echo "$out" | grep -q "rc=0" && [ -x "$HG/bin/hello" ] || fail "upd_gate_template_files: not applied: $(echo "$out" | tail -12)"
+assert_eq "$(tf_sums "$HG")" "$tsum" "upd_gate_template_files: the hub's own copies changed"
+no_tmp "$RT" "upd_gate_template_files"; GOUT="$out"
+# upd_gate_no_hub_leak: the hub's folder (pre-I1, as in F4), journal, memory and local settings are in none of the test
+# hubs the gate builds (make_hub copies the tree the tests run in)
+# (nor the owner's environment: the state dir, the AGENT_* overrides and Claude's config dir are not passed on, F5)
+FN="$(brain nl)"; hello "$FN" '[ -z "${AGENT_STATE:-}${AGENT_OWNER_X:-}${CLAUDE_CONFIG_DIR:-}${CLAUDE_HOME:-}" ] ||
+  { echo "the owner'"'"'s environment reached a test: $(env | grep -E "^(AGENT_|CLAUDE_)")"; exit 1; }
+. ./helpers.sh; make_hub
+for p in projects/a/STATE.md projects/a/.claude/settings.json journal/owner-notes.md memory/MEMORY.md; do
+  [ -e "$HUB/$p" ] && { echo "a test hub holds the hub'"'"'s $p"; exit 1; }; done; echo ok'; release "$FN" 1.1.0
+HN="$(hub hn)"; export AGENT_STATE="$TT/st-hn"
+# (a pre-I1 folder with its own settings, as in F4; a journal page make_hub keeps; the hub's memory)
+for p in projects/a/STATE.md projects/a/.claude/settings.json; do git -C "$HN" ls-files --error-unmatch "$p" >/dev/null 2>&1 ||
+  fail "upd_gate_no_hub_leak: the hub does not track $p"; done
+mkdir -p "$HN/journal"; echo "owner notes" > "$HN/journal/owner-notes.md"; echo "- fact" >> "$HN/memory/MEMORY.md"
+owner_commit "$HN" "the hub's own"; RT="$TT/rt-hn"; mkdir -p "$RT"
+out="$(AGENT_OWNER_X=1 CLAUDE_CONFIG_DIR="$TT/cc" CLAUDE_HOME="$TT/cc" TMPDIR="$RT" AGENT_TEMPLATE_REPO="$FN" at "$HN" y)"
+echo "$out" | grep -q "rc=0" && [ -x "$HN/bin/hello" ] || fail "upd_gate_no_hub_leak: not applied: $(echo "$out" | tail -12)"
+no_tmp "$RT" "upd_gate_no_hub_leak"
+# upd_gate_still_red: a release's own failing test, and a bin/doctor failing on the updated hub, are each refused
+FD="$(brain dr)"; hello "$FD"
+printf '#!/bin/bash\necho "doctor:$( [ -d "$HUB/projects/a" ] && [ -x "$HUB/bin/hello" ] && echo updated-hub)" >> "$UPD_LOG"\necho "doctor: this hub is broken"; exit 1\n' > "$FD/bin/doctor"
+release "$FD" 1.1.0
+for c in "$FR:hello is broken" "$FD:doctor: this hub is broken"; do
+  B="${c%%:*}"; why="${c#*:}"
+  Hx="$(hub "r$RANDOM")"; export AGENT_STATE="$TT/st-$RANDOM"; h0="$(git -C "$Hx" rev-parse HEAD)"; : > "$UPD_LOG"
+  out="$(AGENT_TEMPLATE_REPO="$B" at "$Hx" y)"
+  echo "$out" | grep -q "rc=1" && echo "$out" | grep -q "The checks are red, so nothing was changed" && echo "$out" | grep -qF "$why" ||
+    fail "upd_gate_still_red ($why): $(echo "$out" | tail -10)"
+  clean_after "$Hx" "$h0" "upd_gate_still_red ($why)"; [ -e "$Hx/bin/hello" ] && fail "upd_gate_still_red ($why): applied"
+  out="$(AGENT_TEMPLATE_REPO="$B" "$Hx/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
+  assert_eq "$rc" 3 "upd_gate_still_red ($why, nightly): $out"; clean_after "$Hx" "$h0" "upd_gate_still_red ($why, nightly)"
+  grep -q "waits for your yes (a red check" "$Hx"/journal/*.md || fail "upd_gate_still_red ($why, nightly): no wait line"
+done
+grep -qx "doctor:updated-hub" "$UPD_LOG" || fail "upd_gate_still_red: bin/doctor did not run on the updated hub: $(cat "$UPD_LOG")"
+# upd_gate_same_commit: the tests run at exactly the planned commit, even when the release tag moves after the plan
+FK="$(brain k)"; hello "$FK" 'echo "ran:$(git -C .. rev-parse HEAD):$(git -C .. status --porcelain | wc -l | tr -d " ")" >> "$UPD_LOG"; echo ok'
+release "$FK" 1.1.0; KC="$(git -C "$FK" rev-parse 'v1.1.0^{commit}')"
+hello "$FK" 'echo ran:moved >> "$UPD_LOG"; exit 1'; git -C "$FK" add -A && git "${ID[@]}" -C "$FK" commit -qm moved && git -C "$FK" tag moved
+HK="$(hub hk)"; export AGENT_STATE="$TT/st-hk"; RT="$TT/rt-hk"; mkdir -p "$RT"; : > "$UPD_LOG"
+git -C "$HK" fetch -q "$FK" refs/tags/moved:refs/test/moved && MV="$(git -C "$HK" rev-parse refs/test/moved)" || fail "upd_gate_same_commit: fixture"
+printf '#!/bin/bash\n"%s/bin/update"; echo "rc=$?"; touch "%s"\n' "$HK" "$TT/donek" > "$TT/runk.sh"
+out="$({ n=0; until ls "$RT"/ade-update.*/p/plan.tsv >/dev/null 2>&1 || [ "$n" -gt 600 ]; do sleep 0.1; n=$((n + 1)); done
+  git -C "$HK" update-ref refs/ade-template/v1.1.0 "$MV"; printf 'y\n'
+  n=0; while [ ! -e "$TT/donek" ] && [ "$n" -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; } |
+  TMPDIR="$RT" AGENT_TEMPLATE_REPO="$FK" in_pty bash "$TT/runk.sh" 2>&1 | tr -d '\r')"
+grep -q "ran:moved" "$UPD_LOG" && fail "upd_gate_same_commit: the moved tag's commit was tested"
+grep -qx "ran:$KC:0" "$UPD_LOG" || fail "upd_gate_same_commit: not run in a clean checkout of $KC: $(cat "$UPD_LOG"; echo "$out" | tail -8)"
+echo "$out" | grep -q "rc=0" || fail "upd_gate_same_commit: $(echo "$out" | tail -10)"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["commit"]==sys.argv[2]' "$HK/.ade/template.json" "$KC" ||
+  fail "upd_gate_same_commit: not the planned commit recorded"
+no_tmp "$RT" "upd_gate_same_commit"
+# (Ctrl-C while a release test runs: the checkout and the worktree are removed, the hub as it was)
+FI="$(brain i)"; hello "$FI" 'touch "$UPD_MARK"; sleep 30; echo ok'; release "$FI" 1.1.0
+HI="$(hub hi)"; export AGENT_STATE="$TT/st-hi"; RT="$TT/rt-hi"; mkdir -p "$RT"; h0="$(git -C "$HI" rev-parse HEAD)"
+# (tests/run.sh starts each test file as a background job, so SIGINT comes in ignored and no script can take it back:
+# Ctrl-C at the terminal is given back its default before the run, as a person's terminal has it)
+INT_DFL='import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])'
+printf '#!/bin/bash\ntrap "echo interrupted" INT\n"%s/bin/update"; echo "rc=$?"; touch "%s"\n' "$HI" "$TT/donei" > "$TT/runi.sh"
+out="$({ sleep 1; printf 'y\n'; n=0; until [ -e "$TT/mark" ] || [ "$n" -gt 3000 ]; do sleep 0.1; n=$((n + 1)); done; [ -e "$TT/mark" ] && printf '\003'
+  # (a loaded machine can take over a minute to reach the release test: Ctrl-C only once it runs, never at the prompt)
+  n=0; while [ ! -e "$TT/donei" ] && [ "$n" -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; } |
+  UPD_MARK="$TT/mark" TMPDIR="$RT" AGENT_TEMPLATE_REPO="$FI" in_pty python3 -c "$INT_DFL" bash "$TT/runi.sh" 2>&1 | tr -d '\r')"
+[ -e "$TT/mark" ] || fail "upd_gate_same_commit (Ctrl-C): the test never ran: $(echo "$out" | tail -8)"
+echo "$out" | grep -q "rc=130" || fail "upd_gate_same_commit (Ctrl-C): $(echo "$out" | tail -8)"
+no_tmp "$RT" "upd_gate_same_commit (Ctrl-C)"; clean_after "$HI" "$h0" "upd_gate_same_commit (Ctrl-C)"
+# upd_gate_tests_merged (owner, 2026-11-30: "Test merged files too"): the release's tests run on the files as the hub
+# gets them. The owner renamed f to g in bin/hello2, the release calls f once more: the merge is clean, the script broken
+FT2="$(brain tmerge)"; echo f >> "$FT2/bin/hello2"; release "$FT2" 1.1.0
+HT="$(hub ht)"; export AGENT_STATE="$TT/st-ht"; RT="$TT/rt-ht"; mkdir -p "$RT"
+perl -pi -e 's/^f\(\) \{/g() {/; s/^f$/g/' "$HT/bin/hello2"; owner_commit "$HT"; h0="$(git -C "$HT" rev-parse HEAD)"
+bash "$HT/bin/hello2" >/dev/null 2>&1 || fail "upd_gate_tests_merged: the owner's bin/hello2 does not run"
+out="$(TMPDIR="$RT" AGENT_TEMPLATE_REPO="$FT2" at "$HT" y)"
+echo "$out" | grep -q "rc=1" && echo "$out" | grep -q "The checks are red, so nothing was changed" && echo "$out" | grep -qF "hello2 is broken" ||
+  fail "upd_gate_tests_merged: a merge that breaks bin/hello2 was not refused: $(echo "$out" | tail -10)"
+clean_after "$HT" "$h0" "upd_gate_tests_merged"; no_tmp "$RT" "upd_gate_tests_merged"
+bash "$HT/bin/hello2" >/dev/null 2>&1 || fail "upd_gate_tests_merged: the hub's bin/hello2 was changed"
+# upd_gate_root_settings_release: the hub's root .claude/settings.json (bin/init wrote its model there) is not laid
+# over the release: the release's tests see the release's settings, which name no model, and the update applies
+FT3="$(brain trs)"; echo f >> "$FT3/bin/hello2"; python3 - "$FT3/.claude/settings.json" <<'PY'
+import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["permissions"]["ask"].append("Bash(*bin/new-thing*)")
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+cat > "$FT3/tests/test_hello2.sh" <<'SH'
+python3 -c 'import json, sys; sys.exit("model" in json.load(open("../.claude/settings.json")))' ||
+  { echo "a hub setting reached the release"; exit 1; }
+echo ok
+SH
+release "$FT3" 1.1.0
+HR="$(hub hrs)"; export AGENT_STATE="$TT/st-hrs"
+grep -q '"model"' "$HR/.claude/settings.json" || fail "upd_gate_root_settings_release: the fixture hub's root settings name no model"
+out="$(AGENT_TEMPLATE_REPO="$FT3" at "$HR" y)"
+echo "$out" | grep -q "rc=0" && echo "$out" | grep -q "applied" ||
+  fail "upd_gate_root_settings_release: the hub's root settings reached the release's tests: $(echo "$out" | tail -10)"
+# (no temporary folder for a test: stopped before any test runs, never run with an empty TMPDIR, F7)
+mkdir -p "$TT/nomk"; printf '#!/bin/bash\ncase "${@: -1}" in */tmp.XXXXXX) exit 1 ;; esac\nexec %s "$@"\n' "$(type -P mktemp)" > "$TT/nomk/mktemp"
+chmod +x "$TT/nomk/mktemp"; HM7="$(hub hm7)"; export AGENT_STATE="$TT/st-hm7"; h0="$(git -C "$HM7" rev-parse HEAD)"; : > "$UPD_LOG"
+out="$(PATH="$TT/nomk:$PATH" AGENT_TEMPLATE_REPO="$FA" at "$HM7" y)"
+echo "$out" | grep -q "rc=1" && echo "$out" | grep -q "no temporary folder for the checks" ||
+  fail "upd_gate_same_commit (no temporary folder): $(echo "$out" | tail -8)"
+grep -q "^test_" "$UPD_LOG" && fail "upd_gate_same_commit (no temporary folder): a test ran: $(cat "$UPD_LOG")"
+clean_after "$HM7" "$h0" "upd_gate_same_commit (no temporary folder)"
+# upd_gate_listed: the contract, the changelog and the summary before the yes say where each half runs
+# (template-only files, never an update's in a hub: in a hub's gate its copies are its own, so they are not read there)
+CTX="$REPO/.ade/context/template-updates.md"
+if ! in_a_hub && [ -f "$CTX" ]; then
+  sed -n '/^## The gate/,/^## /p' "$CTX" > "$TT/gate.md"
+  for s in "clean checkout" "the commit the plan came from" "merged" "bin/doctor" "updated hub" "never the hub's worktree"; do
+    grep -qF -- "$s" "$TT/gate.md" || fail "upd_gate_listed: the contract's gate section lacks [$s]"; done
+fi
+# (the entry by its content, under whichever heading: a release renames ## Unreleased to its version)
+if ! in_a_hub && [ -f "$REPO/CHANGELOG.md" ]; then
+  awk '/^- /{e=/\(U3\)/} /^(#|$)/{e=0} e' "$REPO/CHANGELOG.md" > "$TT/u3.md"
+  [ -s "$TT/u3.md" ] || fail "upd_gate_listed: no U3 entry in CHANGELOG"
+  for s in "clean checkout" "merged"; do grep -qF -- "$s" "$TT/u3.md" || fail "upd_gate_listed: the CHANGELOG entry lacks [$s]"; done
+fi
+echo "$GOUT" | grep -qF "Checks: the release's tests in a clean checkout of its commit $(git -C "$FG" rev-parse --short=12 'v1.1.0^{commit}') with this hub's merged files; bin/doctor in this hub, updated." ||
+  fail "upd_gate_listed: the summary does not say where the checks run: $(echo "$GOUT" | head -20)"
 echo ok

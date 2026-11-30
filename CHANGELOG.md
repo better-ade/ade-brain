@@ -4,6 +4,11 @@
 
 - **A hub from before `bin/update` can take a release (U2):** `HUB=<hub> <release checkout>/bin/update` uses the
   release's own `bin/update.py` when the hub has none, so `ade update` can bring an older hub onto the updater.
+- **The update's checks pass in a real hub (U3):** the release's tests run in a clean checkout of the release commit
+  the plan came from, never in the hub's worktree, so a hub's older docs and contracts or its own folders no longer
+  turn the gate red; the files merged with the owner's edits are laid over that checkout first, so the tests run on
+  what the hub gets, and the tests see none of the owner's `AGENT_*` settings; `bin/doctor` still runs on the updated
+  hub. The summary before the yes says where each half runs.
 
 ## 1.1.0
 
