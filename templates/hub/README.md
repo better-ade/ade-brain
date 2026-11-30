@@ -40,7 +40,7 @@ A task runs one of four ways; the main agent names the one it picks when it star
 | `bin/brain search "<words>"` | search every section of the hub (keywords + meaning); `bin/brain index` refreshes |
 | `bin/learn confirm`, `bin/learn list\|show\|edit\|forget` | what the hub learned about you (`memory/users/<you>/`): agents capture with `bin/learn feedback` and `bin/learn profile`; nothing loads until you confirm it in your own terminal; then each session starts with your rules for that folder |
 | `bin/remote <cmd>` | a command on the remote box over SSH |
-| `ade keys`, `bin/keys set <tool>` | the AI tools' keys (anthropic, deepseek, glm, muse, gemini, telegram): stored or missing; set one at a hidden prompt |
+| `ade keys`, `bin/keys set <tool>` | the AI tools' keys (anthropic, deepseek, kimi, qwen, gemini, telegram): stored or missing; set one at a hidden prompt |
 | `bin/secret <name>` | a secret from the Keychain (`--set`, `--has`, `--forget`, `--list`) |
 | `bin/doctor` | what this Mac can reach; never prints a secret |
 | `bin/briefing`, `bin/schedule install` | the morning briefing; the launchd jobs (briefing, monitor, sync, recover at login, chat with `HUB_CHAT=telegram`) |

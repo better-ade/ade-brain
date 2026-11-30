@@ -317,7 +317,7 @@ hosts ask first. Details: `.ade/context/access.md`.
 
 ## Keeping your keys safe
 
-- **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, glm, muse, gemini, telegram):
+- **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, gemini, telegram):
   `ade keys` lists them and asks for the missing ones, or `bin/keys set <tool>` sets one; both ask at a hidden prompt.
   Any other secret, such as a name from `bin/init --secret` or a server password: `bin/secret --set <name>`, the same
   hidden prompt and store. Never put a key on a command line, in a chat with an agent, or in a file such as `.env`:
