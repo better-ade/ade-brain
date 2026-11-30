@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.1
+
+Older hubs can take a release, and the update's checks pass in a real hub (U2, U3).
 
 - **A hub from before `bin/update` can take a release (U2):** `HUB=<hub> <release checkout>/bin/update` uses the
   release's own `bin/update.py` when the hub has none, so `ade update` can bring an older hub onto the updater.
