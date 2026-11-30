@@ -24,6 +24,8 @@ case "${1:-}" in
 esac
 POL="${HUB_UPDATE:-auto}"; case "$POL" in auto|ask|off) ;; *) POL=ask ;; esac   # an unknown value never applies
 SD="$(state_dir)/update"; TJ="$H/.ade/template.json"
+# a base match chose that is no release (story U7): kept untracked in .local/ until an update records the tracked one
+LTJ="$H/.local/template.json"; [ -f "$TJ" ] || [ ! -f "$LTJ" ] || TJ="$LTJ"
 # the hub's own update.py, else (a hub from before U1, updated by HUB=<hub> <release checkout>/bin/update: story U2)
 # the one beside this script
 UPY="$H/bin/update.py"; [ -f "$UPY" ] || UPY="$(cd "$(dirname "$0")" && pwd)/update.py"
@@ -107,7 +109,14 @@ if [[ "$BC" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BC^{commit}" 2>/dev/null &
 elif [ -n "$CUR" ] && git rev-parse -q --verify "refs/ade-template/v$CUR^{commit}" >/dev/null; then BASE="refs/ade-template/v$CUR"
 else   # ADR 0008 item 8: a hub from before U1 is on the release its copied files match most
   BASE="$(python3 -I "$UPY" match "$NC" $(echo "$TAGS" | sed 's#^#refs/ade-template/v#'))" || exit 1
-  CUR="${BASE##*/v}"; say "This hub has no .ade/template.json: its files match $CUR most."
+  if [[ "$BASE" =~ ^[0-9a-f]{40,64}$ ]]; then   # a template commit no tag points at (story U7): recorded as 0.0.0
+    CUR=0.0.0; NT="$NEW"
+    for t in $TAGS; do git merge-base --is-ancestor "$BASE" "refs/ade-template/v$t" 2>/dev/null && { NT="$t"; break; }; done
+    say "This hub came from template commit $(git rev-parse --short "$BASE") of $(git show -s --format=%cs "$BASE"), before release $NT"
+    mkdir -p "$H/.local" && python3 -c 'import json, sys
+open(sys.argv[1], "w").write(json.dumps({"repo": sys.argv[2], "release": "0.0.0", "commit": sys.argv[3]}, indent=2) + "\n")' \
+      "$LTJ" "$R" "$BASE" || { echo "update: could not record the base in $LTJ" >&2; exit 1; }
+  else CUR="${BASE##*/v}"; say "This hub has no .ade/template.json: its files match $CUR most."; fi
 fi
 BASE="$(git rev-parse -q --verify "$BASE^{commit}")" || exit 1
 if [ "$NEW" = "$CUR" ] || older "$NEW" "$CUR" || [ "$BASE" = "$NC" ]; then
@@ -170,7 +179,8 @@ else
   if grep -q '^C' "$P"; then
     echo; echo "Your edits and the release change the same lines; nothing was changed. Both sides:"
     (cd "$TMP/p/clash" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do echo "--- $f"; cat "$f"; done)
-    echo "Resolve it in your copy (keep what you want of the release's side), commit, then run bin/update again."
+    echo "For each clashed file, take the release's side, or move your edit out of the template-owned file (to a file the"
+    echo "update never writes); commit, then run bin/update again. Keep your side and the same clash comes back next run."
     exit 1
   fi
   [ "${#WHY[@]}" = 0 ] || echo "Needs your yes: $(why)."
@@ -264,6 +274,7 @@ GIT_LITERAL_PATHSPECS=1 git -C "$WT" add -A --pathspec-from-file="$TMP/add" &&
   git -C "$WT" commit -q -F "$TMP/msg" >"$TMP/commit.out" 2>&1 ||
   { echo "update: the commit was refused (nothing changed):"; tail -5 "$TMP/commit.out"; exit 1; }
 git merge --ff-only -q "$BRN" 2>"$TMP/ff.err" || { echo "update: $BR moved meanwhile; nothing changed: $(tail -1 "$TMP/ff.err")" >&2; exit 1; }
+rm -f "$LTJ"   # the tracked record replaces the one in .local/ (story U7)
 if [ "$MODE" = nightly ]; then
   PUSHED=""
   if [ -n "$UP" ] && ! GIT_TERMINAL_PROMPT=0 timeout 120 git push -q </dev/null 2>"$TMP/push.err"; then
