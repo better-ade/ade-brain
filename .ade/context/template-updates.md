@@ -5,8 +5,14 @@ How a hub takes ade-brain's releases. Code: `bin/update`, `bin/update.py`; tests
 ## Files
 - `.ade/template.json` (written by `bin/init`, moved on by every applied update, tracked in the hub):
   `{"repo": "<template repo URL or path>", "release": "X.Y.Z", "commit": "<40-hex sha of the release tag>"}`.
-  Names and versions only. No file: a hub from before U1; its base is the release tag whose copied files match most
-  (ties: the newer tag), recorded on the first update.
+  Names and versions only. No file: a hub from before U1; its base is what `update.py match` picks (story U7): every
+  commit on the newest tag's first-parent history, and every tag, scored by the hub's copied files whose blob equals
+  the commit's. The most wins; then the fewest copied files the commit has and the hub lacks; then a tag; then the later
+  commit. A tag is recorded on the first update. A commit no tag points at (a hub copied before a release): bin/update
+  says `This hub came from template commit <short> of <YYYY-MM-DD>, before release <X.Y.Z> (kept in .local/template.json: delete it to match again)` and records
+  `{"repo", "release": "0.0.0", "commit": <sha>}` at once in `.local/template.json` (untracked, this machine's); while
+  there is no `.ade/template.json`, later runs read it and do not match. An applied update records the tracked file and
+  removes the `.local/` one.
 - `templates/owned-paths`: one rule per line, `<kind> <glob> [<source in the release>]`; kinds `copied`, `rendered`,
   `settings`, `exclude` (an exclude wins). `*` is any run but `/`, `**` any run, `{{SLUG}}` the hub's persona. Every
   tracked template file matches a line (tested). `hub.conf`, `.local/`, `journal/`, `memory/`, `**/memory/`,

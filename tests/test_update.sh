@@ -273,6 +273,9 @@ out="$(AGENT_TEMPLATE_REPO="$FC" at "$H2" y)"
 echo "$out" | grep -q "rc=1" || fail "upd_merges_edits: a clash did not stop: $(echo "$out" | tail -10)"
 echo "$out" | grep -q "(owner title)" && echo "$out" | grep -q "(release 1.1.0)" || fail "upd_merges_edits: both sides not shown: $out"
 clean_after "$H2" "$h0" "upd_merges_edits"
+# stop_message_says_why (story U7): the two ways through a clash, and why keeping the hub's side does not work
+for s in "take the release's side" "move your edit out of the template-owned file" "the same clash comes back"; do
+  echo "$out" | grep -qF -- "$s" || fail "stop_message_says_why: the stop message lacks [$s]: $(echo "$out" | tail -4)"; done
 
 # --- upd_red_rolls_back: a release whose tests fail leaves the hub exactly as it was and prints the failing lines
 FR="$(brain r)"; hello "$FR" 'echo "hello is broken: expected 2, got 3"; exit 1'; release "$FR" 1.1.0
@@ -289,6 +292,74 @@ echo "$out" | grep -q "rc=0" || fail "upd_old_hub: $(echo "$out" | tail -15)"
 echo "$out" | grep -q "match 1.0.0" || fail "upd_old_hub: not matched to 1.0.0: $(echo "$out" | head -5)"
 [ -x "$H4/bin/hello" ] || fail "upd_old_hub: not updated"
 grep -q '"release": "1.1.0"' "$H4/.ade/template.json" || fail "upd_old_hub: release not recorded"
+
+# --- story U7: a hub copied from a template commit before the first release finds that commit
+# A template whose history starts before its first tag: Q0 (no tag), Q1 changes a line of bin/hello2, Q2 a line of
+# bin/lib.sh, v1.0.0 changes Q1's line again; after it a docs-only commit and one that only adds bin/extra (both tie
+# with v1.0.0 on a v1.0.0 hub's files); v1.1.0 changes that line once more
+FQ="$(brain q)"; git -C "$FQ" tag -d v1.0.0 >/dev/null || fail "U7 fixture: untag"
+qc() { git -C "$FQ" add -A && git "${ID[@]}" -C "$FQ" commit -qm "$1" && git -C "$FQ" rev-parse HEAD || fail "U7 fixture: $1"; }
+perl -pi -e 's/^#1$/#1 c1/' "$FQ/bin/hello2"; Q1="$(qc "pre 1")"
+echo "# pre 2" >> "$FQ/bin/lib.sh"; Q2="$(qc "pre 2")"
+perl -pi -e 's/^#1 c1$/#1 v1/' "$FQ/bin/hello2"; release "$FQ" 1.0.0; QT="$(git -C "$FQ" rev-parse 'v1.0.0^{commit}')"
+echo "more docs" >> "$FQ/docs/architecture.md"; qc "docs only" >/dev/null
+printf '#!/bin/bash\necho extra\n' > "$FQ/bin/extra"; chmod +x "$FQ/bin/extra"; qc "adds bin/extra" >/dev/null
+perl -pi -e 's/^#1 v1$/#1 v11/' "$FQ/bin/hello2"; release "$FQ" 1.1.0; QN="$(git -C "$FQ" rev-parse 'v1.1.0^{commit}')"
+hub_at() {   # hub_at <commit> <name>: a hub with that commit's copied files ($HB, else $FQ; $HP the paths) and no .ade/template.json
+  local h p; h="$(hub "$2")" || return 1
+  for p in ${HP:-bin/hello2 bin/lib.sh bin/extra}; do
+    if git -C "${HB:-$FQ}" cat-file -e "$1:$p" 2>/dev/null; then git -C "${HB:-$FQ}" show "$1:$p" > "$h/$p"; else rm -f "$h/$p"; fi; done
+  git -C "$h" rm -q .ade/template.json && owner_commit "$h" "a hub copied from $1" && echo "$h"; }
+# pre_release_hub_finds_its_commit: Q1 is the base, said in one line, and with no hub edits the plan has no clash
+HQ="$(hub_at "$Q1" hq)" || fail "pre_release_hub_finds_its_commit: hub"; export AGENT_STATE="$TT/st-hq"; h0="$(git -C "$HQ" rev-parse HEAD)"
+out="$(AGENT_TEMPLATE_REPO="$FQ" at "$HQ" n)"
+line="This hub came from template commit $(git -C "$FQ" rev-parse --short "$Q1") of $(git -C "$FQ" show -s --format=%cs "$Q1"), before release 1.0.0 (kept in .local/template.json: delete it to match again)"
+echo "$out" | grep -qxF "$line" || fail "pre_release_hub_finds_its_commit: no [$line]: $(echo "$out" | head -5)"
+echo "$out" | grep -q "CLASH" && fail "pre_release_hub_finds_its_commit: a clash with no hub edits: $out"
+echo "$out" | grep -q "Apply ade-brain 1.1.0?" && echo "$out" | grep -q "rc=0" ||
+  fail "pre_release_hub_finds_its_commit: not asked: $(echo "$out" | tail -8)"
+clean_after "$HQ" "$h0" "pre_release_hub_finds_its_commit"
+# recorded_pre_release_base: the base is recorded with release 0.0.0 (the owner's, untracked: .local/); a later run
+# uses it without match, even after an owner's edit that makes match pick another commit; the tracked record replaces it
+python3 - "$HQ/.local/template.json" "$FQ" "$Q1" <<'PY' || fail "recorded_pre_release_base: $(cat "$HQ/.local/template.json" 2>&1)"
+import json, sys
+d = json.load(open(sys.argv[1])); assert d == {"repo": sys.argv[2], "release": "0.0.0", "commit": sys.argv[3]}, d
+PY
+echo "# pre 2" >> "$HQ/bin/lib.sh"; owner_commit "$HQ" "the owner takes Q2's line"
+m="$(cd "$HQ" && python3 bin/update.py match "$QN" refs/ade-template/v1.0.0 refs/ade-template/v1.1.0)"
+assert_eq "$m" "$Q2" "recorded_pre_release_base: match alone now picks Q2"
+out="$(AGENT_TEMPLATE_REPO="$FQ" at "$HQ" y)"
+echo "$out" | grep -qE "This hub came from|This hub has no" && fail "recorded_pre_release_base: match ran again: $(echo "$out" | head -3)"
+echo "$out" | grep -qF "ade-brain 0.0.0 -> 1.1.0" && echo "$out" | grep -q "rc=0" ||
+  fail "recorded_pre_release_base: the recorded base not used, or not applied: $(echo "$out" | tail -12)"
+grep -qx "#1 v11" "$HQ/bin/hello2" && [ -x "$HQ/bin/extra" ] || fail "recorded_pre_release_base: not updated"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["release"]=="1.1.0" and d["commit"]==sys.argv[2], d' \
+  "$HQ/.ade/template.json" "$QN" || fail "recorded_pre_release_base: .ade/template.json not recorded"
+[ -e "$HQ/.local/template.json" ] && fail "recorded_pre_release_base: the .local/ record was left"
+# tagged_hub_unchanged: a hub copied from v1.0.0 still gets v1.0.0 (not the later docs-only or bin/extra commit), and
+# nothing is recorded in .local/
+HQT="$(hub_at "$QT" hqt)" || fail "tagged_hub_unchanged: hub"; export AGENT_STATE="$TT/st-hqt"
+out="$(AGENT_TEMPLATE_REPO="$FQ" at "$HQT" n)"
+echo "$out" | grep -q "its files match 1.0.0 most" || fail "tagged_hub_unchanged: not matched to 1.0.0: $(echo "$out" | head -5)"
+echo "$out" | grep -q "This hub came from" && fail "tagged_hub_unchanged: called a pre-release hub: $(echo "$out" | head -5)"
+echo "$out" | grep -q "CLASH" && fail "tagged_hub_unchanged: a clash: $out"
+[ -e "$HQT/.local/template.json" ] && fail "tagged_hub_unchanged: a base recorded in .local/"
+m="$(cd "$HQT" && python3 bin/update.py match "$QN" refs/ade-template/v1.0.0 refs/ade-template/v1.1.0)"
+assert_eq "$m" "refs/ade-template/v1.0.0" "tagged_hub_unchanged: match"
+# fewest_missing_wins (story U7, review): A adds bin/f, B only adds bin/g, C (v1.0.0) changes bin/f. A hub copied from A
+# ties with B on matching files, but lacks B's bin/g: A is its base, so the plan changes bin/f and adds bin/g (with B as
+# base, bin/g would look removed by the owner and never come)
+FW="$(brain w)"; git -C "$FW" tag -d v1.0.0 >/dev/null || fail "fewest_missing_wins: untag"
+printf '#!/bin/bash\necho f\n' > "$FW/bin/f"; chmod +x "$FW/bin/f"
+git -C "$FW" add -A && git "${ID[@]}" -C "$FW" commit -qm "A" || fail "fewest_missing_wins: A"; WA="$(git -C "$FW" rev-parse HEAD)"
+printf '#!/bin/bash\necho g\n' > "$FW/bin/g"; chmod +x "$FW/bin/g"
+git -C "$FW" add -A && git "${ID[@]}" -C "$FW" commit -qm "B" || fail "fewest_missing_wins: B"
+printf '#!/bin/bash\necho f2\n' > "$FW/bin/f"; release "$FW" 1.0.0; WC="$(git -C "$FW" rev-parse 'v1.0.0^{commit}')"
+HW="$(HB="$FW" HP="bin/f bin/g" hub_at "$WA" hw)" || fail "fewest_missing_wins: hub"; export AGENT_STATE="$TT/st-hw"
+out="$(AGENT_TEMPLATE_REPO="$FW" at "$HW" n)"
+assert_eq "$(cd "$HW" && python3 bin/update.py match "$WC" refs/ade-template/v1.0.0)" "$WA" "fewest_missing_wins: match"
+echo "$out" | sed -n '/^changed:/,/^[A-Z]/p' | grep -qx "  bin/f" && echo "$out" | sed -n '/^added:/,/^[a-zA-Z]/p' | grep -qx "  bin/g" ||
+  fail "fewest_missing_wins: the plan does not change bin/f and add bin/g: $(echo "$out" | head -20)"
 
 # --- upd_from_outside (story U2): a hub with no updater at all is updated by a release checkout's bin/update
 # from <runner> <hub> <answer>: HUB=<hub> <runner>/bin/update at a terminal, that answer typed (as at)

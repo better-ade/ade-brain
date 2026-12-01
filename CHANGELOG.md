@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **A hub copied before the first release finds the commit it came from (U7):** with no `.ade/template.json`,
+  `bin/update` matches the hub against every template commit up to the newest release, not only the releases, says
+  which commit it came from, and remembers it in `.local/template.json`; a clash's stop message names the two ways
+  through (take the release's side, or move the edit out of the template-owned file).
+
 ## 1.1.1
 
 Older hubs can take a release, and the update's checks pass in a real hub (U2, U3).

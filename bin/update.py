@@ -9,7 +9,8 @@
       records .ade/template.json. Also writes <out>/settings.txt (path, sign, where, what: each settings entry the
       release adds +, removes -, changes ~, a conflict !, not applied =) and <out>/yes (reasons that need a yes).
       This command line is a contract: an older bin/update runs a newer release's update.py with it.
-  update.py match <newest> <tag>...   the tag whose copied files match HEAD's most (ties: the later tag)
+  update.py match <newest> <tag>...   the commit on <newest>'s first-parent history (or tag) whose copied files match
+      HEAD's most (best_base: ties as it says): prints the tag when one points at it, else the commit id (story U7)
   update.py check <base> <new> [<plan.tsv>]   exit 2 if a release has an unsafe path (.., absolute, .git, a symlink
       out of the hub), or the plan writes a path the update may not (by this hub's own copy: run before the release's)
   update.py notes <from> <new> [<version>]    the release notes in <new>'s CHANGELOG.md after <from>, up to <new>'s
@@ -488,6 +489,64 @@ def plan(base, new, out, apply_to=None, record=None):
     return 3 if clash else 0
 
 
+def best_base(newest, tags):
+    """the template commit a hub with no .ade/template.json came from (stories U1, U7): every commit on <newest>'s
+    first-parent history and every tag, scored by the hub's copied files whose blob is that commit's. The most wins;
+    then the fewest copied files the commit has and the hub lacks (a later commit that only adds a file is not the
+    hub's); then a tag (a commit after a release that changed none of the hub's files is that release); then the later
+    commit. A hub without bin/update.py is never on a commit that has it (review F1). Returns the tag (as given) when
+    one points at the winner, else the commit id."""
+    rules = rules_of((blob(newest, "templates/owned-paths") or b"").decode())
+    ot, kinds = tree("HEAD"), {}
+    def copied(p):
+        if p not in kinds: kinds[p] = (classify(rules, p) or ("",))[0] == "copied"
+        return kinds[p]
+    have = {p: sha for p, (m, sha) in ot.items() if copied(p)}
+    rc, out = git("rev-list", "--first-parent", "--reverse", newest)
+    if rc != 0: raise SystemExit("update: cannot read the history of %s" % newest)
+    line = out.decode().split()
+    tag_at = {}
+    for i, t in enumerate(tags):   # (in version order: a later tag on the same commit wins)
+        rc, c = git("rev-parse", "-q", "--verify", t + "^{commit}")
+        if rc != 0: raise SystemExit("update: cannot read %s" % t)
+        tag_at[c.decode().strip()] = (i, t)
+    cands = []   # ((score, -missing, is a tag, position, tag order), name, has bin/update.py)
+    def add(n, c, score, missing, upd):
+        tg = tag_at.get(c)
+        cands.append(((score, -missing, tg is not None, n, tg[0] if tg else -1), tg[1] if tg else c, upd))
+    # the line walked once: each commit diffed against its first parent, the counts carried along
+    inp = "".join((c if i == 0 else "%s %s" % (c, line[i - 1])) + "\n" for i, c in enumerate(line))
+    rc, out = git("diff-tree", "--stdin", "-r", "--root", "--no-renames", "--always", "-z", inp=inp.encode())
+    if rc != 0: raise SystemExit("update: cannot read the history of %s" % newest)
+    toks, i, n, score, missing, upd = out.split(b"\0"), 0, -1, 0, 0, False
+    while i < len(toks):
+        t = toks[i]
+        if t.startswith(b":"):   # :<old mode> <new mode> <old sha> <new sha> <status>, then the path
+            om, nm, osha, nsha = t[1:].decode().split()[:4]
+            p = toks[i + 1].decode("utf-8", "surrogateescape"); i += 2
+            was = osha if om not in ("000000", "160000") else None
+            now = nsha if nm not in ("000000", "160000") else None
+            if p == "bin/update.py": upd = now is not None
+            if not copied(p): continue
+            if p in have: score += (now == have[p]) - (was == have[p])
+            else: missing += (now is not None) - (was is not None)
+            continue
+        if t:   # the next commit's header: the one before is complete
+            if n >= 0: add(n, line[n], score, missing, upd)
+            n += 1
+        i += 1
+    if n >= 0: add(n, line[n], score, missing, upd)
+    if n + 1 != len(line): raise SystemExit("update: cannot read the history of %s" % newest)
+    on_line = set(line)
+    for c, (k, t) in tag_at.items():   # a tag off that line (a release branch): scored on its own
+        if c in on_line: continue
+        tt = tree(t)
+        add(-1, c, sum(1 for p, (m, sha) in tt.items() if have.get(p) == sha),
+            sum(1 for p in tt if p not in ot and copied(p)), "bin/update.py" in tt)
+    ok = [x for x in cands if "bin/update.py" in ot or not x[2]] or cands
+    return max(ok, key=lambda x: x[0])[1]
+
+
 def vkey(v):
     return tuple(int(x) for x in v.split("."))
 
@@ -497,16 +556,7 @@ def main(a):
     if a[0] == "plan" and len(a) in (4, 10) and (len(a) == 4 or (a[4] == "--apply" and a[6] == "--record")):
         return plan(a[1], a[2], a[3], a[5] if len(a) == 10 else None, a[7:10] if len(a) == 10 else None)
     if a[0] == "match" and len(a) >= 3:
-        rules = rules_of((blob(a[1], "templates/owned-paths") or b"").decode())
-        ot, best, score = tree("HEAD"), None, -1
-        # a hub with no template.json predates U1, so it is on no release that brought the updater (review F1: a hub
-        # made from main between releases otherwise matches the newer one and is called up to date)
-        old = [t for t in a[2:] if "bin/update.py" in ot or "bin/update.py" not in tree(t)] or a[2:]
-        for t in old:
-            tt = tree(t)
-            s = sum(1 for p, (m, sha) in tt.items() if (classify(rules, p) or ("",))[0] == "copied" and ot.get(p, ("", ""))[1] == sha)
-            if s >= score: best, score = t, s
-        print(best); return 0
+        print(best_base(a[1], a[2:])); return 0
     if a[0] == "check" and len(a) in (3, 4):
         tree(a[1], True); tree(a[2], True)
         if len(a) == 4:   # the plan another update.py made: only paths the update may write (by this hub's rules)
