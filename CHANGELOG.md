@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+The brain gets a score, and a hub from before the first release finds the commit it came from (BR2, U7).
 
 - **A score for the brain (BR2):** `bin/brain eval` runs the owner's questions in `memory/brain-eval.md` through the
   same search and reports hit@1, hit@5 and MRR, overall and per folder, with every miss and its top 3 results. Rows
