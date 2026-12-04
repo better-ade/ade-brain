@@ -19,7 +19,8 @@
 - `AGENT_SESSION_END_LOG` (default `$(state_dir)/logs/session-end.log`): one line per `bin/session-end --since` run:
   UTC time, folder, `since=<epoch>`, outcome (`committed`, `nothing to commit`, `failed: commit refused`,
   `skipped: sync lock busy`, `refused: <reason>`). On both paths (hook and `--since`) a failed step after the commit
-  adds one line `bg step failed: brain index exit <n>` or `bg step failed: sync exit <n>` (never the step's output);
+  adds one line `bg step failed: brain index exit <n>`, `bg step failed: brain eval exit <n>` (story BR2, only when
+  `memory/brain-eval.md` exists; contract in `brain.md`) or `bg step failed: sync exit <n>` (never the step's output);
   the hook path's detached job sends its own stdout and stderr to the same log.
 - launchd jobs: `ai.agent-hub.<hub name>.{briefing,monitor,sync}`, templates `launchd/<job>.plist.template`.
 - Monitors: executable `projects/*/monitors.d/*.sh`, `ops/*/monitors.d/*.sh`; read-only; first output line = status
