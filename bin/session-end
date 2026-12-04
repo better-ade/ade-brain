@@ -1,9 +1,10 @@
 #!/bin/bash
 # bin/session-end [folder] [--since <epoch>]: SessionEnd hook (no model), also run by hand or by a launcher. Journals
 # the commits made during the session, then commits that folder's hub files and the journal to the hub (only those
-# paths) under the sync lock, releases it, then runs `bin/brain index` and then `bin/sync --auto`, which pushes (off:
+# paths) under the sync lock, releases it, then runs `bin/brain index`, `bin/brain eval --check` (story BR2: a hit@5
+# drop is one journal line; only when memory/brain-eval.md exists) and then `bin/sync --auto`, which pushes (off:
 # HUB_AUTO_SYNC=0 in hub.conf or AGENT_AUTO_SYNC=0; AGENT_SYNC_CMD replaces the command, for tests). On the hook path
-# (no --since) those two steps run detached, in their own session with no pipe of the hook's, and the hook returns
+# (no --since) those steps run detached, in their own session with no pipe of the hook's, and the hook returns
 # without waiting on them; with --since they run in the foreground. A failed step logs `bg step failed: <step> exit <n>`.
 # Reads the hook JSON on stdin for at most 2 s (a stdin that never closes, or a terminal, is not waited on).
 # Session start = --since, else the first transcript line's timestamp, else the last 8 hours.
@@ -19,6 +20,13 @@ log() { mkdir -p "$(dirname "$LOG")" 2>/dev/null; echo "$(date -u '+%Y-%m-%dT%H:
 outcome() { [ "$SINCE_GIVEN" = 1 ] && log "${F:-.} since=${SINCE_OK:-?} $*"; return 0; }
 refuse() { echo "session-end: $1${2:+, got '$2'}" >&2; outcome "refused: $1"; exit 2; }
 refresh_brain() { [ -x "$H/bin/brain" ] || return 0; timeout 120 "$H/bin/brain" index >/dev/null 2>&1; }
+# then score the brain (story BR2): a hit@5 drop of more than 0.05 since the last eval run is one journal line
+eval_brain() {
+  [ -x "$H/bin/brain" ] && [ -f "$H/memory/brain-eval.md" ] || return 0
+  local out rc; out="$(timeout 60 "$H/bin/brain" eval --check 2>/dev/null < /dev/null)"; rc=$?
+  [ -n "$out" ] && "$H/bin/journal" "$F" "$out"
+  return "$rc"
+}
 # then push the hub: bin/sync --auto
 auto_sync() {
   [ "${AGENT_AUTO_SYNC:-${HUB_AUTO_SYNC:-1}}" = 0 ] && return 0
@@ -29,6 +37,7 @@ auto_sync() {
 after_steps() {
   local rc
   refresh_brain; rc=$?; [ "$rc" = 0 ] || log "bg step failed: brain index exit $rc"
+  if [ "$rc" = 0 ]; then eval_brain; rc=$?; [ "$rc" = 0 ] || log "bg step failed: brain eval exit $rc"; fi
   auto_sync; rc=$?; [ "$rc" = 0 ] || log "bg step failed: sync exit $rc"
   return 0
 }

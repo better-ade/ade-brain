@@ -3,7 +3,8 @@ Ollama embedding model, ranked together. Files stay the source of truth; this in
 
 Run through bin/brain, which passes the hub's settings as environment variables:
   BRAIN_HUB, BRAIN_PATHS (extra dirs/files, space-separated), BRAIN_OLLAMA_URL, BRAIN_MODEL,
-  BRAIN_CHECKOUTS ("<folder>\t<checkout>" lines: only each checkout's .ade/context and .ade/knowledge Markdown, read-only).
+  BRAIN_CHECKOUTS ("<folder>\t<checkout>" lines: only each checkout's .ade/context and .ade/knowledge Markdown, read-only),
+  BRAIN_FOLDERS (the hub's folders, one per line: eval's per-folder scores; story BR2, .ade/context/brain.md).
 """
 import array
 import glob
@@ -12,12 +13,17 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HUB = os.environ["BRAIN_HUB"]
 DB = os.path.join(HUB, ".local", "brain.db")
+EVAL_FILE = os.path.join("memory", "brain-eval.md")   # bin/brain eval's questions (hub-relative); never indexed
+EVAL_LOG = os.path.join(HUB, ".local", "brain-eval.log")   # one line per eval run; local, never committed
 URL = os.environ.get("BRAIN_OLLAMA_URL", "http://localhost:11434").rstrip("/")
 MODEL = os.environ.get("BRAIN_MODEL", "nomic-embed-text")
 SKIP_DIRS = {".git", ".claude", "_bmad", "_bmad-output", "repos", "node_modules", ".local", "templates", "personas",
@@ -68,6 +74,7 @@ def sources():
                     out[display(p, rel_to)] = p
 
     walk(HUB, HUB)
+    out.pop(EVAL_FILE, None)   # the eval questions (story BR2) would match themselves
     for pat in os.environ.get("BRAIN_PATHS", "").split():
         # a folder (walked), a file, or a glob such as ~/docs/*.md (matches may contain spaces)
         for p in sorted(glob.glob(os.path.expanduser(pat))) if any(c in pat for c in "*?[") else [os.path.expanduser(pat)]:
@@ -205,6 +212,35 @@ def drop(db, path):
     db.execute("DELETE FROM files WHERE path=?", (path,))
 
 
+def search(db, q, n, emb=None):
+    """The top n sections for q, best first: keyword (FTS5) and vector ranks merged. bin/brain search and eval use it.
+    emb: an Embedder shared across calls (eval), so a failed Ollama turns the vector side off for the rest of the run."""
+    ranks = {}
+    words = re.findall(r"\w+", q)
+    if words:
+        match = " OR ".join('"%s"' % w for w in words)
+        for r, (cid,) in enumerate(db.execute("SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY bm25(fts) LIMIT 50", (match,))):
+            ranks[cid] = ranks.get(cid, 0) + 1 / (60 + r)
+    meta = dict(db.execute("SELECT k, v FROM meta"))
+    if meta.get("model") == MODEL and db.execute("SELECT 1 FROM chunks WHERE vec IS NOT NULL LIMIT 1").fetchone():
+        qv = (emb or Embedder())([q], "search_query: ")
+        if qv and str(len(qv[0])) == meta.get("dim"):
+            qv, scored = qv[0], []
+            for cid, blob in db.execute("SELECT id, vec FROM chunks WHERE vec IS NOT NULL"):
+                v = array.array("f")
+                v.frombytes(blob)
+                scored.append((sum(a * b for a, b in zip(qv, v)), cid))
+            for r, (_, cid) in enumerate(sorted(scored, reverse=True)[:50]):
+                ranks[cid] = ranks.get(cid, 0) + 1 / (60 + r)
+    top = sorted(ranks.items(), key=lambda x: -x[1])[:n]
+    rows = []
+    for cid, score in top:
+        path, line, head, text = db.execute("SELECT path, line, heading, text FROM chunks WHERE id=?", (cid,)).fetchone()
+        rows.append({"path": path, "line": line, "heading": head, "score": round(score, 5),
+                     "snippet": " ".join(text.split())[:200]})
+    return rows
+
+
 def cmd_search(args):
     as_json = "--json" in args
     args = [a for a in args if a != "--json"]
@@ -221,35 +257,136 @@ def cmd_search(args):
         die("usage: bin/brain search [-n N] [--json] <query>")
     if not os.path.exists(DB):
         die("no index yet: run bin/brain index", 1)
-    db = connect()
-    ranks = {}
-    words = re.findall(r"\w+", q)
-    if words:
-        match = " OR ".join('"%s"' % w for w in words)
-        for r, (cid,) in enumerate(db.execute("SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY bm25(fts) LIMIT 50", (match,))):
-            ranks[cid] = ranks.get(cid, 0) + 1 / (60 + r)
-    meta = dict(db.execute("SELECT k, v FROM meta"))
-    if meta.get("model") == MODEL and db.execute("SELECT 1 FROM chunks WHERE vec IS NOT NULL LIMIT 1").fetchone():
-        qv = Embedder()([q], "search_query: ")
-        if qv and str(len(qv[0])) == meta.get("dim"):
-            qv, scored = qv[0], []
-            for cid, blob in db.execute("SELECT id, vec FROM chunks WHERE vec IS NOT NULL"):
-                v = array.array("f")
-                v.frombytes(blob)
-                scored.append((sum(a * b for a, b in zip(qv, v)), cid))
-            for r, (_, cid) in enumerate(sorted(scored, reverse=True)[:50]):
-                ranks[cid] = ranks.get(cid, 0) + 1 / (60 + r)
-    top = sorted(ranks.items(), key=lambda x: -x[1])[:n]
-    rows = []
-    for cid, score in top:
-        path, line, head, text = db.execute("SELECT path, line, heading, text FROM chunks WHERE id=?", (cid,)).fetchone()
-        rows.append({"path": path, "line": line, "heading": head, "score": round(score, 5),
-                     "snippet": " ".join(text.split())[:200]})
+    rows = search(connect(), q, n)
     if as_json:
         print(json.dumps(rows, indent=1))
         return
     for r in rows:
         print(f"{r['path']}:{r['line']}  {r['heading']}\n    {r['snippet']}")
+
+
+def eval_rows():
+    """(owner rows as (question, expected), agent rows waiting, malformed rows skipped), or None with no eval file."""
+    try:
+        with open(os.path.join(HUB, EVAL_FILE), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    rows, waiting, skipped = [], 0, 0
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = re.split(r"(?<!\\)\|", line)[1:]   # split on unescaped pipes; a cell's "\|" is a literal pipe
+        if cells and not cells[-1].strip():
+            cells = cells[:-1]
+        cells = [c.strip().replace("\\|", "|") for c in cells]
+        if all(c and set(c) <= set("-: ") for c in cells):
+            continue   # the separator row
+        if [c.lower() for c in cells] == ["question", "expected", "by"]:
+            continue   # the header row
+        if len(cells) != 3 or not cells[0] or not cells[1] or cells[2].lower() not in ("owner", "agent"):
+            skipped += 1
+        elif cells[2].lower() == "agent":
+            waiting += 1
+        else:
+            rows.append((cells[0], cells[1]))
+    return rows, waiting, skipped
+
+
+def matches(expected, r):
+    """A result matches path, path:<line> (same line) or path#<heading> (heading contains it, case ignored)."""
+    m = re.match(r"^(.*):(\d+)$", expected)
+    if m:
+        return r["path"] == m.group(1) and r["line"] == int(m.group(2))
+    path, sep, head = expected.partition("#")
+    if sep:
+        return r["path"] == path and head.strip().lower() in (r["heading"] or "").lower()
+    return r["path"] == expected
+
+
+def folder_of(expected):
+    folders = [f for f in os.environ.get("BRAIN_FOLDERS", "").splitlines() if f]
+    hits = [f for f in folders if expected.startswith(f + "/") or expected.startswith(f + ":")]
+    return max(hits, key=len) if hits else "(hub)"
+
+
+def scores(ranks):
+    k = len(ranks) or 1
+    return {"n": len(ranks), "hit1": round(sum(1 for r in ranks if r and r <= 1) / k, 3),
+            "hit5": round(sum(1 for r in ranks if r and r <= 5) / k, 3),
+            "mrr": round(sum(1 / r for r in ranks if r) / k, 3)}
+
+
+def hub_head():
+    try:
+        out = subprocess.run(["git", "-C", HUB, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+        return out.stdout.strip()[:12] if out.returncode == 0 and out.stdout.strip() else "-"
+    except (OSError, subprocess.SubprocessError):
+        return "-"
+
+
+def log_lines():
+    try:
+        with open(EVAL_LOG, encoding="utf-8", errors="replace") as f:
+            return [l.rstrip("\n") for l in f if l.strip()]
+    except OSError:
+        return []
+
+
+def cmd_eval(args):
+    for a in args:
+        if a not in ("--json", "--trend", "--check"):
+            die("usage: bin/brain eval [--json | --trend | --check]")
+    if "--trend" in args:
+        lines = log_lines()[-10:]
+        print("\n".join(lines) if lines else "no eval runs yet")
+        return
+    check = "--check" in args
+    got = eval_rows()
+    if not got or not got[0]:
+        if check:
+            return   # nothing to compare: --check is quiet
+        waiting = f" (waiting: {got[1]})" if got and got[1] else ""
+        die(f"no questions: {EVAL_FILE}{waiting}", 1)
+    rows, waiting, skipped = got
+    if not os.path.exists(DB):
+        die("no index yet: run bin/brain index", 1)
+    db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(DB), uri=True)   # read-only: eval never changes the index
+    results, by_folder, emb = [], {}, Embedder()   # one embedder: a hung Ollama costs one timeout, not one per question
+    for q, expected in rows:
+        top = search(db, q, 10, emb)
+        rank = next((i for i, r in enumerate(top, 1) if matches(expected, r)), None)
+        results.append({"question": q, "expected": expected, "rank": rank,
+                        "top": [{"path": r["path"], "line": r["line"], "heading": r["heading"]} for r in top[:3]]})
+        by_folder.setdefault(folder_of(expected), []).append(rank)
+    db.close()
+    total = scores([r["rank"] for r in results])
+    prev = log_lines()
+    with open(EVAL_LOG, "a", encoding="utf-8") as f:
+        f.write("%s %s hit1=%.3f hit5=%.3f mrr=%.3f n=%d\n" % (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), hub_head(), total["hit1"], total["hit5"], total["mrr"],
+            total["n"]))
+    if check:
+        m = re.search(r"\bhit5=([0-9.]+)", prev[-1]) if prev else None
+        if m and round(float(m.group(1)) - total["hit5"], 3) > 0.05:
+            print("brain eval: hit@5 %.2f -> %.2f (%d questions)" % (float(m.group(1)), total["hit5"], total["n"]))
+        return
+    misses = [r for r in results if not r["rank"] or r["rank"] > 5]
+    folders = {f: scores(v) for f, v in sorted(by_folder.items())}
+    if "--json" in args:
+        print(json.dumps(dict(total, waiting=waiting, skipped=skipped, folders=folders, misses=misses), indent=1))
+        return
+    print(f"brain eval: {total['n']} questions; waiting: {waiting}; skipped: {skipped}")
+    width = max(len(f) for f in ["overall"] + list(folders))
+    for name, s in [("overall", total)] + list(folders.items()):
+        print("%-*s  hit@1 %.3f  hit@5 %.3f  mrr %.3f  (%d)" % (width, name, s["hit1"], s["hit5"], s["mrr"], s["n"]))
+    if misses:
+        print("misses (not in the top 5):")
+    for r in misses:
+        print(f"- {r['question']}  (expected {r['expected']})")
+        for i, t in enumerate(r["top"], 1):
+            print(f"    {i}. {t['path']}:{t['line']}  {t['heading']}")
 
 
 def cmd_status(_):
@@ -265,7 +402,7 @@ def cmd_status(_):
 
 
 if __name__ == "__main__":
-    cmds = {"index": cmd_index, "search": cmd_search, "status": cmd_status}
+    cmds = {"index": cmd_index, "search": cmd_search, "status": cmd_status, "eval": cmd_eval}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
-        die("usage: bin/brain index [--full] | search [-n N] [--json] <query> | status")
+        die("usage: bin/brain index [--full] | search [-n N] [--json] <query> | status | eval [--json | --trend | --check]")
     cmds[sys.argv[1]](sys.argv[2:])

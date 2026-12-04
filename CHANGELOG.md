@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A score for the brain (BR2):** `bin/brain eval` runs the owner's questions in `memory/brain-eval.md` through the
+  same search and reports hit@1, hit@5 and MRR, overall and per folder, with every miss and its top 3 results. Rows
+  marked `agent` wait until the owner changes them to `owner`. Each run is logged in `.local/brain-eval.log`
+  (`--trend` shows the last 10), and session end journals a drop in hit@5 of more than 0.05.
+
 - **A hub copied before the first release finds the commit it came from (U7):** with no `.ade/template.json`,
   `bin/update` matches the hub against every template commit up to the newest release, not only the releases, says
   which commit it came from, and remembers it in `.local/template.json`; a clash's stop message names the two ways
