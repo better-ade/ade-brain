@@ -14,9 +14,9 @@ import datetime, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess
 # python3 -I leaves this script's folder off sys.path (3.11+: -P): learncheck sits beside it
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from learncheck import (  # noqa: E402  (the checks' one home; imported back under L1's names)
-    BIDI, DATES, EMAILS, FILLER, NATIONAL_ID, NOTE_MAX, PHONES, SESSION, TOKEN, TOKEN_START, TRIP, TRIPWIRE,
-    WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, fold, norm, parse_work, source_shape, tripwire, work_hash,
-    work_value)
+    BIDI, DATES, EMAILS, FILLER, NATIONAL_ID, NOTE_MAX, PHONES, RULE_PATTERNS, SESSION, TOKEN, TOKEN_START, TRIP,
+    TRIPWIRE, WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, fold, norm, parse_work, source_shape, tripwire,
+    work_hash, work_value)
 
 ENV = os.environ
 HUB, USER = ENV.get("LEARN_HUB", ""), ENV.get("LEARN_USER", "")
@@ -563,7 +563,7 @@ def check(name, v):
     why = cheap(v) or (tripwire(v) if name != "words" else None) \
         or (f"is longer than {LIMITS[name]} characters" if len(v) > LIMITS[name] else None) \
         or ("looks like a credential (a password, secret, token or key given a value)"
-            if any(p.search(fold(v)) for p in WORK_PATTERNS) else None)
+            if any(p.search(fold(v)) for p in RULE_PATTERNS) else None)
     if why:
         die(f"refused: --{name} {why}; nothing stored", 1)
 

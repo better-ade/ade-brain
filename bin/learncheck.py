@@ -61,6 +61,12 @@ WORK_PATTERNS = (re.compile(r"(password|passwd|secret|token|api[_-]?key)\w*\s*[:
                             re.I),                                                               # hunter2 as the password
                  re.compile(r"\b(?:mysql\w*|mariadb\w*)\b.*\s-p(?!\d+\b)\S+", re.I),                # mysql -pHunter2
                  re.compile(r"\bbearer\s+(?=\S*\d)\S{8,}", re.I))
+# Rule, why, apply, profile facts and the person's words (story BR1a-h2): as WORK_PATTERNS, except that after a colon
+# (and any colons, dashes or spaces after it) only the first word counts, and only when it is quoted (straight, curly or
+# angle quotes) or 4+ characters holding a digit: "Rotate the token: every 90 days" passes. `=` and `:=` always count.
+QUOTES = "\"'\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a"   # fold() has already made curly single quotes and ` into '
+RULE_PATTERNS = (re.compile(r"(password|passwd|secret|token|api[_-]?key)\w*\s*(?:(?::[\s:-]*)?=\s*\S+"
+                            r"|:[\s:-]*(?:[" + QUOTES + r"]\s*\S|(?=\S*\d)\S{4,}))", re.I),) + WORK_PATTERNS[1:]
 WORK_KEYS = ("scope", "note", "source", "cited", "session", "first", "repeated", "nonce")
 WORK_SLUG = re.compile(r"[0-9]{8}-[0-9a-f]{8}(?:-[1-9][0-9]{0,3})?")
 NOTE_MAX = 300

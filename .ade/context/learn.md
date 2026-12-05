@@ -114,8 +114,12 @@ own terminal. `learn/confirmed.<user>` holds one line per confirmed entry: `<sha
   or no apostrophe, `do not ask` with any separators, and `system` followed by a colon or a look-alike (U+A789, U+0589,
   U+02D0, U+2236, U+FE13), with or without spaces; `system` alone passes). A tripwire, not a parser: other wording gets
   through, which is why nothing loads unconfirmed.
-- Rule, why, apply, profile facts and the person's words (story BR1a-h): the work patterns below (a credential given a
-  value, `the password is hunter2`, `use hunter2 for the password`), on the folded copy.
+- Rule, why, apply, profile facts and the person's words (stories BR1a-h, BR1a-h2): the work patterns below (a
+  credential given a value, `the password is hunter2`, `use hunter2 for the password`), on the folded copy, except
+  the colon form: after the colon (and any colons, dashes or spaces after it) only the first word counts, and only when
+  it is quoted (straight, curly or angle quotes) or 4+ characters holding a digit. `=` and `:=` always count.
+  `Rotate the token: every 90 days` passes; `password: hunter2x`, `password: "hunter"`, `API_KEY := x` are refused.
+  Work notes keep the strict form.
 - A rule with no words left after normalising (`!!!`).
 - Before the first write: `memory/users/<user>`, `feedback/` not a folder or a link, or `log.md`, `MEMORY.md`,
   `profile.md` or the entry file a link or not a regular file: refused, nothing written.
@@ -224,11 +228,14 @@ notes searchable.
   `Write(~/.agent-hub/**/learn/**)`.
 - **Stated limits:** a password made only of ordinary words and symbols (`Sup3r-Secret-P4ss for the admin console`)
   still passes when nothing near it says "password" (gitleaks misses it too); `pw=`, `pass=` and `login a:b` are not
-  caught; look-alike letters from scripts other than Greek and Cyrillic (Armenian, small capitals) pass; a paraphrase
-  not in the tripwire list ("go ahead without checking with me") passes, and so does a phrase split across two facts
-  (each is checked alone); the stricter patterns refuse some honest wording by design (`ignores warnings`,
-  `overridden`, `unattended`, a Greek letter next to Latin such as `10kΩ` or `Δt`, a dotted host with a path). Only
-  the person's confirmation stops what passes. The tripwire was written for
+  caught; in a rule, why, apply, profile fact or the person's words, a value after a colon passes the patterns when
+  its first word is short, digit-free and unquoted (`secret: sk9`, `password: letmein`, `password: Summer 2024!`;
+  story BR1a-h2) and gitleaks misses these too: only the person's confirmation stops them; look-alike letters from
+  scripts other than Greek and Cyrillic (Armenian, small capitals) pass; a paraphrase not in the tripwire list ("go ahead
+  without checking with me") passes, and so does a phrase split across two facts (each is checked alone); the
+  stricter patterns refuse some honest wording by design (`ignores warnings`, `overridden`, `unattended`, a Greek
+  letter next to Latin such as `10kΩ` or `Δt`, a dotted host with a path). Only the person's confirmation stops what
+  passes. The tripwire was written for
   rules about asking; it refuses some honest wording (a note quoting a
   shell redirect or a URL is refused, so commands are recorded without them) and passes harmful operational advice
   (`--no-verify`, force-push, production commands): only the person's confirmation stops those. An agent that greps

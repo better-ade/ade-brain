@@ -305,6 +305,73 @@ sys.exit(0 if d < 2 else 1)' "$f" "$AGENT_STATE/long" || fail "$f on a 20000-cha
   echo ok
 }
 
+# Story BR1a-h2: rules, profile facts and the person's words may name a credential word before a colon; a value after
+# the colon still counts when it is quoted, or 4+ characters holding a digit (`=` always counts). Work notes stay strict.
+COLON_PROSE=("Rotate the token: every 90 days" "Secrets: keep them in the vault")
+h2_colon_prose_passes() {
+  fresh
+  for v in "${COLON_PROSE[@]}"; do
+    out=$(bin/learn feedback --scope hub --rule "$v" --words w --why w --apply a 2>&1) || fail "rule refused [$v]: $out"
+    out=$(bin/learn feedback --scope hub --rule "Keep keys out of the repo" --words "$v" --why w --apply a 2>&1) \
+      || fail "words refused [$v]: $out"
+    out=$(bin/learn profile "$v" 2>&1) || fail "profile fact refused [$v]: $out"
+    grep -qF -- "$v" "$U/profile.md" || fail "profile fact not stored [$v]"
+  done
+  # stated limits (contract): a short value with a digit, and a digit-free first word, pass the patterns
+  for v in "secret: sk9" "password: hunter" "Password: 16 characters minimum"; do
+    out=$(bin/learn profile "$v" 2>&1) || fail "stated limit refused [$v]: $out"; done
+  echo ok
+}
+
+h2_colon_values_refused() {
+  fresh
+  # the story's list, the 4-character boundary, the quote and flag forms, and the review's colon variants (:= :: : -,
+  # an em dash, curly and angle quotes, a space after the quote)
+  n=0
+  while IFS= read -r v; do [ -n "$v" ] || continue; v="$(u "$v")"; n=$((n + 1))
+    refused "credential" "rule [$v]" bin/learn feedback --scope hub --rule "$v" --words w --why w --apply a
+    refused "credential" "words [$v]" bin/learn feedback --scope hub --rule "Keep keys out of the repo" --words "$v" --why w --apply a
+    refused "credential" "profile [$v]" bin/learn profile "$v"
+  done <<'EOF'
+password: hunter2x
+PASSWORD: s3cr3tpw
+api_key: 'xyz'
+token=abc
+secret = abc
+Token\uff1aghx9local
+secret: ab12
+password: "hunter"
+Deploy with --token abc
+API_KEY := hunter2x
+password:: hunter2x
+password: - hunter2x
+password: \u2014 hunter2x
+password: \u201cletmein\u201d
+password: \u00abletmein\u00bb
+password: ' hunter2x'
+token: : abc123
+EOF
+  assert_eq "$n" 17 "all 17 inputs were checked"
+  echo ok
+}
+
+h2_work_notes_strict() {
+  fresh
+  for v in "${COLON_PROSE[@]}"; do
+    assert_eq "$(lc work_value "$v" | grep -cF "looks like a credential")" 1 "work_value [$v]"
+    refused "credential" "work [$v]" bin/learn work "$v" --source "$SRC" --scope projects/acme
+  done
+  echo ok
+}
+
+# AC 4: the earlier credential and honest-wording checks still hold, and L1's and BR1a-i's suites are still run
+h2_suites() {
+  ( h_credentials ) >/dev/null || fail "h_credentials"
+  ( h_still_passes ) >/dev/null || fail "h_still_passes"
+  ( h_suites ) >/dev/null || fail "h_suites"
+  echo ok
+}
+
 # L1's and BR1a-i's suites still pass: tests/run.sh runs every tests/test_*.sh, these two included. Here: they are
 # there, unchanged by this story (the tests named in the story's AC 9 may change; none did), and the shared checks
 # they rely on are the ones in bin/learncheck.py.
@@ -318,7 +385,8 @@ h_suites() {
   echo ok
 }
 
-for t in h_fold h_invisible h_tripwire_stems h_links h_credentials h_personal h_still_passes h_existing_not_loaded h_long_line h_suites; do
+for t in h_fold h_invisible h_tripwire_stems h_links h_credentials h_personal h_still_passes h_existing_not_loaded h_long_line h_suites \
+  h2_colon_prose_passes h2_colon_values_refused h2_work_notes_strict h2_suites; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok
