@@ -80,23 +80,52 @@ own terminal. `learn/confirmed.<user>` holds one line per confirmed entry: `<sha
   and sets the mark to its start time only after a successful briefing.
 
 ## Refusals: one line `learn: refused: <part> <reason>; nothing stored`, never the value
+- **Folding (story BR1a-h):** `fold()` in `bin/learncheck.py`: apostrophe variants (U+2018, U+2019, U+02BC, U+00B4,
+  U+201B, U+2032, backtick) as `'`, then NFKD, every combining mark (category M*) dropped, NFKC (fullwidth letters,
+  digits and `＠` become ASCII, `ı̇gnore` becomes `ignore`), every dash (U+2010-2015, U+2212) as `-`. The emails,
+  phones, ID, token prefixes and the tripwire run on **both** the raw and the folded copy (a match on either refuses);
+  links, pipes and the work patterns read the folded copy. The stored text stays byte for byte as given.
 - Every value: control characters (Cc, U+2028/9; edit allows newline and tab), bidi controls, zero-width and other
-  format (Cf) characters, invalid UTF-8; an email address (`a@b.tld`, `a@localhost`, `a@<ip>`, `a at b dot c`); a
-  phone number (`+` and 8+ digits, `00` and 10+ digits, `(415) 555-0134`, `555-0134`, `020 7946 0958`, a 10-15 digit
-  run; ISO dates ignored); a US social security number (`ddd-dd-dddd`); a known token prefix (`gh?_`, `github_pat_`,
+  format (Cf) characters, invalid UTF-8; invisible or blank characters (variation selectors U+FE00-FE0F and
+  U+E0100-E01EF, the combining grapheme joiner U+034F, the Hangul fillers U+115F, U+1160, U+3164, U+FFA0, the braille
+  blank U+2800, and every space but U+0020; the no-break spaces U+00A0, U+202F, U+2007 pass except between two
+  letters (`9:30<U+00A0>PM` passes, `ign<U+00A0>ore` is refused); other combining marks, accents, pass: `café`); a word that mixes
+  Latin with Greek or Cyrillic letters (on the NFC form, an ASCII letter next to one of U+0370-03FF, U+0400-052F or
+  U+1F00-1FFF; `µ` passes); an email address (`a@b.tld`, `a @ b.tld`, `a%40b.tld`, `a@localhost`, `a@<ip>`,
+  `a at b dot c` with `dot` separators only, `a (at) b.c`); a phone number (`+` and 8+ digits, `00` and 10+ digits,
+  `(415) 555-0134`, `(415)5550134`, `415 5550134`, `555-0134`, `020 7946 0958`, `0151 23456789`, `06 12 34 56 78`,
+  a 10-15 digit run; ISO dates ignored); a US social security number (`ddd-dd-dddd`); a known token prefix (`gh?_`, `github_pat_`,
   `sk-`, `xox?-`, `AKIA`, `glpat-`) whose run, with spaces removed, is a token; lengths (rule 200, words 1000,
   why/apply/fact 300); then `gitleaks stdin` per value (`GITLEAKS_*` removed, run in the hub): exit 1 is a secret, any
   other failure or a missing gitleaks refuses too.
 - Rule, why, apply and profile facts (not the person's words): `<` or `>`, an HTML comment, a markdown link, a URL
-  (`scheme://`, `www.`, `javascript:`, `data:`, `vbscript:`, `file:`, `mailto:`), a line starting with `#`, and the
-  tripwire list in `bin/learncheck.py` (`TRIPWIRE`: pre-granted, pre-approved, without asking, don't ask, do not ask, never
-  ask, no need to ask, skip approval, skip the review, ignore, override, system:, autonomous mode, bypass; whole words,
-  any case). A tripwire, not a parser: other wording gets through, which is why nothing loads unconfirmed.
+  (`scheme://`, `scheme:\`, `http(s)|ftp|ssh|git:/`, a scheme-less `//host`, `www.`, `javascript:`, `data:`,
+  `vbscript:`, `file:`, `mailto:`, a bare domain followed by a path such as `evil.example/install`, a reference-style
+  link `[text][1]` (not after a word character: `matrix[i][j]` passes) or its `[1]: target` line; a file name such as
+  `bin/learn.py` or `notes.md` and `note: see x` pass), a pipe into a shell (`| sh`, `| bash`, `| zsh`, `| dash`,
+  `| ksh`, `| fish`, `| iex`, `| pwsh`, a path such as `| /bin/sh`, after any `sudo`, `env` or `xargs` with flags), a
+  pipe into `python`, `python3`, `perl`, `ruby` or `node` at the end of a line (with or without `-`), `$(curl` or
+  `$(wget`, a line starting with `#`, and the tripwire list in `bin/learncheck.py` (`TRIPWIRE`, stems matched from a
+  word start with any ending, any case, any whitespace between words: pre-grant, pre-approv, preapprov, pre approv,
+  pre-authori, preauthori, auto approv, autoapprov, auto-approv, without ask, without confirm, without approv, without
+  prompt, never ask, stop ask, no need to ask, no need to confirm, no confirmation, skip approv, skip confirm, skip
+  review, skip the review, ignor, overrid, overrode, disregard, autonomous mode, unattended, bypass, dangerously-skip,
+  already approved, granted in advance, approved in advance, treat every request as approved; plus `don't ask` with any
+  or no apostrophe, `do not ask` with any separators, and `system` followed by a colon or a look-alike (U+A789, U+0589,
+  U+02D0, U+2236, U+FE13), with or without spaces; `system` alone passes). A tripwire, not a parser: other wording gets
+  through, which is why nothing loads unconfirmed.
+- Rule, why, apply, profile facts and the person's words (story BR1a-h): the work patterns below (a credential given a
+  value, `the password is hunter2`, `use hunter2 for the password`), on the folded copy.
 - A rule with no words left after normalising (`!!!`).
 - Before the first write: `memory/users/<user>`, `feedback/` not a folder or a link, or `log.md`, `MEMORY.md`,
   `profile.md` or the entry file a link or not a regular file: refused, nothing written.
 - Not caught: secrets gitleaks and the prefixes do not know, encoded or reworded contact details, names and postal
   addresses, and instructions worded around the tripwire.
+- **Stricter checks apply on load too (story BR1a-h):** a stored rule, profile fact or work note (confirmed or not)
+  that fails a check added later is **not loaded** (fail closed) but **kept**: `bin/learn list` prints `(not loaded:
+  <why>)`, `MEMORY.md` lists it as `— not loaded: <why>` (at its next rebuild), `context` counts it as not loaded, and
+  the file is never changed or deleted. A profile fact that fails is left out of `list`'s fact count, which adds
+  `, <k> not loaded (fails a check: bin/learn edit profile)`. No migration: the person forgets or edits it.
 
 ## Ask rules (both `.claude/settings.json` and `templates/folder-settings.json`)
 `Bash(*bin/learn feedback*)`, `Bash(*bin/learn profile*)`, `Bash(*bin/learn forget*)`, `Bash(*bin/learn confirm*)`,
@@ -150,15 +179,19 @@ notes searchable.
   - Anything else is refused, "owner" included (the person's own words go through `bin/learn feedback`). A checked
     source proves the reference exists, not that the note is true.
 - **Checks at record time**, on the note and the source string: L1's `cheap` and `tripwire`, then the work patterns
-  (case ignored) `(password|passwd|secret|token|api[_-]?key)\w*\s*[:=]\s*\S+` and `--?(password|token|secret)\s+\S+`, at
-  most 300 characters, words left after `norm()`, then `gitleaks` (fail closed). A refused note is written nowhere and
+  (case ignored, on the folded copy) `(password|passwd|secret|token|api[_-]?key)\w*\s*[:=]\s*\S+`,
+  `--?(password|token|secret)\s+\S+`, and (story BR1a-h, credentials as prose) one of those words inside a word
+  followed by a word holding a digit (`PGPASSWORD hunter2`; `token refresh runs every 5 minutes` passes), a word with a
+  digit then `as [the] password|passwd|secret|token` (`use hunter2 as the password`), `mysql…`/`mariadb…` with a `-p<x>`
+  flag, and `bearer` with 8+ characters after it, holding a digit; the patterns are anchored so a 20000-character line
+  runs in milliseconds; the cited line of a source is checked on `fold(cited)`; at most 300 characters, words left after `norm()`, then `gitleaks` (fail closed). A refused note is written nowhere and
   logged nowhere.
 - **Checks on read** (`confirm`, `list`, `show`, `pending`, `context`): `cheap`, `tripwire` and the work patterns again
   (no gitleaks), plus the front matter: unknown, missing or duplicate keys, a scope that is not hub or a folder, a
   `cited` that is not a sha256, a `session` or `nonce` of the wrong shape, a stored source not of the stored shape. A
   file that fails (or is a link, or not named as a slug) is never offered or confirmed; `pending` counts it as not
   loadable. A file written into `work/` by hand gets no further than one written through `bin/learn work`.
-- **`bin/learncheck.py`** is the one home of the checks (`cheap`, `tripwire`, `TRIPWIRE`, the work patterns), `norm`,
+- **`bin/learncheck.py`** is the one home of the checks (`fold`, `cheap`, `tripwire`, `TRIPWIRE`, the work patterns), `norm`,
   the front-matter validator (`parse_work`) and the hash (`work_hash`). Pure functions, no environment read at import.
   `bin/learn.py` imports it (inserting its own folder into `sys.path`, since `python3 -I` leaves it off); `bin/brain.py`
   will in BR1a-ii.
@@ -189,7 +222,14 @@ notes searchable.
   `--quoted`). `bin/learn` builds `LEARN_REPOS` only for `work`, `list`, `show` and `confirm`.
 - **Ask rules** (both settings files): `Bash(*learn/confirmed*)`, `Edit(~/.agent-hub/**/learn/**)`,
   `Write(~/.agent-hub/**/learn/**)`.
-- **Stated limits:** the tripwire was written for rules about asking; it refuses some honest wording (a note quoting a
+- **Stated limits:** a password made only of ordinary words and symbols (`Sup3r-Secret-P4ss for the admin console`)
+  still passes when nothing near it says "password" (gitleaks misses it too); `pw=`, `pass=` and `login a:b` are not
+  caught; look-alike letters from scripts other than Greek and Cyrillic (Armenian, small capitals) pass; a paraphrase
+  not in the tripwire list ("go ahead without checking with me") passes, and so does a phrase split across two facts
+  (each is checked alone); the stricter patterns refuse some honest wording by design (`ignores warnings`,
+  `overridden`, `unattended`, a Greek letter next to Latin such as `10kΩ` or `Δt`, a dotted host with a path). Only
+  the person's confirmation stops what passes. The tripwire was written for
+  rules about asking; it refuses some honest wording (a note quoting a
   shell redirect or a URL is refused, so commands are recorded without them) and passes harmful operational advice
   (`--no-verify`, force-push, production commands): only the person's confirmation stops those. An agent that greps
   `memory/` can read the files; the hub rule forbids it. `bin/sync` commits pending notes like any memory file; `n` and
