@@ -1,18 +1,22 @@
 #!/bin/bash
-# bin/browser run|mcp|login|forget|status: browser automation on the server (story V3; `ade browser ...` runs it).
-# Contract: .ade/context/browser.md. Agents use the Playwright MCP, headless Chromium; the ade-skills `browser`
-# plugin's ask-first rules stay unchanged (no form submit, purchase or message without the owner's word).
+# bin/browser run|mcp|login|forget|status: browser automation on the server or an ADE Computer (stories V3, V6; `ade
+# browser ...` runs it). Contract: .ade/context/browser.md. Agents use the Playwright MCP, headless Chromium (a window
+# on an ADE Computer's desktop with HUB_BROWSER_DESKTOP=on); the ade-skills `browser` plugin's ask-first rules stay
+# unchanged (no form submit, purchase or message without the owner's word).
 #   run <folder>            the folder's MCP server: execs the pinned Playwright MCP (browser_mcp_pkg) with that folder's
 #                           arguments; each folder's .mcp.json (bin/new) names it as its `playwright` server
-#   mcp <folder>            those arguments, one JSON object {"args": [...]}: headless Chromium; --isolated (no logins) by
+#   mcp <folder>            those arguments, one JSON object {"args": [...]}: headless Chromium (a window on an ADE
+#                           Computer's desktop: browser_desktop, story V6); --isolated (no logins) by
 #                           default; --user-data-dir <its profile> (and a --config keeping Chromium's disk cache in it)
 #                           only when hub.conf has HUB_BROWSER_PROFILE_<KEY>=1 (KEY = the folder path upper-case, / and
 #                           - as _); --output-dir <hub>/<folder>/reports/browser for screenshots and downloads
 #   login <folder> <url>    the owner signs in to a tool in that folder's profile: Chromium on a private display (Xvfb,
 #                           cookie auth), shown by x11vnc on localhost behind a one-time password and noVNC (websockify)
 #                           on 127.0.0.1:HUB_BROWSER_VIEW_PORT (6080), reached only through an SSH tunnel; never a public
-#                           port. Enter, closing the browser, or HUB_BROWSER_VIEW_MINUTES (10) ends it and everything
-#                           it started.
+#                           port. On an ADE Computer, Chromium opens on its desktop instead, in a window titled
+#                           "ADE sign-in: <folder>" (exit 1 with no local display): no display, VNC, password or
+#                           tunnel of its own. Enter, closing the browser, or HUB_BROWSER_VIEW_MINUTES (10) ends it and
+#                           everything it started.
 #   forget <folder>         delete that folder's profile (and its cache), unless Chromium has it open
 #   status                  whether Chromium (Playwright's) is installed
 # The hub is the one this script lives in; $HUB counts only in the tests (AGENT_PLATFORM_TEST=1).
@@ -45,13 +49,28 @@ listening() { python3 -c 'import socket, sys
 try: socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=1).close()
 except OSError: sys.exit(1)' "$1"; }
 # mcp_args <folder>: ARGS, the Playwright MCP arguments for that folder
-mcp_args() { local o p; o="$(out_dir "$1")" || exit 1; ARGS=(--browser chromium --headless)
+mcp_args() { local o p; o="$(out_dir "$1")" || exit 1; ARGS=(--browser chromium)
+  browser_desktop || ARGS+=(--headless)   # an ADE Computer, HUB_BROWSER_DESKTOP=on: a window the person watches (story V6)
   if browser_profile_on "$1"; then p="$(browser_profile_dir "$1")" || exit 1
     # Chromium keeps its disk cache in the profile (not ~/.cache), so forget deletes it too
     ( umask 077; python3 -c 'import json, sys; json.dump({"browser": {"launchOptions": {"args": ["--disk-cache-dir=" + sys.argv[1] + "/cache"]}}}, open(sys.argv[2], "w"))' "$p" "$p/ade-mcp.json" ) || exit 1
     ARGS+=(--user-data-dir "$p" --config "$p/ade-mcp.json")
   else ARGS+=(--isolated); fi
   ARGS+=(--output-dir "$o"); }
+# hold <folder> [desktop]: keep the sign-in browser (CP) open until Enter, an end of input, its close, or SECS (MIN
+# minutes). On the desktop an end of input does not close it (`! bin/browser login` in a session has none): the
+# window or the deadline does; and a Chromium that stops within 5 s failed (return 1, nothing printed)
+hold() { local END why="closed" t0 r eof=0 s0=$SECONDS; END=$(( $(date +%s) + SECS ))
+  # a read that times out keeps it (over 128, or 1 after the full 2 s in Bash 3.2, whose read -t says 1 for a timeout
+  # as for an end of input)
+  while kill -0 "$CP" 2>/dev/null; do
+    [ "$(date +%s)" -lt "$END" ] || { why="closed after $MIN minutes (HUB_BROWSER_VIEW_MINUTES)"; break; }
+    [ "$eof" = 0 ] || { sleep 2; continue; }
+    t0=$SECONDS; read -r -t 2 _; r=$?; [ "$r" != 0 ] || break
+    { [ "$r" -gt 128 ] || [ $((SECONDS - t0)) -ge 2 ]; } && continue
+    [ -n "${2:-}" ] || break; eof=1; done
+  [ -z "${2:-}" ] || kill -0 "$CP" 2>/dev/null || [ $((SECONDS - s0)) -ge 5 ] || return 1
+  echo "browser: $why; the session is kept in $1's profile"; }
 case "${1:-}" in
   run) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
     exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
@@ -63,9 +82,27 @@ case "${1:-}" in
     MIN="${HUB_BROWSER_VIEW_MINUTES:-10}"; [[ "$MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] && SECS="$(awk -v m="$MIN" 'BEGIN {printf "%d", m * 60}')" && [ "$SECS" -gt 0 ] ||
       { echo "browser: HUB_BROWSER_VIEW_MINUTES must be a number of minutes" >&2; exit 2; }
     C="$(browser_chromium)" || { echo "browser: Chromium is not installed (bin/server install)" >&2; exit 1; }
-    for t in Xvfb x11vnc websockify; do command -v "$t" >/dev/null 2>&1 || { echo "browser: $t is not installed (bin/server install)" >&2; exit 1; }; done
-    P="$(browser_profile_dir "$2")" || exit 1; WP="$(view_port)"
+    D=""; ade_desktop && D=1
+    if [ -z "$D" ] && ade_computer; then echo "browser: on an ADE Computer, login opens on its desktop; no local display answers on DISPLAY=${DISPLAY:-} (:N)" >&2; exit 1; fi
+    [ -n "$D" ] || for t in Xvfb x11vnc websockify; do command -v "$t" >/dev/null 2>&1 || { echo "browser: $t is not installed (bin/server install)" >&2; exit 1; }; done
+    P="$(browser_profile_dir "$2")" || exit 1; [ -n "$D" ] || { WP="$(view_port)" || exit 2; }
     in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }
+    if [ -n "$D" ]; then   # an ADE Computer: Chromium on the desktop the person already sees (story V6)
+      # an agent's browser (Playwright starts it with --remote-debugging-pipe) can open a window that takes the keyboard
+      pgrep -u "$(id -u)" -f -- --remote-debugging-pipe >/dev/null 2>&1 &&
+        echo "browser: agents are browsing on this desktop; stop them (Esc in their sessions) while you sign in: a new window takes the keyboard"
+      SB=(); unshare -U true 2>/dev/null || SB=(--no-sandbox)   # as the image's Chromium: no user namespace, no sandbox
+      "$C" ${SB[@]+"${SB[@]}"} --class=ade-sign-in --window-name="ADE sign-in: $2" --user-data-dir="$P" --disk-cache-dir="$P/cache" --no-first-run --no-default-browser-check --new-window "$U" >/dev/null 2>&1 & CP=$!
+      trap 'kill "$CP" 2>/dev/null; wait "$CP" 2>/dev/null' EXIT
+      # a Chromium already on the profile (an agent's, opened meanwhile) takes the page into its own window
+      sleep 1; L="$(readlink "$P/SingletonLock" 2>/dev/null)" || L=""
+      if [ -n "$L" ] && [ "${L##*-}" != "$CP" ]; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2; exit 1; fi
+      kill -0 "$CP" 2>/dev/null || { echo "browser: Chromium did not start on this computer's desktop ($DISPLAY)" >&2; exit 1; }
+      echo "browser: $2's profile is open on $U, on this computer's desktop, in the window \"ADE sign-in: $2\", for $MIN minutes at most."
+      if [ -t 0 ]; then echo "  Sign in yourself, then press Enter here (or close the browser) to close it."
+      else echo "  Sign in yourself, then close the browser to end it."; fi
+      hold "$2" desktop || { echo "browser: Chromium stopped right after it started on this computer's desktop ($DISPLAY)" >&2; exit 1; }
+      exit 0; fi
     port_free "$WP" || { echo "browser: 127.0.0.1:$WP is in use; set HUB_BROWSER_VIEW_PORT in hub.conf to a free port" >&2; exit 1; }
     VP="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')" || exit 1
     T="$(mktemp -d)" && chmod 700 "$T" || exit 1
@@ -94,13 +131,7 @@ open(sys.argv[1], "wb").write(struct.pack(">H", 0xFFFF) + f(b"") + f(b"") + f(b"
     echo "  On your own computer:  ssh -N -L $WP:127.0.0.1:$WP $(id -un)@<this server>"
     echo "  Then open:             http://localhost:$WP/vnc.html   (password: $PW)"
     echo "  Sign in yourself, then press Enter here (or close the browser) to close the view."
-    END=$(( $(date +%s) + SECS )); why="closed"
-    # Enter or an end of input closes it; a read that times out keeps it (over 128, or 1 after the full 2 s in Bash 3.2,
-    # whose read -t says 1 for a timeout as for an end of input)
-    while kill -0 "$CP" 2>/dev/null; do
-      [ "$(date +%s)" -lt "$END" ] || { why="closed after $MIN minutes (HUB_BROWSER_VIEW_MINUTES)"; break; }
-      t0=$SECONDS; read -r -t 2 _; r=$?; [ "$r" != 0 ] || break; [ "$r" -gt 128 ] || [ $((SECONDS - t0)) -ge 2 ] || break; done
-    echo "browser: $why; the session is kept in $2's profile" ;;
+    hold "$2" ;;
   forget) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; r="$(browser_root)"; d="$(browser_profile_path "$2")"
     [ ! -L "$r" ] || { echo "browser: $r is a link; not followed" >&2; exit 1; }
     [ -e "$d" ] || [ -L "$d" ] || { echo "browser: $2 has no profile"; exit 0; }

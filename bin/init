@@ -258,6 +258,10 @@ HUB_BASH_MAX_CHARS=$(q "$BMAX")
 HUB_AUTO_SYNC=$([ "$ASYNC" = off ] && echo 0 || echo 1)
 # the ade-method tag this hub's .ade/rules.md and _bmad/custom/ come from (bin/method sync; the template's pin)
 HUB_METHOD_REF=$(q "$(method_pin)")
+# story V6: on (or 1): on an ADE Computer, the agents' browsers show on its desktop (bin/browser login opens there
+# either way); off (or 0): headless. Read from this file only, never .local/hub.conf. Not in hub.conf.defaults, so an
+# update never turns it on in an existing hub
+HUB_BROWSER_DESKTOP=on
 $(cat "$T/templates/hub.conf.defaults")
 CONF
 # this machine's values (story I1, .ade/context/per-machine.md): gitignored, read after hub.conf; bin/setup writes them

@@ -1,9 +1,9 @@
-# Browser automation on the server (contract, story V3)
+# Browser automation on the server or an ADE Computer (contract, stories V3, V6)
 
-Agents on the server use the Playwright MCP with headless Chromium. The ade-skills `browser` plugin owns the ask-first
-rules (no form submit, purchase or message without the owner's word, asked over Telegram on the server); the hub runs
-each folder's MCP server and says where its browser state and files live. `ade browser login|forget` (ade-cli) runs
-`<hub>/bin/browser login|forget`.
+Agents on the server use the Playwright MCP with headless Chromium; on an ADE Computer, Chromium can show on its desktop
+(below). The ade-skills `browser` plugin owns the ask-first rules (no form submit, purchase or message without the
+owner's word, asked over Telegram on the server); the hub runs each folder's MCP server and says where its browser state
+and files live. `ade browser login|forget` (ade-cli) runs `<hub>/bin/browser login|forget`.
 
 ## Wiring (the per-folder MCP override)
 - `bin/new` (and `bin/new --settings <folder>`, which keeps a `.bak`) writes `<folder>/.mcp.json` from
@@ -16,7 +16,8 @@ each folder's MCP server and says where its browser state and files live. `ade b
 
 ## `bin/browser`
 - The hub is the one the script lives in; `$HUB` counts only when `AGENT_PLATFORM_TEST=1` (tests).
-- `mcp <folder>` prints `{"args": [...]}`, the arguments `run` uses: `--browser chromium --headless`, then `--isolated`
+- `mcp <folder>` prints `{"args": [...]}`, the arguments `run` uses: `--browser chromium`, then `--headless` (not on an
+  ADE Computer's desktop with `HUB_BROWSER_DESKTOP=on`, below), then `--isolated`
   (default: no logins) or `--user-data-dir <profile> --config <profile>/ade-mcp.json` (profile mode; the config sets
   Chromium's `--disk-cache-dir=<profile>/cache`), then `--output-dir <hub>/<folder>/reports/browser`. Before anything is
   made, neither `reports` nor `reports/browser` may be a link, and afterwards the real path must be
@@ -41,6 +42,34 @@ each folder's MCP server and says where its browser state and files live. `ade b
   `HUB_BROWSER_PROFILE_PROJECTS_ACME`). Every `HUB_BROWSER_PROFILE_*` is unset before `hub.conf` is sourced, so the
   environment cannot turn it on. Folder names are `[a-z0-9-]` (bin/new), so no two folders share a key.
 - Chromium is Playwright's (`${PLAYWRIGHT_BROWSERS_PATH:-~/.cache/ms-playwright}/chromium-*/chrome-linux*/chrome`).
+
+## On an ADE Computer (story V6)
+- `ade_desktop` (`bin/lib.sh`) holds in an ADE Computer's container (`/etc/ade-computer-image`; a plain machine's
+  `/etc/ade-computer` never counts) with a local display that answers (`:N`, `:N.S` or `unix:N`, asked with
+  `xdpyinfo`; a forwarded `host:N` never counts). The marker's path moves only in the tests (`AGENT_COMPUTER_MARK`,
+  with `AGENT_PLATFORM_TEST=1`).
+- `HUB_BROWSER_DESKTOP=on|off` (or `1|0`) comes from the committed `hub.conf` only: `browser_desktop` reads it in a
+  fresh Bash, so neither the environment nor anything in `.local/hub.conf` sets it (it is a `hub_policy_vars` key
+  too). Unset is `off`; any other value is refused on stderr, and the browser stays headless. `bin/init` writes `on`
+  into a new hub; the key is not in `hub.conf.defaults`, so an update never turns it on in an existing hub. When it
+  is on and `ade_desktop` holds, `mcp` and `run` leave out `--headless`. The folder's Chromium is then a window on
+  the desktop, where the person watches it. Profiles, `--isolated`, `--output-dir` and the permissions are as above.
+- Sign in only in a window you opened yourself with `bin/browser login` in your own terminal: it is titled
+  "ADE sign-in: <folder>" (class `ade-sign-in`). Never sign in, or type a secret, in an agent's window: what is typed
+  there reaches the model in its next snapshot, and an agent's page can look like a sign-in page.
+- To take over an agent's window, or to sign in, first stop the agents on this desktop (Esc in their sessions):
+  nothing tells an agent the person clicked into its window, and a window that opens takes the keyboard focus
+  (XFCE). Each waits until told to go on. `login` warns when agents are browsing.
+- On an ADE Computer, `login` always opens Chromium on the folder's profile on the desktop, whatever the switch. It
+  uses no Xvfb, x11vnc, websockify, password, port or tunnel, and needs none of them installed; with no local display
+  that answers it is exit 1. Chromium keeps its sandbox where `unshare -U true` works, and otherwise runs with
+  `--no-sandbox`, as the image's Chromium does. A Chromium that does not start, or stops within 5 s, is exit 1; so is
+  one whose page went to another Chromium on the profile (an agent's, opened meanwhile), with a word not to sign in
+  there. Enter, closing the browser, or `HUB_BROWSER_VIEW_MINUTES` ends it and stops Chromium; an end of input does
+  not. Run it in a terminal on the desktop: `! bin/browser login` in a session cannot send Enter, and the session's
+  command time limit may end it first. The refusals above hold.
+- The image's `PLAYWRIGHT_MCP_VERSION` and `browser_mcp_pkg` must name the same version: the image installs that
+  version's Chromium only.
 
 ## Isolation is policy, not a Unix boundary
 Every folder's agent runs as the same Unix user, so the OS does not stop one folder's agent from reaching another
