@@ -15,7 +15,7 @@ import datetime, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from learncheck import (  # noqa: E402  (the checks' one home; imported back under L1's names)
     BIDI, DATES, EMAILS, FILLER, NATIONAL_ID, NOTE_MAX, PHONES, SESSION, TOKEN, TOKEN_START, TRIP, TRIPWIRE,
-    WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, norm, parse_work, source_shape, tripwire, work_hash,
+    WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, fold, norm, parse_work, source_shape, tripwire, work_hash,
     work_value)
 
 ENV = os.environ
@@ -394,7 +394,7 @@ def path_source(src, scope, record=False):
     # its sha256 goes into synced memory: a cited secret would be guessable from it
     cited = lines[n - 1]
     ignored = git(gitroot, "check-ignore", "-q", "--", rel)
-    if cheap(cited) or any(p.search(cited) for p in WORK_PATTERNS) or (record and secret(cited)) \
+    if cheap(cited) or any(p.search(fold(cited)) for p in WORK_PATTERNS) or (record and secret(cited)) \
             or (ignored is not None and ignored.returncode == 0):
         raise Refused("cites a line that looks like a secret, or a git-ignored file")
     return src, sha(cited), {"line": n, "text": cited}
@@ -561,7 +561,9 @@ def reindex():
 
 def check(name, v):
     why = cheap(v) or (tripwire(v) if name != "words" else None) \
-        or (f"is longer than {LIMITS[name]} characters" if len(v) > LIMITS[name] else None)
+        or (f"is longer than {LIMITS[name]} characters" if len(v) > LIMITS[name] else None) \
+        or ("looks like a credential (a password, secret, token or key given a value)"
+            if any(p.search(fold(v)) for p in WORK_PATTERNS) else None)
     if why:
         die(f"refused: --{name} {why}; nothing stored", 1)
 
@@ -681,13 +683,14 @@ def work_counts(good, bad):
 
 def cmd_list(_):
     good, bad = entries()
-    fs = facts()[0]
+    fs, badf = facts()
     wgood, wbad = work_notes()
     if not good and not bad and not os.path.isfile(os.path.join(BASE, "profile.md")) and not wgood and not wbad:
         print(f"nothing learned yet for {USER}")
         return
     w = sum(1 for f in fs if not f[2])
-    print(f"{'profile':<40} {plural(len(fs), 'fact')}" + (f", {w} waiting" if w else ""))
+    print(f"{'profile':<40} {plural(len(fs), 'fact')}" + (f", {w} waiting" if w else "")
+          + (f", {badf} not loaded (fails a check: bin/learn edit profile)" if badf else ""))
     for s, fm, _, c in good:
         print(f"{s:<40} {fm['scope']:<28} x{fm['repeated']:<4} {'confirmed' if c else 'waiting':<9} {fm['rule']}")
     for s, why in bad:
