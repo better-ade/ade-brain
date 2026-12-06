@@ -136,12 +136,70 @@ kimi_qwen_keys() {
   grep -qF -- "$V" "$STORE.argv" && fail "a key reached a security argument"
   return 0
 }
-glm_muse_gone() {
-  local t out; out=$(bin/keys)
-  for t in glm muse; do echo "$out" | grep -qE "^$t " && fail "bin/keys lists $t [$out]"
-    printf 'x\n' | bin/keys set "$t" >/dev/null 2>&1; assert_eq "$?" "2" "$t is an unknown tool"; done
-  . bin/lib.sh; key_secret glm >/dev/null && fail "glm has a key name"; key_secret muse >/dev/null && fail "muse has a key name"
+# --- story K4: a key of your own (bin/keys set fishaudio), stored and listed under its own name ---
+other_key_set() {
+  local V="$K-k4-$$" line='keys: fishaudio stored in the Keychain; agents never see it. Share it sealed: bin/keys share <github-user> fishaudio. A script reads it at run time: $(bin/secret fishaudio)'
+  printf '%s\n' "$V" | bin/keys set fishaudio >o 2>e || fail "set fishaudio [$(cat e)]"
+  assert_eq "$(bin/secret fishaudio)" "$V" "fishaudio is stored under its own name"
+  grep -qxF -- "$line" e || fail "set fishaudio says where, and that bin/secret fishaudio reads it [$(cat e)]"
+  grep -qF -- "$V" o e && fail "set fishaudio printed the value"
+  grep -qF -- "$V" "$STORE.argv" && fail "the value reached a security argument"
   return 0
 }
-readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys; glm_muse_gone
+other_key_listed() {
+  local FH V="$K-k4l-$$" out n; FH="$(mktemp -d)"; chmod 700 "$FH"
+  fs() { HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux "$@"; }   # the file store: the Keychain stub cannot list
+  printf '%s\n' "$V" | fs bin/keys set fishaudio >/dev/null 2>e || fail "set fishaudio in the file store [$(cat e)]"
+  printf '%s\n' "$V-kimi" | fs bin/keys set kimi >/dev/null 2>&1 || fail "set kimi in the file store"
+  # stored straight through bin/secret: a server password, a key-shaped name, a tool's name; none is a key of your own
+  for n in ssh.web "sk-""abcdefghijklmnopqrs1" telegram; do printf '%s\n' "$V-x" | fs bin/secret --set "$n" >/dev/null 2>&1 || fail "bin/secret --set $n"; done
+  out="$(fs bin/keys)" || fail "list in the file store [$out]"
+  echo "$out" | grep -qxE 'fishaudio +stored +fishaudio' || fail "lists fishaudio, its name only [$out]"
+  echo "$out" | grep -A1 -E '^fishaudio ' | grep -qF 'bin/secret fishaudio' || fail "says that bin/secret fishaudio reads it [$out]"
+  echo "$out" | grep -qxE 'kimi +stored +kimi-api-key' || fail "kimi is still a tool line [$out]"
+  echo "$out" | grep -qF -- "$V" && fail "the list printed a value [$out]"
+  echo "$out" | grep -qE '^(kimi-api-key|ssh\.web) ' && fail "the list shows a tool secret or a server password as a key of your own [$out]"
+  echo "$out" | grep -qF "sk-""abcdefghijklmnopqrs1" && fail "the list repeated a key-shaped name [$out]"
+  echo "$out" | grep -qE '^telegram +stored' && fail "a secret named like a tool reads as the tool's key [$out]"
+  rm -rf "$FH"; return 0
+}
+other_key_forget() {
+  printf 'x-k4f\n' | bin/keys set fishaudio >/dev/null 2>&1; bin/secret --has fishaudio || fail "fishaudio is stored before forget"
+  bin/keys forget fishaudio >/dev/null 2>e || fail "forget fishaudio [$(cat e)]"
+  bin/secret --has fishaudio && fail "forget left fishaudio"
+  bin/keys forget fishaudio >/dev/null 2>&1; assert_eq "$?" 1 "forgetting a missing key of your own exits 1"
+  return 0
+}
+other_key_name_refused() {
+  local n i=0 V="$K-k4r-$$"; cp "$STORE" "$STORE.k4"
+  # uppercase, 25 characters, 32 hex, 5 digits, a server password, a tool's secret, a key, a key only the scan sees
+  for n in FishAudio abcdefghijklmnopqrstuvwxy deadbeef0123456789abcdef01234567 fish12345 ssh.web kimi-api-key \
+           "sk-""ant-api03-abcdefghijklmnopqrstuvwxyz" "sk-""abcdefghijklmnopqrs1"; do i=$((i + 1))
+    printf '%s-%s\n' "$V" "$i" | bin/keys set "$n" >o 2>e; assert_eq "$?" 2 "set: name $i is refused"
+    grep -qF -- "$n" o e && fail "set repeated refused name $i [$(cat e)]"
+    bin/keys forget "$n" >o 2>e; assert_eq "$?" 2 "forget: name $i is refused"
+    grep -qF -- "$n" o e && fail "forget repeated refused name $i [$(cat e)]"
+  done
+  cmp -s "$STORE" "$STORE.k4" || fail "a refused name changed the store"
+  grep -qF -- "$V" "$STORE" "$STORE.argv" && fail "a refused name's value reached the store"
+  rm -f "$STORE.k4"; return 0
+}
+other_key_scan_unsure() {
+  local P; P="$(mktemp -d)"; printf '#!/bin/sh\nexit 1\n' > "$P/python3"; chmod +x "$P/python3"   # no usable python3
+  bin/secret --forget fishaudio >/dev/null 2>&1
+  printf 'x-k4u\n' | PATH="$P:$PATH" bin/keys set fishaudio >o 2>e; assert_eq "$?" 2 "a name the scan cannot check is refused"
+  grep -qF "not a name for a key of your own" e || fail "the refusal says why [$(cat e)]"
+  bin/secret --has fishaudio && fail "a name the scan could not check was stored"
+  rm -rf "$P"; return 0
+}
+# glm and muse are no tools (story SP2); since story K4 they are valid names for a key of your own, so set takes them
+glm_muse_gone() {
+  local t out; out=$(bin/keys)
+  for t in glm muse; do echo "$out" | grep -qE "^$t " && fail "bin/keys lists $t [$out]"; done
+  . bin/lib.sh; key_secret glm >/dev/null && fail "glm has a key name"; key_secret muse >/dev/null && fail "muse has a key name"
+  case " $(key_tools) " in *" glm "*|*" muse "*) fail "glm or muse is a key tool [$(key_tools)]" ;; esac
+  return 0
+}
+readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys
+other_key_set; other_key_listed; other_key_forget; other_key_name_refused; other_key_scan_unsure; glm_muse_gone
 echo ok

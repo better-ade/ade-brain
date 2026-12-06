@@ -278,6 +278,7 @@ hands read-only work to a **role**, and the hub decides which model runs it:
 bin/roles                                                  # each role, its model, why any candidate was skipped
 bin/keys                                                   # each AI tool: key stored or missing, and what it still needs
 bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, gemini)
+bin/keys set fishaudio                                     # a key of your own: any name, read with bin/secret fishaudio
 bin/agent --role reviewer --folder projects/app < task.md  # the task comes on stdin, never as an argument
 ```
 
