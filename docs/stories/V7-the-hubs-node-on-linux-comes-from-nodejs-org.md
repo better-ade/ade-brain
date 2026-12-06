@@ -265,3 +265,39 @@ Each test must fail before its code exists; the builder shows that.
 - story — docs/stories/V3-browser-on-server.md
 - contract — .ade/context/server.md, Packages and Tools
 - contract — .ade/context/browser.md
+
+## Verification
+Reviewer (ade-reviewer subagent), 2026-12-07, on cab282f (branch v7-hub-node over 5bbef74, worktree clean before and
+after), risk high: the build's thorough review, then one adversarial pass and this gate. No fix round.
+- `bash tests/run.sh`, with nothing else running (00:34:50 to 01:12:48 PST): EXIT=0, 64 ok, 0 FAIL, 2278 s; tail:
+  `ok test_sync.sh`, `ok test_update.sh`, `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`,
+  `ok e2e_share.sh`. tests/test_root.sh: ok.
+- Each AC has its named test, and each test fails on 5bbef74's bin/ and .ade/context (scratch copy): server_node_pinned,
+  server_node_install, server_node_present, server_node_swap, server_npx_node_first, server_contract_node and the
+  updated installs_missing_from_fixed_list (tests/test_server.sh), browser_run_node_first (tests/test_browser.sh),
+  schedule_path_node (tests/test_schedule.sh).
+- Pins: both sha256s equal ade's `NODE_SHA256_LINUX_*` on ade-cli's main (A53), and 24.22.3 its `NODE_VERSION`. The
+  download is https only (`--proto '=https'`); the sha file counts only with `AGENT_PLATFORM_TEST=1`, as for gitleaks,
+  bun and claude; an unknown CPU (riscv64) installs nothing.
+- Mutations on scratch copies: 20 of 28 caught. Survived: R4 and R4b (equivalent: have() without its subshell, as the
+  story's sketch has it), and six test gaps: R6 (node 20 not enough), R10 (tar's exit unchecked), R11 (the old node
+  removed, not moved aside), R12 (no rollback when the last rename fails), R13 (a stale node.ade-new not cleared), R15
+  (a dangling-link ~/.local/node not moved aside). Five proposed tests pass on cab282f and catch each of the six:
+  server_node_tar_fails, server_node_swap_rollback, server_node_stale, server_node_links, server_node_20.
+- By hand (scratch): a HOME with a space, `%` and `$` gives a unit PATH escaped (`%%`, `$$`) and quoted whole;
+  hub_node_path adds the folder once, and leaves PATH unchanged on macOS; a ~/.local/node that is a link is moved aside
+  and its target left alone; the new lib.sh functions run under `set -u`.
+- Findings, none blocking:
+  1. Login shells: when bin/server, not ade, installs node, nothing puts ~/.local/node/bin on a login shell's PATH
+     (ade's node_rc runs only after ade's own install). The units, bin/browser and `ade` runs find it; bin/dispatch,
+     bin/doctor and a BMAD node call in an SSH session outside ade do not, where apt's node used to be found. A
+     follow-up for the owner.
+  2. The six test gaps above (the code is right; nothing tests the rollback paths).
+  3. bin/server:176: a failed move into node.ade-new (a copy across file systems, a full disk) leaves the half folder
+     until the next run; ade's node_place removes it. ~/.local/node is untouched.
+  4. bin/server:178: the restore skips a node.ade-old that is a dangling link (a dangling ~/.local/node, then a failed
+     last rename); ade's checks `-L` too.
+- Secrets: none; the sha256s are public digests. No real download, apt, sudo, systemctl or npx was run.
+- Scope: 10 files, all in this story.
+- Still open (Notes): the owner's run on the Fly machine.
+- Result: Done.
