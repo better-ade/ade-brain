@@ -104,3 +104,35 @@ those two names are refused for a key of your own (section 4, amended).
 - `bin/keys share` (it already takes any stored name) and `bin/secret`.
 - ade-cli: `ade keys set <name>` passes through to `bin/keys` unchanged; its help text says `<tool>` (a later ade-cli
   change).
+
+## Verification
+Reviewer (ade-reviewer subagent), 2026-12-06, on ad5fc82 (branch k4-other-keys, worktree clean before and after), risk
+high. The build's thorough review and the one adversarial pass (F1 to F6) were on b15cafb; this is the gate after the
+one fix round.
+- `bash tests/run.sh`, with nothing else running: EXIT=0, 64 ok, 0 FAIL, 2466 s; tail: `ok test_update.sh`,
+  `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`, `ok e2e_share.sh`.
+- Each AC has a named test in tests/test_keys.sh: other_key_set, other_key_listed, other_key_forget,
+  other_key_name_refused, other_key_scan_unsure, glm_muse_gone.
+- Fix round, each test run against the unfixed code on a scratch copy:
+  - F1 (a): without `glm muse` in other_name_ok, glm_muse_gone fails (`bin/keys set glm is refused: got [0] want [2]`).
+    ade-cli's `key_stored` and `keys_list` match `$1 == <provider> && $2 == "stored"` over `KEY_PROVIDERS`
+    (anthropic deepseek glm muse gemini); every one is now refused as a name.
+  - F2: with 65b575f's bin/lib.sh, other_key_keychain_listed fails (lists alice and bob-work). The new awk gives
+    `fishaudio kimi-api-key` on the fixture with macOS awk, gawk and mawk.
+  - F4: other_key_name_ascii passes with the old `[a-z]` regex on macOS. On Ubuntu 24.04 (glibc 2.39, bash 5.2,
+    `en_US.utf8` in `locale -a`) it fails with the old regex (`a name with é is refused under en_US.UTF-8: got [0]
+    want [2]`) and passes with the fix. Where en_US.UTF-8 is missing it prints a skip line and still ends `ok`.
+  - F3, F5, F6: the docs say what the fix round lists.
+- A guard outside this story changed: tests/test_providers.sh glm_muse_gone (story SP2) now allows the three K4 lines
+  (two in bin/keys, one in .ade/context/hub-interface.md), matched whole with `grep -vxF`. Each mutation fails it: a
+  glm function in bin/lib.sh, a glm row in providers.md, an edited bin/keys line, an allowed line copied to
+  bin/lib.sh, a new bin file naming GLM and z.ai, an edited hub-interface.md line. An exact copy of an allowed line in
+  the same file still passes (the list matches content, not count).
+- Secrets: gitleaks on the two commits, no leaks; tests/fixtures/keychain-dump.txt is synthetic (no data section,
+  made-up accounts). Every test stubs `security`; the reviewer made no real `security` call. The value moves only on
+  stdin into `bin/secret --set`; the list and the refusals print names only.
+- Not covered by a test (minor, not blocking): the awk's `genp` check and its exact service match (each survives a
+  mutation on the fixture); a secret stored straight as `glm` or `muse` staying off the list (it shares other_name_ok
+  with `set`).
+- Scope: 13 files, all in this story and its fix round, plus the SP2 guard above.
+- Result: Done.
