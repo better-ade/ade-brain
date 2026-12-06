@@ -96,12 +96,14 @@ case "${1:-}" in
       trap 'kill "$CP" 2>/dev/null; wait "$CP" 2>/dev/null' EXIT
       # a Chromium already on the profile (an agent's, opened meanwhile) takes the page into its own window
       sleep 1; L="$(readlink "$P/SingletonLock" 2>/dev/null)" || L=""
-      if [ -n "$L" ] && [ "${L##*-}" != "$CP" ]; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2; exit 1; fi
+      if [ -n "$L" ] && [ "${L##*-}" != "$CP" ] && kill -0 "${L##*-}" 2>/dev/null; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2; exit 1; fi
       kill -0 "$CP" 2>/dev/null || { echo "browser: Chromium did not start on this computer's desktop ($DISPLAY)" >&2; exit 1; }
       echo "browser: $2's profile is open on $U, on this computer's desktop, in the window \"ADE sign-in: $2\", for $MIN minutes at most."
       if [ -t 0 ]; then echo "  Sign in yourself, then press Enter here (or close the browser) to close it."
       else echo "  Sign in yourself, then close the browser to end it."; fi
-      hold "$2" desktop || { echo "browser: Chromium stopped right after it started on this computer's desktop ($DISPLAY)" >&2; exit 1; }
+      hold "$2" desktop || { L="$(readlink "$P/SingletonLock" 2>/dev/null)" || L=""
+        if [ -n "$L" ] && [ "${L##*-}" != "$CP" ] && kill -0 "${L##*-}" 2>/dev/null; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2
+        else echo "browser: Chromium stopped right after it started on this computer's desktop ($DISPLAY)" >&2; fi; exit 1; }
       exit 0; fi
     port_free "$WP" || { echo "browser: 127.0.0.1:$WP is in use; set HUB_BROWSER_VIEW_PORT in hub.conf to a free port" >&2; exit 1; }
     VP="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')" || exit 1

@@ -70,12 +70,13 @@ browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
 +# display that answers (DISPLAY=:N, :N.S or unix:N, and xdpyinfo, as the image's health check; a forwarded host:N never
 +# counts). bin/browser login uses it whenever it holds (story V6).
 +ade_computer() { local m=/etc/ade-computer-image; [ "${AGENT_PLATFORM_TEST:-}" != 1 ] || m="${AGENT_COMPUTER_MARK:-$m}"; [ -f "$m" ]; }
-+ade_desktop() { ade_computer && [[ "${DISPLAY:-}" =~ ^(unix)?:[0-9]+(\.[0-9]+)?$ ]] && xdpyinfo >/dev/null 2>&1; }
++ade_desktop() { ade_computer && [[ "${DISPLAY:-}" =~ ^(unix)?:[0-9]+(\.[0-9]+)?$ ]] || return 1
++  if command -v timeout >/dev/null 2>&1; then timeout 3 xdpyinfo; else xdpyinfo; fi >/dev/null 2>&1; }   # as the image's health check
 +# browser_desktop: the agents' browsers show there too: HUB_BROWSER_DESKTOP=on (or 1) in the committed hub.conf; off, 0
 +# or unset: headless; any other value is refused, and they stay headless. Read in a fresh Bash with an empty
 +# environment, so nothing .local/hub.conf did in this shell (readonly, a redefined unset or hub_policy_vars) reaches it
 +browser_desktop() { local v
-+  v="$(env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "$(hub_root)/hub.conf" 2>/dev/null)"
++  v="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "$(hub_root)/hub.conf" 2>/dev/null)"
 +  case "$v" in on|1) ade_desktop ;; off|0) return 1 ;;
 +    *) echo "browser: HUB_BROWSER_DESKTOP must be on or off (1 or 0) in hub.conf; the browser stays headless" >&2; return 1 ;; esac; }
 ```
@@ -193,12 +194,14 @@ take the page), and off the desktop an invalid view port is exit 2 (today it is 
 +      trap 'kill "$CP" 2>/dev/null; wait "$CP" 2>/dev/null' EXIT
 +      # a Chromium already on the profile (an agent's, opened meanwhile) takes the page into its own window
 +      sleep 1; L="$(readlink "$P/SingletonLock" 2>/dev/null)" || L=""
-+      if [ -n "$L" ] && [ "${L##*-}" != "$CP" ]; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2; exit 1; fi
++      if [ -n "$L" ] && [ "${L##*-}" != "$CP" ] && kill -0 "${L##*-}" 2>/dev/null; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2; exit 1; fi
 +      kill -0 "$CP" 2>/dev/null || { echo "browser: Chromium did not start on this computer's desktop ($DISPLAY)" >&2; exit 1; }
 +      echo "browser: $2's profile is open on $U, on this computer's desktop, in the window \"ADE sign-in: $2\", for $MIN minutes at most."
 +      if [ -t 0 ]; then echo "  Sign in yourself, then press Enter here (or close the browser) to close it."
 +      else echo "  Sign in yourself, then close the browser to end it."; fi
-+      hold "$2" desktop || { echo "browser: Chromium stopped right after it started on this computer's desktop ($DISPLAY)" >&2; exit 1; }
++      hold "$2" desktop || { L="$(readlink "$P/SingletonLock" 2>/dev/null)" || L=""
++        if [ -n "$L" ] && [ "${L##*-}" != "$CP" ] && kill -0 "${L##*-}" 2>/dev/null; then echo "browser: another Chromium holds $2's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2
++        else echo "browser: Chromium stopped right after it started on this computer's desktop ($DISPLAY)" >&2; fi; exit 1; }
 +      exit 0; fi
      port_free "$WP" || { echo "browser: 127.0.0.1:$WP is in use; set HUB_BROWSER_VIEW_PORT in hub.conf to a free port" >&2; exit 1; }
 ```
@@ -294,8 +297,8 @@ New section after "Profiles" (after line 43):
 > ## On an ADE Computer (story V6)
 > - `ade_desktop` (`bin/lib.sh`) holds in an ADE Computer's container (`/etc/ade-computer-image`; a plain machine's
 >   `/etc/ade-computer` never counts) with a local display that answers (`:N`, `:N.S` or `unix:N`, asked with
->   `xdpyinfo`; a forwarded `host:N` never counts). The marker's path moves only in the tests (`AGENT_COMPUTER_MARK`,
->   with `AGENT_PLATFORM_TEST=1`).
+>   `xdpyinfo`, 3 s at most; a forwarded `host:N` never counts). The marker's path moves only in the tests
+>   (`AGENT_COMPUTER_MARK`, with `AGENT_PLATFORM_TEST=1`).
 > - `HUB_BROWSER_DESKTOP=on|off` (or `1|0`) comes from the committed `hub.conf` only: `browser_desktop` reads it in a
 >   fresh Bash, so neither the environment nor anything in `.local/hub.conf` sets it (it is a `hub_policy_vars` key
 >   too). Unset is `off`; any other value is refused on stderr, and the browser stays headless. `bin/init` writes `on`
@@ -388,6 +391,10 @@ headless_elsewhere() {   # AC2
     rm -f "$S/computer" "$S/no-x"; [ "$1" = none ] || echo 0.1.0 > "$S/computer"; [ "$1" = no-x ] && touch "$S/no-x"
     export AGENT_COMPUTER_MARK="$S/computer"; if [ "$2" = - ]; then unset DISPLAY; else export DISPLAY="$2"; fi
     mcp_args projects/acme | grep -qx -- --headless || fail "headless: $c"; done
+  if command -v timeout >/dev/null 2>&1; then computer; printf '#!/bin/bash\nsleep 30\n' > "$S/bin/xdpyinfo"; t0=$SECONDS
+    mcp_args projects/acme | grep -qx -- --headless || fail "headless: a display that never answers"
+    [ $((SECONDS - t0)) -lt 10 ] || fail "a display that never answers: mcp waited $((SECONDS - t0)) s"
+    printf '#!/bin/bash\n[ ! -e "$S/no-x" ]\n' > "$S/bin/xdpyinfo"; fi
   computer; for c in '# none' 'HUB_BROWSER_DESKTOP=off' 'HUB_BROWSER_DESKTOP=0' 'HUB_BROWSER_DESKTOP=ON'; do conf "$c"
     mcp_args projects/acme 2> "$S/err" | grep -qx -- --headless || fail "headless: $c"; done
   assert_contains "$S/err" "must be on or off" "a value other than on or off (1 or 0) is refused"
@@ -398,7 +405,8 @@ desktop_from_conf_only() {   # AC3
   o="$(HUB_BROWSER_DESKTOP=on bin/browser mcp projects/acme)" && [ -n "$o" ] || fail "mcp ran"
   grep -q -- --headless <<<"$o" || fail "the environment does not set HUB_BROWSER_DESKTOP"
   mkdir -p .local   # the forms tests/test_paste_guard.sh:179 checks for its own switch
-  for l in 'HUB_BROWSER_DESKTOP=on' 'readonly HUB_BROWSER_DESKTOP=on' 'hub_policy_vars() { echo X; }; HUB_BROWSER_DESKTOP=on' 'unset() { :; }; HUB_BROWSER_DESKTOP=on'; do
+  for l in 'HUB_BROWSER_DESKTOP=on' 'readonly HUB_BROWSER_DESKTOP=on' 'hub_policy_vars() { echo X; }; HUB_BROWSER_DESKTOP=on' 'unset() { :; }; HUB_BROWSER_DESKTOP=on' \
+      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }'; do
     echo "$l" > .local/hub.conf; o="$(bin/browser mcp projects/acme 2>/dev/null)"
     [ -n "$o" ] && grep -q -- --headless <<<"$o" || fail ".local/hub.conf does not set it ($l)"; done
   rm -f .local/hub.conf; conf 'HUB_BROWSER_DESKTOP=on'
@@ -447,6 +455,11 @@ login_desktop_ends() {   # AC5
   for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
   kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "after an end of input, closing the browser ends it"; }; wait "$tp"; rm -f "$S/close-browser"
   assert_contains "$S/out" "close the browser to end it" "with no terminal, it says to close the browser"
+  mkdir -p "$S/pg"; printf '#!/bin/bash\n[ -e "$S/agents" ]\n' > "$S/pg/pgrep"; chmod +x "$S/pg/pgrep"
+  { sleep 2; echo; } | PATH="$S/pg:$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1
+  grep -q "agents are browsing" "$S/out" && fail "no agent browsing: no warning: $(cat "$S/out")"
+  touch "$S/agents"; { sleep 2; echo; } | PATH="$S/pg:$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1
+  rm -f "$S/agents"; assert_contains "$S/out" "agents are browsing" "an agent browsing: the warning"
   rm -f "$S"/*.env "$S"/*.pid; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=0.1'
   sleep 40 | PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 & lp=$!
   for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
@@ -487,6 +500,25 @@ login_desktop_refusals() {   # AC7
   bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 2 "a bad HUB_BROWSER_VIEW_PORT"
   assert_contains "$S/err" "must be a port number" "says why"
 }
+login_desktop_late_handoff() {   # the page went to another Chromium after the 1 s check: login still says not to sign in
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  printf '#!/bin/bash\nfor a; do case "$a" in --user-data-dir=*) u="${a#*=}" ;; esac; done\nsleep 1.5; ln -sfn "host-%s" "$u/SingletonLock"\n' "$$" > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" < /dev/null; assert_eq "$?" 1 "a late handoff"
+  assert_contains "$S/err" "do not sign in" "a late handoff: says not to sign in there"; rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+login_desktop_stale_lock() {   # a lock naming a dead process is not another Chromium
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np dp; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  sh -c 'exit 0' & dp=$!; wait "$dp"; ln -sfn "host-$dp" "$P_ACME/SingletonLock"   # stale: Chromium replaces it as it starts
+  printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) u="${a#*=}" ;; esac; done\nsleep 1.5; ln -sfn "host-$$" "$u/SingletonLock"\nsleep 8\n' > "$CH"; chmod +x "$CH"
+  { sleep 4; echo; } | PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "a stale lock: $(cat "$S/err")"
+  rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+login_desktop_refusal_stops_chromium() {   # a refused login stops its own Chromium
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\nsleep 5\n' "$$" > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > /dev/null 2>&1 < /dev/null; assert_eq "$?" 1 "refused"
+  sleep 0.5; alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
 contract_says_desktop() {   # AC8
   grep -q '^## On an ADE Computer (story V6)' .ade/context/browser.md && grep -q 'HUB_BROWSER_DESKTOP' .ade/context/browser.md &&
     grep -q 'forwarded `host:N` never counts' .ade/context/browser.md && grep -q 'Never sign in, or type a secret' .ade/context/browser.md &&
@@ -516,7 +548,8 @@ ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_
 -ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged"
 +ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged
 +  desktop_shows_browser headless_elsewhere desktop_from_conf_only login_on_desktop login_desktop_ends login_desktop_fails_closed
-+  login_desktop_refusals contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs"
++  login_desktop_refusals login_desktop_late_handoff login_desktop_stale_lock login_desktop_refusal_stops_chromium
++  contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs"
 ```
 `tests/test_init.sh:81-82`
 ```diff
@@ -608,6 +641,7 @@ ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_
   with `xdpyinfo` (the image's x11-utils; its health check does the same, ade-computer `image/health.sh:7`) and takes
   `unix:N`; the contract says to run `login` in a terminal on the desktop and to stop the agents before taking over
   or signing in, and the hub rules say the agent waits.
+- Fix round after the build review (owner, 2026-12-06): F1–F5 applied; F6 left as is (over-warning is safe).
 - Assumption: Chromium's `--window-name` titles the window and `--class` sets its class (the outside check sees the
   title).
 - Assumption: the profile's `SingletonLock` names the pid `login` started (`browser_chromium` is Playwright's `chrome`
