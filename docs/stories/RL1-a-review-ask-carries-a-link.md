@@ -36,3 +36,18 @@ A `review_link_rule` check beside `telegram_style_rule`, in `CHECKS` and in the 
 - The "Telegram replies" rule's "full text in <path>" for other long output.
 - The ADE method's own rules (ade-method).
 - Existing hubs get the rule through `bin/update` as usual; nothing else changes there.
+
+## Verification
+
+Reviewer, 2026-12-06, commit bb9b99c (clean detached worktree), command `bash tests/run.sh`:
+
+```
+ok    test_work.sh
+ok    e2e_adopt.sh
+ok    e2e_keys_link.sh
+ok    e2e_keys.sh
+ok    e2e_share.sh
+EXIT 0
+```
+
+64 ok lines, 0 FAIL lines, exit code 0. `review_link_rule` in tests/test_chat.sh asserts the four named strings and is in CHECKS and the run list. The diff touches only the story, templates/hub/CLAUDE.md and tests/test_chat.sh.
