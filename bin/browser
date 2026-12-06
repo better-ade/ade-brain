@@ -23,6 +23,8 @@
 # Profiles: ${XDG_CONFIG_HOME:-~/.config}/ade/browser/<key>/ (AGENT_BROWSER_DIR), 0700, one per folder, never shared.
 # Exit: 0 done, 1 failed or not ready, 2 usage, unknown folder, profile mode off.
 set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
+BROWSER_DESKTOP_SW="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "${HUB:-$(cd "$(dirname "$0")/.." && pwd)}/hub.conf" 2>/dev/null)"
+readonly BROWSER_DESKTOP_SW   # read before lib.sh sources .local/hub.conf: nothing there can reach it (story V6)
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
 USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | status"
 folder() { [[ "${1:-}" =~ ^(projects|ops)/[a-z0-9][a-z0-9-]*$ ]] && [ -f "$H/$1/ACCESS.md" ] || { echo "browser: no folder '${1:-}'" >&2; exit 2; }; }

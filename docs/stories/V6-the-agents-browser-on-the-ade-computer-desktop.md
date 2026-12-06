@@ -73,19 +73,21 @@ browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
 +ade_desktop() { ade_computer && [[ "${DISPLAY:-}" =~ ^(unix)?:[0-9]+(\.[0-9]+)?$ ]] || return 1
 +  if command -v timeout >/dev/null 2>&1; then timeout 3 xdpyinfo; else xdpyinfo; fi >/dev/null 2>&1; }   # as the image's health check
 +# browser_desktop: the agents' browsers show there too: HUB_BROWSER_DESKTOP=on (or 1) in the committed hub.conf; off, 0
-+# or unset: headless; any other value is refused, and they stay headless. Read in a fresh Bash with an empty
-+# environment, so nothing .local/hub.conf did in this shell (readonly, a redefined unset or hub_policy_vars) reaches it
++# or unset: headless; any other value is refused, and they stay headless. bin/browser reads it from the committed
++# hub.conf, in a fresh Bash with an empty environment, before this file sources .local/hub.conf (BROWSER_DESKTOP_SW,
++# readonly), so nothing .local/hub.conf does (readonly, a redefined unset, hub_policy_vars or env) reaches it
 +browser_desktop() { local v
-+  v="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "$(hub_root)/hub.conf" 2>/dev/null)"
++  v="${BROWSER_DESKTOP_SW:-off}"   # bin/browser reads it before .local/hub.conf is sourced
 +  case "$v" in on|1) ade_desktop ;; off|0) return 1 ;;
 +    *) echo "browser: HUB_BROWSER_DESKTOP must be on or off (1 or 0) in hub.conf; the browser stays headless" >&2; return 1 ;; esac; }
 ```
 
 ### 2. The switch: the committed `hub.conf` only, on in new hubs
-It is hub policy, like `HUB_BROWSER_PROFILE_*`: never the environment, never `.local/hub.conf`. `browser_desktop`
-reads it in a fresh Bash (§1), so not even a `readonly` or a redefined `unset` in `.local/hub.conf` reaches it: the
-restore below cannot undo those (bin/paste-guard reads its switch apart for the same reason). The key also joins
-`hub_policy_vars`, the list of policy keys. `bin/lib.sh:504-508`
+It is hub policy, like `HUB_BROWSER_PROFILE_*`: never the environment, never `.local/hub.conf`. `bin/browser` reads it
+from the committed `hub.conf`, in a fresh Bash with an empty environment, before `lib.sh` sources `.local/hub.conf`
+(§1, §5), so not even a `readonly`, a redefined `unset` or a function named `env` or `/usr/bin/env` in
+`.local/hub.conf` reaches it: the restore below cannot undo those (bin/paste-guard reads its switch apart for the same
+reason). The key also joins `hub_policy_vars`, the list of policy keys. `bin/lib.sh:504-508`
 ```bash
 hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_PASTE_GUARD $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
 # hub.conf (written by bin/init): who this agent is and what it can reach. Names and locations only, never secrets.
@@ -271,6 +273,20 @@ V3's wait loop becomes a call to `hold`, so the tunnelled view behaves as today.
 +#                           tunnel of its own. Enter, closing the browser, or HUB_BROWSER_VIEW_MINUTES (10) ends it and
 +#                           everything it started.
 ```
+The switch (§1, §2) is read here, before `lib.sh` sources `.local/hub.conf`: from the committed `hub.conf`, in a fresh
+Bash with an empty environment, into a `readonly` variable, so no assignment and no function in `.local/hub.conf` (not
+even one named `env` or `/usr/bin/env`) reaches it. The path is `hub_root`'s (`HUB` in the tests, else the hub this
+script lives in). `bin/browser` is outside `tests/test_keys.sh`'s absolute-path rule. `bin/browser:21-22`
+```bash
+set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
+. "$(dirname "$0")/lib.sh"; H="$(hub_root)"
+```
+```diff
+ set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
++BROWSER_DESKTOP_SW="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "${HUB:-$(cd "$(dirname "$0")/.." && pwd)}/hub.conf" 2>/dev/null)"
++readonly BROWSER_DESKTOP_SW   # read before lib.sh sources .local/hub.conf: nothing there can reach it (story V6)
+ . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
+```
 
 ### 6. The contracts and the hub rules
 `.ade/context/browser.md:1` before:
@@ -299,10 +315,11 @@ New section after "Profiles" (after line 43):
 >   `/etc/ade-computer` never counts) with a local display that answers (`:N`, `:N.S` or `unix:N`, asked with
 >   `xdpyinfo`, 3 s at most; a forwarded `host:N` never counts). The marker's path moves only in the tests
 >   (`AGENT_COMPUTER_MARK`, with `AGENT_PLATFORM_TEST=1`).
-> - `HUB_BROWSER_DESKTOP=on|off` (or `1|0`) comes from the committed `hub.conf` only: `browser_desktop` reads it in a
->   fresh Bash, so neither the environment nor anything in `.local/hub.conf` sets it (it is a `hub_policy_vars` key
->   too). Unset is `off`; any other value is refused on stderr, and the browser stays headless. `bin/init` writes `on`
->   into a new hub; the key is not in `hub.conf.defaults`, so an update never turns it on in an existing hub. When it
+> - `HUB_BROWSER_DESKTOP=on|off` (or `1|0`) comes from the committed `hub.conf` only: `bin/browser` reads it there, in a
+>   fresh Bash with an empty environment, before `lib.sh` sources `.local/hub.conf`, and `browser_desktop` checks that
+>   value. So neither the environment nor anything in `.local/hub.conf` sets it (it is a `hub_policy_vars` key too).
+>   Unset is `off`; any other value is refused on stderr, and the browser stays headless. `bin/init` writes `on` into a
+>   new hub; the key is not in `hub.conf.defaults`, so an update never turns it on in an existing hub. When it
 >   is on and `ade_desktop` holds, `mcp` and `run` leave out `--headless`. The folder's Chromium is then a window on
 >   the desktop, where the person watches it. Profiles, `--isolated`, `--output-dir` and the permissions are as above.
 > - Sign in only in a window you opened yourself with `bin/browser login` in your own terminal: it is titled
@@ -406,7 +423,7 @@ desktop_from_conf_only() {   # AC3
   grep -q -- --headless <<<"$o" || fail "the environment does not set HUB_BROWSER_DESKTOP"
   mkdir -p .local   # the forms tests/test_paste_guard.sh:179 checks for its own switch
   for l in 'HUB_BROWSER_DESKTOP=on' 'readonly HUB_BROWSER_DESKTOP=on' 'hub_policy_vars() { echo X; }; HUB_BROWSER_DESKTOP=on' 'unset() { :; }; HUB_BROWSER_DESKTOP=on' \
-      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }'; do
+      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }' '/usr/bin/env() { printf on; }' 'BROWSER_DESKTOP_SW=on'; do
     echo "$l" > .local/hub.conf; o="$(bin/browser mcp projects/acme 2>/dev/null)"
     [ -n "$o" ] && grep -q -- --headless <<<"$o" || fail ".local/hub.conf does not set it ($l)"; done
   rm -f .local/hub.conf; conf 'HUB_BROWSER_DESKTOP=on'
@@ -642,6 +659,7 @@ ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_
   `unix:N`; the contract says to run `login` in a terminal on the desktop and to stop the agents before taking over
   or signing in, and the hub rules say the agent waits.
 - Fix round after the build review (owner, 2026-12-06): F1–F5 applied; F6 left as is (over-warning is safe).
+- 2026-12-06: the owner chose Option A from the fix-round check (R1, N1).
 - Assumption: Chromium's `--window-name` titles the window and `--class` sets its class (the outside check sees the
   title).
 - Assumption: the profile's `SingletonLock` names the pid `login` started (`browser_chromium` is Playwright's `chrome`

@@ -904,10 +904,11 @@ ade_computer() { local m=/etc/ade-computer-image; [ "${AGENT_PLATFORM_TEST:-}" !
 ade_desktop() { ade_computer && [[ "${DISPLAY:-}" =~ ^(unix)?:[0-9]+(\.[0-9]+)?$ ]] || return 1
   if command -v timeout >/dev/null 2>&1; then timeout 3 xdpyinfo; else xdpyinfo; fi >/dev/null 2>&1; }   # as the image's health check
 # browser_desktop: the agents' browsers show there too: HUB_BROWSER_DESKTOP=on (or 1) in the committed hub.conf; off, 0
-# or unset: headless; any other value is refused, and they stay headless. Read in a fresh Bash with an empty
-# environment, so nothing .local/hub.conf did in this shell (readonly, a redefined unset or hub_policy_vars) reaches it
+# or unset: headless; any other value is refused, and they stay headless. bin/browser reads it from the committed
+# hub.conf, in a fresh Bash with an empty environment, before this file sources .local/hub.conf (BROWSER_DESKTOP_SW,
+# readonly), so nothing .local/hub.conf does (readonly, a redefined unset, hub_policy_vars or env) reaches it
 browser_desktop() { local v
-  v="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "$(hub_root)/hub.conf" 2>/dev/null)"
+  v="${BROWSER_DESKTOP_SW:-off}"   # bin/browser reads it before .local/hub.conf is sourced
   case "$v" in on|1) ade_desktop ;; off|0) return 1 ;;
     *) echo "browser: HUB_BROWSER_DESKTOP must be on or off (1 or 0) in hub.conf; the browser stays headless" >&2; return 1 ;; esac; }
 # browser_profile_dir <folder>: the profile folder, made 0700; refused (exit 1) when it, or the root, is a link or not

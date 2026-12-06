@@ -253,7 +253,7 @@ desktop_from_conf_only() {   # AC3
   grep -q -- --headless <<<"$o" || fail "the environment does not set HUB_BROWSER_DESKTOP"
   mkdir -p .local   # the forms tests/test_paste_guard.sh:179 checks for its own switch
   for l in 'HUB_BROWSER_DESKTOP=on' 'readonly HUB_BROWSER_DESKTOP=on' 'hub_policy_vars() { echo X; }; HUB_BROWSER_DESKTOP=on' 'unset() { :; }; HUB_BROWSER_DESKTOP=on' \
-      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }'; do
+      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }' '/usr/bin/env() { printf on; }' 'BROWSER_DESKTOP_SW=on'; do
     echo "$l" > .local/hub.conf; o="$(bin/browser mcp projects/acme 2>/dev/null)"
     [ -n "$o" ] && grep -q -- --headless <<<"$o" || fail ".local/hub.conf does not set it ($l)"; done
   rm -f .local/hub.conf; conf 'HUB_BROWSER_DESKTOP=on'
