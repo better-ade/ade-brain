@@ -93,3 +93,16 @@ A first word under 4 characters (`secret: sk9`), and a digit-free, unquoted firs
 - Work notes, their sources and `WORK_PATTERNS`.
 - The other BR1a-h2 deferred items (look-alike colons, `API key` with a space, JSON keys, `pwd:`, Basic auth).
 - `_bmad-output/deferred-work.md` entries are not edited; the build plan records that this story settles the R6 entry.
+
+## Verification
+Run by the reviewer (ade-reviewer subagent; the build was a subagent's), 2026-12-06, on commit 3113eae in a clean
+detached worktree. Command: `bash tests/run.sh`. Real tail: `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`,
+`ok e2e_keys.sh`, `ok e2e_share.sh`, then `exit=0 elapsed=2481`; 64 ok, 0 FAIL.
+- AC 1 `h3_lone_word_refused`: 10 inputs refused with "credential" as rule, words, why, apply and profile fact (count asserted).
+- AC 2 `h3_accepted_cost`: `Secret: rotate`, `Tokens: none`, `Use the token: always`, `Tokenizer: rotate`, `Passwordless: enabled` refused as a rule.
+- AC 3 `h3_still_stored`: 7 facts stored in `profile.md` (count asserted).
+- AC 4 `h3_suites`: h2 tests (with the new pin), `h_credentials`, `h_still_passes`, `h_suites` pass.
+- Scope: 4 files (`bin/learncheck.py`, `tests/test_learncheck.sh`, `.ade/context/learn.md`, this story).
+- Adversarial check (python3 -I): `"password: aaaa" + " ~"*2000 + "x"` 0.000 s; `"password: " + "a"*5000 + " -"*2000 + "b"`
+  0.001 s; 40 000-character and 20 000-space variants under 0.005 s. No catastrophic backtracking.
+- Findings: none blocking. Done.
