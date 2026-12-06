@@ -102,3 +102,37 @@ run with `python3 -I`), `templates/choose.html` (the page shell: CSS and the sma
   there).
 - Sending the HTML page or a screenshot of it over Telegram.
 - Recording the pick anywhere: the reply is an ordinary message.
+
+## Verification
+Reviewer, 2026-12-06, commit fdbbc38, command `bash tests/run.sh` (docs/architecture.md), run in the worktree:
+
+```
+ok    test_choose.sh
+ok    test_root.sh
+ok    e2e_adopt.sh
+ok    e2e_keys_link.sh
+ok    e2e_keys.sh
+ok    e2e_share.sh
+exit=0        (63 ok, 0 FAIL)
+```
+`/bin/bash` 3.2.57: `bash tests/test_choose.sh` prints `ok`. Mutations on a scratch copy all fail the named check:
+no escaping (choose_escape), secret check off (choose_chat), a URL in the CSP (choose_page), reply sort removed and
+pick-one replace removed (choose_reply), reduced-motion block removed (choose_theme).
+
+Review (medium, quick): PASS. All 10 criteria map to a named check that asserts them. Diff stays inside the story; the
+contract file `.ade/context/choose.md` (DoD 4) and the story file are fair. The page has one inline style and one inline
+script (the CSP allows both), no handlers, no network call, a 640 px and a 980 px breakpoint. Judgment calls: (a) code:false
+and (b) 13-option cap follow the story's "only for an option with no code" and "at most 15 lines"; (c) reading every
+value matches "if the text looks like it holds a secret" and errs safe.
+Findings (not blocking):
+- bin/choose:26 fails open: if `events.py secret` crashes (Python traceback, exit 1) it reads as "no secret" and the
+  message is sent. Exit 1 is both "clean" and "error".
+- bin/events.py:525 `if not ST: return 1` makes `secret` say "no secret" when ST is unset. bin/choose always passes
+  `ST="$(state_dir)"`, which is never empty, so it is not reachable here.
+
+Re-gate 2026-12-06 on dfd9a23 (reviewer): PASS. Finding 1 fixed: bin/choose reads the decoded text first (a failure
+refuses) and sends only when `events.py secret` exits 1 with nothing on stderr; exit 0 or any crash refuses with exit 2.
+choose_chat replaces bin/events.py with a crash and asserts exit 2 and bin/chat never called. Mutation on a scratch copy
+(bin/choose change reverted): `FAIL: a broken secret check: got [0] want [2]`. `bash tests/run.sh` in the worktree:
+63 `ok` lines (incl. `ok    test_choose.sh`), 0 other lines, last lines `ok    e2e_keys_link.sh`, `ok    e2e_keys.sh`,
+`ok    e2e_share.sh`; exit code 0. Finding 2 (events.py:525, ST unset) is unreachable from bin/choose and stays unchanged.
