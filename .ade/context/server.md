@@ -38,9 +38,11 @@ elsewhere); never as root (exit 2); needs `sudo` (`sudo -v`, exit 2 without).
    runs `claude install <v>`; node's tarball (`nodejs.org/dist/v<v>/node-v<v>-linux-<arch>.tar.gz`, story V7) is
    unpacked in the temp folder, its `bin/npx` there and its `bin/node --version` `v<v>`, then swapped into
    `~/.local/node` (as ade's A53: the new folder goes beside it as `node.ade-new`, an existing one is moved aside to
-   `node.ade-old` and removed only once the new one is in place; a failed step leaves the old one as it was). node is
-   present when a node 20 or newer with npx is on PATH, `~/.local/node/bin` first (`hub_node_path`, `hub_node_ok` in
-   `bin/lib.sh`; the pinned Playwright MCP needs node 20); an older one counts as missing, and a distribution's
+   `node.ade-old` and removed only once the new one is in place; a failed step leaves the old one as it was).
+   `node`, `npx` and `npm` are linked into `~/.local/bin` (as bun is) so that a login shell finds them;
+   one already there is left alone. node is present when a node 20 or newer with npx is on PATH, `~/.local/node/bin`
+   first (`hub_node_path`, `hub_node_ok` in `bin/lib.sh`; the pinned Playwright MCP needs node 20); an older one
+   counts as missing, and a distribution's
    node already installed is never removed. node's version is ade's `NODE_VERSION` and ade-computer's
    `image/versions.env`; its sha256s are ade's `NODE_SHA256_LINUX_*`. A version change changes all three.
    Then Playwright's Chromium with its system libraries, when missing, with `~/.local/node/bin` first on PATH:
