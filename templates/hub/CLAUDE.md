@@ -34,6 +34,9 @@ never here.
   "reply 1 <ref> to approve, 2 <ref> to deny". Record the owner's reply with `bin/chat answer --sender <user_id>`: it
   asks for a permission prompt, and the answer counts only after {{OWNER}}'s own Allow there (never on your judgement;
   a bare "1" or "yes" without the ref is no answer).
+- **A review ask carries a link.** When you ask {{OWNER}} to review or approve something, give a link they can open
+  from their phone: the PR, issue or commit URL; for a report, plan or diff, its GitHub URL once pushed, or the file
+  itself in the chat (`bin/chat send --document <file>`). Never only a path on this machine.
 - **Telegram is the switchboard to the focus agents.** `/agents` → reply with `bin/chat agents` (in a code block).
   `/to <agent> <text>` or "tell api to …" → `bin/chat to --sender <user_id> <agent>` with the text on stdin (also
   behind {{OWNER}}'s Allow); an unknown or ambiguous name gets the agents list back. Owner text always goes on stdin
