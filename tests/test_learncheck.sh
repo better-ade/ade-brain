@@ -317,8 +317,8 @@ h2_colon_prose_passes() {
     out=$(bin/learn profile "$v" 2>&1) || fail "profile fact refused [$v]: $out"
     grep -qF -- "$v" "$U/profile.md" || fail "profile fact not stored [$v]"
   done
-  # stated limits (contract): a short value with a digit, and a digit-free first word, pass the patterns
-  for v in "secret: sk9" "password: hunter" "Password: 16 characters minimum"; do
+  # stated limits (contract): a value under 4 characters, and a digit-free word with more words after it, pass
+  for v in "secret: sk9" "password: Summer 2024!" "Password: 16 characters minimum"; do
     out=$(bin/learn profile "$v" 2>&1) || fail "stated limit refused [$v]: $out"; done
   echo ok
 }
@@ -385,8 +385,67 @@ h_suites() {
   echo ok
 }
 
+# Story BR1a-h3: after the colon, a first word of 4+ characters that ends the text counts as the value too, quoted or
+# not, digit or not. A digit-free word with more words after it, and a word under 4 characters, still pass.
+h3_lone_word_refused() {
+  fresh
+  n=0
+  while IFS= read -r v; do [ -n "$v" ] || continue; n=$((n + 1))
+    v="$(u "$v")"
+    refused "credential" "rule [$v]" bin/learn feedback --scope hub --rule "$v" --words w --why w --apply a
+    refused "credential" "words [$v]" bin/learn feedback --scope hub --rule "Keep keys out of the repo" --words "$v" --why w --apply a
+    refused "credential" "why [$v]" bin/learn feedback --scope hub --rule "Keep keys out of the repo" --words w --why "$v" --apply a
+    refused "credential" "apply [$v]" bin/learn feedback --scope hub --rule "Keep keys out of the repo" --words w --why w --apply "$v"
+    refused "credential" "profile [$v]" bin/learn profile "$v"
+  done <<'EOF'
+password: letmein
+token: zXcVbNmAsDfGhJkLqWeRtYuIoP
+Password:  letmein.
+password: letmein ~
+token: zXcVbNmAsDfGh -
+password: letmein \u02dc ~
+password: abcd
+password\uff1a letmein
+password :\u2014 letmein
+Secret: -abc
+EOF
+  assert_eq "$n" 10 "all 10 inputs were checked"
+  echo ok
+}
+
+# AC 2: the cost the owner accepted (2026-12-05), pinned so a later change has to say so: honest one-word values after
+# a credential word and a colon are refused as a rule too, and so is any word that starts with a credential word (owner,
+# 2026-12-06: "Keep, name the cost")
+h3_accepted_cost() {
+  fresh
+  for v in "Secret: rotate" "Tokens: none" "Use the token: always" "Tokenizer: rotate" "Passwordless: enabled"; do
+    refused "credential" "rule [$v]" bin/learn feedback --scope hub --rule "$v" --words w --why w --apply a; done
+  echo ok
+}
+
+h3_still_stored() {
+  fresh
+  n=0
+  for v in "${COLON_PROSE[@]}" "secret: sk9" "password: Summer 2024!" "Password: 16 characters minimum" \
+    "password: abc" "password: letmein please"; do n=$((n + 1))
+    out=$(bin/learn profile "$v" 2>&1) || fail "profile fact refused [$v]: $out"
+    grep -qF -- "$v" "$U/profile.md" || fail "profile fact not stored [$v]"
+  done
+  assert_eq "$n" 7 "all 7 facts were checked"
+  echo ok
+}
+
+# AC 4: BR1a-h2's tests (with this story's pin), the earlier credential and honest-wording checks, and L1's and
+# BR1a-i's suites (h_suites: tests/run.sh runs them; H_SUITES_RUN=1 runs them here too)
+h3_suites() {
+  for t in h2_colon_prose_passes h2_colon_values_refused h2_work_notes_strict h_credentials h_still_passes h_suites; do
+    ( "$t" ) >/dev/null || fail "$t"; done
+  echo ok
+}
+
 for t in h_fold h_invisible h_tripwire_stems h_links h_credentials h_personal h_still_passes h_existing_not_loaded h_long_line h_suites \
-  h2_colon_prose_passes h2_colon_values_refused h2_work_notes_strict h2_suites; do
+  h2_colon_prose_passes h2_colon_values_refused h2_work_notes_strict h2_suites \
+  h3_lone_word_refused h3_accepted_cost h3_still_stored h3_suites; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok
