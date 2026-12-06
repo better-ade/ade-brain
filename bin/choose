@@ -1,0 +1,41 @@
+#!/bin/bash
+# bin/choose: a brainstorm's options as one ADE page to pick from, or one numbered chat message (story PK1; contract
+# .ade/context/choose.md). The options come as a JSON file; bin/choose.py checks it and renders it.
+#   bin/choose [--no-open] <file>   one self-contained page at .local/choices/<date>-<slug>.html (gitignored), its path
+#       printed, and opened where there is a desktop (a Mac, or Linux with DISPLAY or WAYLAND_DISPLAY). --no-open only
+#       prints the path. The person picks, adds a note, and pastes back the one line Copy reply gives.
+#   bin/choose --chat <file>        the same options as one message of at most 15 lines, with bin/chat say: the
+#       question, one line per option, and the reply line. No HTML, no source. A file that looks like it holds a
+#       secret (events.py secret, as bin/chat ask checks) is refused and nothing is sent.
+# Exit 2: the file is refused (one line naming the problem; nothing written or sent). Exit 1: bin/chat say did not send.
+. "$(dirname "$0")/lib.sh"; H="$(hub_root)"; D="$(dirname "$0")"
+usage() { echo "usage: bin/choose [--no-open] <file> | --chat <file>" >&2; exit 2; }
+py() { python3 -I "$D/choose.py" "$@"; }
+mode=page; open=1
+case "${1:-}" in
+  --chat) mode=chat; shift ;;
+  --no-open) open=0; shift ;;
+esac
+[ $# -eq 1 ] && [ -n "$1" ] || usage
+case "$1" in -*) usage ;; esac
+f="$1"
+
+if [ "$mode" = chat ]; then
+  msg="$(py chat "$f")" || exit $?
+  # every text in the file, as written and as decoded, through the hub's secret patterns: exit 0 = looks like one
+  { cat "$f"; echo; py text "$f"; } | H="$H" ST="$(state_dir)" python3 -I "$D/events.py" secret; rc=$?
+  [ "$rc" = 1 ] || { echo "choose: refused: the file looks like it holds a secret; nothing sent" >&2; exit 2; }
+  "$H/bin/chat" say "$msg"; rc=$?
+  [ "$rc" = 0 ] || { echo "choose: bin/chat say did not send it (exit $rc); bin/chat status" >&2; exit 1; }
+  echo "choose: sent to the chat"; exit 0
+fi
+
+page="$(py page "$f" "$H/templates/choose.html" "$H/.local/choices")" || exit $?
+echo "$page"
+[ "$open" = 1 ] || exit 0
+if [ "$(platform)" = macos ]; then
+  command -v open >/dev/null 2>&1 && open "$page" </dev/null >/dev/null 2>&1
+elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$page" </dev/null >/dev/null 2>&1
+fi
+exit 0
