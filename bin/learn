@@ -8,12 +8,18 @@
 #       folder, another folder's scope is refused and role:<role> means that role in this folder only.
 #   bin/learn profile "<fact>"            one dated line in profile.md
 #       Every capture waits: it loads only once the person confirms it.
-#   bin/learn confirm [<slug>|profile]    the person, at their own terminal (never an agent session): each waiting entry
-#       in full, yes / no (deleted, "rejected <slug>" logged) / later. Confirmations live in $(state_dir)/learn/.
-#   bin/learn list | show <slug|profile>  the person's own entries
+#   bin/learn work "<note>" --source <commit:[<repo>@]<sha> | <path>:<line>> [--scope hub|<folder>]   (story BR1a-i)
+#       what the work taught, recorded by the agent with a checked source: memory/users/<user>/work/<YYYYMMDD>-<8 hex>.md,
+#       pending until the person confirms it. Never indexed or loaded yet. Outside the hub with no AGENT_FOLDER: exit 2.
+#   bin/learn confirm [<slug>|profile|work:<slug>]   the person, at their own terminal (never an agent session): each
+#       waiting entry in full, yes / no (deleted, "rejected <slug>" logged) / later. Confirmations live in
+#       $(state_dir)/learn/.
+#   bin/learn list | show <slug|profile|work:<slug>>  the person's own entries (a work note's text: outside an agent
+#       session only)
 #   bin/learn edit <slug|profile>         $EDITOR on a copy, the person's terminal only; saved only when it passes the
 #       same checks, then it waits for confirmation again
-#   bin/learn forget <slug>               the slug typed back at the person's terminal; logs "forgot <slug>"
+#   bin/learn forget <slug|work:<slug>>   the slug typed back at the person's terminal; logs "forgot <slug>"
+#       (a work note is never edited: forget it and record it again)
 #   bin/learn context [folder]            the session-start block (bin/context prints it): confirmed profile facts and
 #       rules for this folder and role (AGENT_ROLE), most repeated first, at most HUB_LEARN_LINES lines (default 30), and
 #       how many wait for confirmation; the hub root: hub only
@@ -24,22 +30,30 @@
 # (rule, why, apply, fact) markup, a link, a # line or wording that grants an approval or switches off asking.
 # Exit: 0 done, 1 refused / not found / not confirmed, 2 usage.
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
-USAGE="usage: bin/learn feedback [--scope S] --rule R --words W --why Y --apply A | profile <fact> | confirm [slug] | list | show <slug> | edit <slug> | forget <slug> | context [folder] | pending | recent"
+USAGE="usage: bin/learn feedback [--scope S] --rule R --words W --why Y --apply A | profile <fact> | work <note> --source <src> [--scope S] | confirm [slug] | list | show <slug> | edit <slug> | forget <slug> | context [folder] | pending | recent"
 # this session's folder: AGENT_FOLDER (bin/work, bin/agent), else the hub folder the command runs in
 here="${AGENT_FOLDER:-}"
 if [ -z "$here" ]; then case "$PWD/" in "$H"/projects/?*/*|"$H"/ops/?*/*) here="$(printf '%s' "${PWD#"$H"/}" | cut -d/ -f1-2)" ;; esac; fi
+# outside the hub (the real cwd not under the hub's real path) with no AGENT_FOLDER: `work` refuses (exit 2)
+outside=0
+if [ -z "${AGENT_FOLDER:-}" ]; then hp="$(cd "$H" && pwd -P)"; case "$(pwd -P)/" in "$hp"/*) ;; *) outside=1 ;; esac; fi
+# the folders' code checkouts ("<folder>\t<checkout>" lines), only for the commands that check a work note's source
+repos=""
+case "${1:-}" in work|list|show|confirm)
+  repos="$(folders | while IFS= read -r f; do repos_of "$f" | while IFS= read -r r; do printf '%s\t%s\n' "$f" "$r"; done; done)" ;; esac
 learn_py() { LEARN_HUB="$H" LEARN_USER="$(hub_user)" LEARN_HERE="$here" LEARN_ROLE="${AGENT_ROLE:-}" LEARN_FOLDERS="$(folders)" \
   LEARN_STATE="$(state_dir)" LEARN_LINES="${HUB_LEARN_LINES:-30}" LEARN_SESSION_VARS="$(agent_session_vars)" \
-  python3 -I "$(dirname "$0")/learn.py" "$@"; }
+  LEARN_REPOS="$repos" LEARN_OUTSIDE="$outside" python3 -I "$(dirname "$0")/learn.py" "$@"; }
 tty_ok() { [ -t 0 ] && [ -t 1 ] && { : </dev/tty; } 2>/dev/null; }
 # the person's own commands: an interactive terminal, and no agent session around it
 person() { if in_agent_session; then echo "learn: refused: $1 is the person's own, at their own terminal, never from an agent session" >&2; exit 1; fi
   tty_ok || { echo "learn: refused: $1 needs the person at an interactive terminal; nothing changed" >&2; exit 1; }; }
 case "${1:-}" in
-  feedback|profile|list|show|context|pending|recent) learn_py "$@"; exit $? ;;
+  feedback|profile|work|list|show|context|pending|recent) learn_py "$@"; exit $? ;;
   confirm) person confirm; learn_py "$@"; exit $? ;;
   edit)
     [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }
+    case "$2" in work:*) echo "learn: a work note is not edited: forget it and record it again" >&2; exit 2 ;; esac
     f="$(learn_py path "$2")" || exit $?
     person edit
     ed="${VISUAL:-${EDITOR:-vi}}"; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; cp "$f" "$T/$2.md" || exit 1
