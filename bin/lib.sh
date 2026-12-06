@@ -902,6 +902,12 @@ browser_profile_on() { local v; v="$(browser_profile_var "$1")"; [ "${!v:-}" = 1
 browser_profile_path() { echo "$(browser_root)/$(browser_profile_key "$1")"; }
 # browser_mcp_pkg: the one pinned Playwright MCP: bin/browser run execs it, bin/server installs its own Playwright's Chromium
 browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
+# hub_node_path: on Linux, ~/.local/node/bin first when its node is there (the node ade and bin/server install, V7)
+hub_node_path() { [ "$(platform)" = linux ] && [ -x "$HOME/.local/node/bin/node" ] || return 0
+  case "$PATH" in "$HOME/.local/node/bin:"*) ;; *) PATH="$HOME/.local/node/bin:$PATH"; export PATH; hash -r ;; esac; }
+# hub_node_ok: node 20 or newer, with npx (the pinned Playwright needs 20)
+hub_node_ok() { local v; command -v npx >/dev/null 2>&1 || return 1
+  v="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null </dev/null)"; [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 20 ]; }
 # browser_profile_dir <folder>: the profile folder, made 0700; refused (exit 1) when it, or the root, is a link or not
 # a 0700 folder of this user's
 browser_profile_dir() {

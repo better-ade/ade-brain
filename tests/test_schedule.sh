@@ -29,4 +29,13 @@ echo "$out" | grep -q "removed ai.agent-hub.hub.sync" || fail "auto sync off: re
 [ -f "$L/ai.agent-hub.hub.briefing.plist" ] || fail "auto sync off: briefing plist missing"
 [ -f "$L/ai.agent-hub.hub.monitor.plist" ] || fail "auto sync off: monitor plist missing"
 rm -f hub.conf
+# story V7 AC7: on Linux, every unit's PATH starts with ~/.local/node/bin (the hub's node, 20 or newer); a dry install
+# into a temp unit folder under a temp HOME, so no real unit is written and no systemctl runs
+schedule_path_node() { local u h f n=0; u="$(mktemp -d)"; h="$(mktemp -d)"; echo HUB_CHAT=telegram > hub.conf
+  HOME="$h" AGENT_PLATFORM=linux AGENT_SYSTEMD_USER_DIR="$u" SCHEDULE_DRY=1 bin/schedule install > /dev/null || fail "schedule install on Linux"
+  for f in "$u"/*.service; do [ -f "$f" ] || continue; n=$((n + 1))
+    grep -q "^Environment=\"PATH=$h/.local/node/bin:$h/.bun/bin:" "$f" || fail "$(basename "$f"): PATH starts with ~/.local/node/bin: $(grep PATH "$f")"; done
+  assert_eq "$n" 4 "the briefing, monitor, sync and chat units: $(ls "$u")"
+  rm -f hub.conf; rm -rf "$u" "$h"; }
+schedule_path_node
 echo ok

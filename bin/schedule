@@ -57,7 +57,7 @@ service() {
   printf '[Unit]\nDescription=ADE hub %s: %s\n\n[Service]\n' "$(hub_name)" "$1"
   if [ "$1" = chat ]; then printf 'Type=simple\nRestart=always\nRestartSec=30\nEnvironment="TERM=xterm-256color"\n'; else printf 'Type=oneshot\n'; fi
   printf 'WorkingDirectory=%s\nEnvironment=%s\nExecStart=/bin/bash %s\nStandardOutput=append:%s\nStandardError=append:%s\n' \
-    "$(systemd_escape "$H")" "$(dq "PATH=$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin")" "$cmd" \
+    "$(systemd_escape "$H")" "$(dq "PATH=$HOME/.local/node/bin:$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin")" "$cmd" \
     "$(systemd_escape "$LOGS/$1.log")" "$(systemd_escape "$LOGS/$1.log")"
   [ "$1" != chat ] || printf '\n[Install]\nWantedBy=default.target\n'
 }
