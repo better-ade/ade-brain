@@ -818,7 +818,13 @@ secret_forget() {
 secret_names() {
   local d
   case "$(secret_store)" in
-    keychain) security dump-keychain 2>/dev/null | awk -v s="$(keychain_service)" '/"svce"<blob>=/{x=($0 ~ "\"" s "\"")} x && /"acct"<blob>=/{gsub(/.*="|"$/,""); print; x=0}' | sort -u ;;
+    # one item per "keychain:" record; its "acct" comes before its "svce", so read the item whole; exact service match
+    keychain) security dump-keychain 2>/dev/null | awk -v s="$(keychain_service)" '
+      function out() { if (g && m && a != "") print a; a = ""; m = 0; g = 0 }
+      /^keychain: /{ out() } /^class: "genp"/{ g = 1 }
+      /^ *"acct"<blob>="/{ a = $0; sub(/^ *"acct"<blob>="/, "", a); sub(/"$/, "", a) }
+      /^ *"svce"<blob>="/{ v = $0; sub(/^ *"svce"<blob>="/, "", v); sub(/"$/, "", v); m = (v == s) }
+      END { out() }' | sort -u ;;
     pass) d="$(pass_dir)/ade/$(keychain_service)"; [ -d "$d" ] && for f in "$d"/*.gpg; do [ -f "$f" ] && basename "$f" .gpg; done | sort ;;
     file) d="$(secret_file_root)/$(keychain_service)"; [ -d "$d" ] && for f in "$d"/*; do [ -f "$f" ] && basename "$f"; done | grep -v '\.tmp\.[0-9]*$' | sort ;;
   esac

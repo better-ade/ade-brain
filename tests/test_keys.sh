@@ -192,14 +192,38 @@ other_key_scan_unsure() {
   bin/secret --has fishaudio && fail "a name the scan could not check was stored"
   rm -rf "$P"; return 0
 }
-# glm and muse are no tools (story SP2); since story K4 they are valid names for a key of your own, so set takes them
+# review F2: the Keychain's list reads each dump-keychain item whole (Apple's order: an item's "acct" before its "svce");
+# another app's item and an internet password are never this hub's keys
+other_key_keychain_listed() {
+  local out D="$REPO/tests/fixtures/keychain-dump.txt"
+  out="$(SECURITY_DUMP="$D" AGENT_KEYCHAIN_SERVICE=hub bin/keys)" || fail "list [$out]"
+  echo "$out" | grep -qxE 'fishaudio +stored +fishaudio' || fail "lists the hub's fishaudio from the Keychain [$out]"
+  echo "$out" | grep -qE '^(alice|bob-work) ' && fail "lists another app's account or an internet password [$out]"
+  assert_eq "$(SECURITY_DUMP="$D" AGENT_KEYCHAIN_SERVICE=hub bin/secret --list | tr '\n' ' ')" "fishaudio kimi-api-key " \
+    "bin/secret --list names this hub's items only"
+  return 0
+}
+# review F4: the name rule spells out a-z, so a UTF-8 locale (glibc's [a-z] takes é) cannot widen it
+other_key_name_ascii() {
+  locale -a 2>/dev/null | grep -qixE 'en_US\.utf-?8' || { echo "skip other_key_name_ascii: no en_US.UTF-8 locale"; return 0; }
+  local n="fish""é"; cp "$STORE" "$STORE.k4a"
+  printf 'x-k4a\n' | LC_ALL=en_US.UTF-8 bin/keys set "$n" >o 2>e; assert_eq "$?" 2 "a name with é is refused under en_US.UTF-8"
+  grep -qF -- "$n" o e && fail "the refusal repeated the name [$(cat e)]"
+  cmp -s "$STORE" "$STORE.k4a" || fail "a refused name changed the store"
+  rm -f "$STORE.k4a"; return 0
+}
+# glm and muse are no tools (story SP2); ade-cli still reads "<name> stored" as their provider key, so neither is a name
+# for a key of your own (story K4, review F1 (a))
 glm_muse_gone() {
   local t out; out=$(bin/keys)
-  for t in glm muse; do echo "$out" | grep -qE "^$t " && fail "bin/keys lists $t [$out]"; done
+  for t in glm muse; do echo "$out" | grep -qE "^$t " && fail "bin/keys lists $t [$out]"
+    printf 'x\n' | bin/keys set "$t" >/dev/null 2>&1; assert_eq "$?" 2 "bin/keys set $t is refused"
+    bin/secret --has "$t" && fail "bin/keys set $t stored it"; done
   . bin/lib.sh; key_secret glm >/dev/null && fail "glm has a key name"; key_secret muse >/dev/null && fail "muse has a key name"
   case " $(key_tools) " in *" glm "*|*" muse "*) fail "glm or muse is a key tool [$(key_tools)]" ;; esac
   return 0
 }
 readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys
-other_key_set; other_key_listed; other_key_forget; other_key_name_refused; other_key_scan_unsure; glm_muse_gone
+other_key_set; other_key_listed; other_key_forget; other_key_name_refused; other_key_scan_unsure
+other_key_keychain_listed; other_key_name_ascii; glm_muse_gone
 echo ok

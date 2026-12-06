@@ -40,13 +40,15 @@ The hub side of ade-cli's `.ade/context/hub-interface.md` (`ade setup`, A5; `ade
   environment cannot set it); otherwise the Claude login, no settings file and no Keychain call.
   `bin/work`, `bin/chat start` and `ade claude` always use the Claude login.
 - A key of your own (story K4): `bin/keys set <name>` and `bin/keys forget <name>` take a name that is not a tool when
-  it is 2 to 24 characters, `a-z`, `0-9` and `-`, a letter first, at most 4 digits, neither a tool nor a tool's secret
-  name (`key_secret`), and `bin/paste-guard --scan` exits 0 on it (a key shape, or a scan that cannot tell, refuses).
+  it is 2 to 24 characters, `a-z`, `0-9` and `-` (spelled out, so no locale widens it), a letter first, at most 4
+  digits, neither a tool, a name ade-cli still reads as a provider's key (below), nor a tool's secret name
+  (`key_secret`), and `bin/paste-guard --scan` exits 0 on it (a key shape, or a scan that cannot tell, refuses).
   The key is stored under that name and read with `bin/secret <name>`; `set`'s line adds
   `A script reads it at run time: $(bin/secret <name>)`. Any other name exits 2 and is never repeated.
 - After the tools, the list prints each stored name that passes the same rule (never a tool secret, an `ssh.<name>` or
   a key-shaped name) as `<name>   stored   <name>` and `  your own key: bin/secret <name> reads it`; no such line
-  starts with a tool's name, so `^<tool> +stored` matches tools only.
+  starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `glm` and `muse`: ade-cli
+  reads `<name> stored` as a provider's key (`KEYS_ASKED`, `KEY_PROVIDERS`) and still holds those two.
 
 ## `bin/chat logs [-n N]` and `bin/chat test [channel]`
 - `logs`: the last N lines (1 to 10000, default 50; else exit 2) of `<state dir>/logs/chat.log` through `redact`;

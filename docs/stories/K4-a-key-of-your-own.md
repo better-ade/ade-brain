@@ -60,7 +60,9 @@ refuses). The refusal never repeats the name: it may be the key itself.
 +    for n in $(other_names); do printf '%-10s %-8s %s\n' "$n" stored "$n"; echo "  your own key: bin/secret $n reads it"; done ;;
 ```
 `other_names`: `secret_names` that pass `other_name_ok` (so no tool secret, no `ssh.<name>`, nothing key-shaped).
-`ade keys` matches `^<tool> +stored` for the tools it asks about, so these lines change nothing there.
+~~`ade keys` matches `^<tool> +stored` for the tools it asks about, so these lines change nothing there.~~ Wrong (review
+F1): ade-cli reads `<name> stored` as a provider's key (`ade:1450`, `ade:1552`) and still asks for `glm` and `muse`. So
+those two names are refused for a key of your own (section 4, amended).
 
 ### 3. Usage and docs
 - `bin/keys` USAGE: `set <tool|name>`, `forget <tool|name>`.
@@ -68,8 +70,9 @@ refuses). The refusal never repeats the name: it may be the key itself.
 - `.ade/context/hub-interface.md`, "`bin/keys`": the name rule and the list line (a shared contract).
 
 ### 4. One existing check changes
-`tests/test_keys.sh:139-145` (`glm_muse_gone`) asserts `bin/keys set glm` exits 2. `glm` and `muse` are now valid
-names for a key of your own, so the check keeps "no tool line, no `key_secret`" and drops the exit-2 assertion.
+`tests/test_keys.sh:139-145` (`glm_muse_gone`) asserts `bin/keys set glm` exits 2. **Amended (review F1, owner
+2026-12-06: "k4 a"):** `glm` and `muse` stay refused, because ade-cli still reads them as provider keys. The check keeps
+"no tool line, no `key_secret`" and keeps the exit-2 assertion, now from the name rule.
 `tests/test_keys.sh:28` (a key typed as the tool is refused, exit 2, never repeated) stays as it is.
 
 ## Acceptance criteria (`tests/test_keys.sh`)
@@ -82,7 +85,19 @@ names for a key of your own, so the check keeps "no tool line, no `key_secret`" 
    `ssh.web`, `kimi-api-key` and a key shape (`sk-ant-...`) each exit 2, store nothing, and are not repeated in the
    output.
 5. **other_key_scan_unsure**: when `bin/paste-guard --scan` cannot tell (no usable python3), the name is refused.
-6. **glm_muse_gone** (changed as in 4): still no `glm` or `muse` tool line or key name.
+6. **glm_muse_gone** (as amended in 4): still no `glm` or `muse` tool line or key name, and `bin/keys set glm` and
+   `bin/keys set muse` each exit 2.
+
+## Fix round (review of b15cafb, 2026-12-06; the owner chose F1 (a): "k4 a")
+- **F1 (a):** `other_name_ok` also refuses `glm` and `muse` (`bin/keys:34`). `.ade/context/hub-interface.md` says so.
+- **F2:** `secret_names`' Keychain branch (`bin/lib.sh:821`) reads each `security dump-keychain` item whole: an item's
+  `acct` comes before its `svce`, so the old awk printed the next item's account. A test feeds a dump in Apple's order
+  through `stub_security` (`SECURITY_DUMP`). This touches `bin/secret --list`, out of scope above, because the list
+  depends on it.
+- **F3:** `.ade/context/providers.md:78-79` names `<tool|name>` and the name rule.
+- **F4:** the name rule spells out a-z and 0-9, so a UTF-8 locale on Linux cannot widen it; a test under `en_US.UTF-8`.
+- **F5:** `.ade/context/paste-guard.md:22` and `bin/paste-guard:11` name `bin/keys` as a `--scan` caller.
+- **F6:** `templates/hub/README.md:43` says `bin/keys set <tool|name>`.
 
 ## Out of scope
 - Wiring `fishaudio` into any tool; this stores and lists it only.

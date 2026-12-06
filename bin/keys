@@ -28,10 +28,11 @@ keychain() { local why; why="$(secret_store_refusal)"; [ -z "$why" ] || { echo "
 is_tool() { local t; for t in $(key_tools); do [ "$1" != "$t" ] || return 0; done; return 1; }
 # other_name_ok <name>: a name for a key of your own (story K4): 2 to 24 characters, a-z, 0-9 and -, a letter first, at
 # most 4 digits; not a tool or a tool's secret name; and bin/paste-guard --scan exits 0 on it (a key shape, 10, or a scan
-# that cannot tell, anything else, refuses)
-other_name_ok() { local re='^[a-z][a-z0-9-]{1,23}$' d t
+# that cannot tell, anything else, refuses). The letters are spelled out: a UTF-8 locale's [a-z] can take é (glibc)
+other_name_ok() { local re='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]{1,23}$' d t
   [[ "$1" =~ $re ]] || return 1; d="${1//[^0-9]/}"; [ "${#d}" -le 4 ] || return 1
-  for t in $(key_tools); do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
+  # nor a name ade reads as an AI tool's key in this list (ade-cli KEYS_ASKED/KEY_PROVIDERS still hold glm and muse)
+  for t in $(key_tools) glm muse; do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
   printf '%s' "$1" | "$H/bin/paste-guard" --scan >/dev/null 2>&1; }
 # key_ref <tool|name>: a tool's secret name, or the name itself for a key of your own. A refused name is not repeated: it
 # may be a key typed in the wrong place
