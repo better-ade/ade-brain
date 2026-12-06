@@ -700,8 +700,17 @@ glm_muse_gone() {
   conf 'HUB_PROVIDERS_ALLOWED="anthropic glm"' 'HUB_OWNED_BY_OWNER=1'
   out=$(dry --provider glm projects/demo 2>&1); assert_eq "$?" "2" "glm is an unknown provider"
   echo "$out" | grep -qF "no provider 'glm' in bin/lib.sh" || fail "glm refusal says there is no such provider: $out"
-  # no GLM or Muse in the code, the hub templates, the docs or the contracts (dated stories, journals and ADRs keep history)
-  hits="$(cd "$REPO" && grep -rliE 'glm|z\.ai|zai-|muse|meta-model' bin templates personas README.md docs/*.md .ade/context/*.md 2>/dev/null)"
+  # no GLM or Muse in the code, the hub templates, the docs or the contracts (dated stories, journals and ADRs keep history).
+  # One exception, story K4 (review F1 (a), owner 2026-12-06): bin/keys refuses glm and muse as names for a key of your
+  # own, because ade-cli still reads "<name> stored" as their provider key. Only these exact lines may name them; any
+  # other line that does, or a change to one of these, fails.
+  cat > "$S/k4.allowed" <<'K4'
+bin/keys:  # nor a name ade reads as an AI tool's key in this list (ade-cli KEYS_ASKED/KEY_PROVIDERS still hold glm and muse)
+bin/keys:  for t in $(key_tools) glm muse; do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
+.ade/context/hub-interface.md:  starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `glm` and `muse`: ade-cli
+K4
+  hits="$(cd "$REPO" && grep -riE 'glm|z\.ai|zai-|muse|meta-model' bin templates personas README.md docs/*.md .ade/context/*.md 2>/dev/null |
+    grep -vxF -f "$S/k4.allowed")"
   [ -z "$hits" ] || fail "GLM or Muse is still named in: $hits"
   # the contract and the README name the four providers
   f="$(awk '/^## Ids/{p=1; next} /^## /{p=0} p' "$REPO/.ade/context/providers.md")"

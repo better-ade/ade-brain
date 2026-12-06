@@ -79,7 +79,8 @@ fmode() { python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0
 in_pty() { if script --version 2>/dev/null | grep -q util-linux; then script -q -e -c "$(printf '%q ' "$@")" /dev/null; else script -q /dev/null "$@"; fi; }
 # plist_ok <file>: a valid property list (plutil where it exists, else Python's plistlib)
 plist_ok() { if command -v plutil >/dev/null; then plutil -lint "$1" >/dev/null; else python3 -c 'import plistlib, sys; plistlib.load(open(sys.argv[1], "rb"))' "$1"; fi; }
-# a fake macOS `security`: a name=value file ($STORE), every argv logged ($STORE.argv); -i reads commands from stdin
+# a fake macOS `security`: a name=value file ($STORE), every argv logged ($STORE.argv); -i reads commands from stdin;
+# dump-keychain prints the file SECURITY_DUMP names (nothing when unset)
 stub_security() {
   local d; d="$(mktemp -d)"; export STORE="$d/store"; : > "$STORE"
   cat > "$d/security" <<'STUB'
@@ -97,6 +98,7 @@ case "$op" in
   add-generic-password) [ "${SECURITY_FAIL:-}" != 1 ] || exit 1; grep -v "^$acct=" "$STORE" > "$STORE.t"; mv "$STORE.t" "$STORE"; echo "$acct=$val" >> "$STORE";;
   find-generic-password) l=$(grep "^$acct=" "$STORE") || exit 44; [ "$w" = 1 ] && echo "${l#*=}"; exit 0;;
   delete-generic-password) grep -q "^$acct=" "$STORE" || exit 44; grep -v "^$acct=" "$STORE" > "$STORE.t"; mv "$STORE.t" "$STORE";;
+  dump-keychain) [ -z "${SECURITY_DUMP:-}" ] || cat "$SECURITY_DUMP";;
 esac
 STUB
   chmod +x "$d/security"; export PATH="$d:$PATH"
