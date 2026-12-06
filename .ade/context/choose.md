@@ -19,7 +19,8 @@
 - **The chat message:** the question, `<id>. <title>[ (recommended)][: <verdict>]` per option in page order, then
   `Reply with a letter, and a note if you like.` (`pick: many`: "one or more letters"). At most 15 lines, so `--chat`
   refuses more than 13 options. Refused, nothing sent, when any text in the file, as written or decoded, matches
-  `events.py secret`, including source the message never holds.
+  `events.py secret`, including source the message never holds. Also refused when that check does not answer
+  cleanly (exit 1 with nothing on stderr): a crash never reads as "no secret".
 - **The page:** self-contained (`templates/choose.html`): CSP `default-src 'none'; style-src 'unsafe-inline';
   script-src 'unsafe-inline'`, no URL, every JSON value as escaped HTML text, none inside the script. The reply
   builder (`reply`, `choose`) sits between `/* reply builder */` markers (tests/test_choose.sh runs it under node).

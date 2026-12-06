@@ -241,6 +241,10 @@ PY
   grep -qi "secret" "$W/err" || fail "the refusal says why: $(cat "$W/err")"; assert_eq "$(chats)" 0 "a secret: bin/chat never called"
   reset; opts "$W/s2.json" "d['options'][0]['source'][0]['diff'] = '+$v'"; run --chat "$W/s2.json"; assert_eq "$RC" 2 "a secret in a diff"
   assert_eq "$(chats)" 0 "a secret in a diff: bin/chat never called"
+  # the secret check itself breaks (Python exits 1 on a crash, as it does for "no secret"): refused, nothing sent
+  cp bin/events.py "$W/events.py.keep"; printf 'raise RuntimeError("broken")\n' > bin/events.py
+  reset; opts "$W/k.json" "pass"; run --chat "$W/k.json"; cp "$W/events.py.keep" bin/events.py
+  assert_eq "$RC" 2 "a broken secret check"; assert_eq "$(chats)" 0 "a broken secret check: bin/chat never called"
   # one message of at most 15 lines: 14 options do not fit, and nothing is sent
   reset; opts "$W/14.json" '
 import copy

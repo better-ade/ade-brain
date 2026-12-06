@@ -22,9 +22,12 @@ f="$1"
 
 if [ "$mode" = chat ]; then
   msg="$(py chat "$f")" || exit $?
-  # every text in the file, as written and as decoded, through the hub's secret patterns: exit 0 = looks like one
-  { cat "$f"; echo; py text "$f"; } | H="$H" ST="$(state_dir)" python3 -I "$D/events.py" secret; rc=$?
-  [ "$rc" = 1 ] || { echo "choose: refused: the file looks like it holds a secret; nothing sent" >&2; exit 2; }
+  txt="$(py text "$f")" || { echo "choose: refused: could not read the file's text; nothing sent" >&2; exit 2; }
+  # every text in the file, as written and as decoded, through the hub's secret patterns: exit 0 = looks like one,
+  # exit 1 with nothing on stderr = clean. Anything else (a crash also exits 1, with a traceback) is refused.
+  err="$({ cat "$f"; echo; printf '%s\n' "$txt"; } | H="$H" ST="$(state_dir)" python3 -I "$D/events.py" secret 2>&1 >/dev/null)"; rc=$?
+  [ "$rc" = 0 ] && { echo "choose: refused: the file looks like it holds a secret; nothing sent" >&2; exit 2; }
+  [ "$rc" = 1 ] && [ -z "$err" ] || { echo "choose: refused: the secret check failed (exit $rc); nothing sent" >&2; exit 2; }
   "$H/bin/chat" say "$msg"; rc=$?
   [ "$rc" = 0 ] || { echo "choose: bin/chat say did not send it (exit $rc); bin/chat status" >&2; exit 1; }
   echo "choose: sent to the chat"; exit 0
