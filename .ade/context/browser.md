@@ -11,7 +11,8 @@ each folder's MCP server and says where its browser state and files live. `ade b
   settings set `"enabledMcpjsonServers": ["playwright"]`. The plugin's skill uses this server when the folder has it
   (tools `mcp__playwright__*`), and its own `plugin:browser:playwright` server only elsewhere.
 - `bin/browser run <folder>` execs `npx -y @playwright/mcp@0.0.84` (`browser_mcp_pkg` in `bin/lib.sh`, the one pin)
-  with that folder's arguments. `bin/server install` installs Chromium with that same package's Playwright:
+  with that folder's arguments, on Linux with `~/.local/node/bin` first (`hub_node_path`; the pin needs node 20, V7).
+  `bin/server install` installs Chromium with that same package's Playwright:
   `npx -y @playwright/mcp@0.0.84 install-browser --with-deps chromium` (system libraries via sudo).
 
 ## `bin/browser`

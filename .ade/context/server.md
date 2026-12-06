@@ -22,27 +22,36 @@ elsewhere); never as root (exit 2); needs `sudo` (`sudo -v`, exit 2 without).
    `--accept-risk` takes those row names only (exit 2 otherwise). The rows are checked, never changed.
 2. **Packages**: `server_packages` (apt, the distribution's versions): ade's tool set `git python3 tmux gh age` (age:
    `bin/keys share` and `receive`, story I4), then
-   `curl ca-certificates nodejs npm ufw unattended-upgrades xvfb x11vnc novnc websockify` (the last four for the browser
+   `curl ca-certificates ufw unattended-upgrades xvfb x11vnc novnc websockify` (the last four for the browser
    sign-in view, V3); `server_extras` for ade's file viewer: `bat glow
    poppler-utils chafa yazi`, each only where the archive has it (`apt-cache show`; otherwise `<pkg>: not packaged for this
    system; skipped`); `server_docker` (`docker.io docker-compose-v2 docker-buildx`, see Docker below) the same optional
    way. Only the missing ones (`dpkg-query`), in one `sudo apt-get install -y -q --no-install-recommends`.
-   `nodejs` is skipped when `node` is on PATH, `npm` when `npm` is (or when that `node` is not the distribution's).
+   node is not apt's (V7): see Tools.
    Ubuntu names bat's command `batcat`.
 3. **Tools**, only when missing (any version present is left alone), pinned by `server_pin` (gitleaks `8.30.1`, bun
-   `1.3.9`, Claude Code `2.1.330`) and `server_sha` (the sha256 of each release file per arch, x64 and arm64, copied from
-   the project's published checksums for that version). Each file is fetched with
+   `1.3.9`, Claude Code `2.1.330`, node `24.22.3`) and `server_sha` (the sha256 of each release file per arch, x64 and
+   arm64, copied from the project's published checksums for that version). Each file is fetched with
    `curl --proto '=https' --tlsv1.2 -fsSL -o <tmp file>`, its exit checked, its sha256 checked, and only then unpacked
    or run: gitleaks' tarball into `~/.local/bin`; bun's zip (`bun-linux-x64-baseline` or `bun-linux-aarch64`) into
    `~/.bun/bin`, linked from `~/.local/bin`; Claude Code's binary (`downloads.claude.ai/claude-code-releases/<v>/linux-<arch>/claude`)
-   runs `claude install <v>`. Then Playwright's Chromium with its system libraries, when missing:
+   runs `claude install <v>`; node's tarball (`nodejs.org/dist/v<v>/node-v<v>-linux-<arch>.tar.gz`, story V7) is
+   unpacked in the temp folder, its `bin/npx` there and its `bin/node --version` `v<v>`, then swapped into
+   `~/.local/node` (as ade's A53: the new folder goes beside it as `node.ade-new`, an existing one is moved aside to
+   `node.ade-old` and removed only once the new one is in place; a failed step leaves the old one as it was). node is
+   present when a node 20 or newer with npx is on PATH, `~/.local/node/bin` first (`hub_node_path`, `hub_node_ok` in
+   `bin/lib.sh`; the pinned Playwright MCP needs node 20); an older one counts as missing, and a distribution's
+   node already installed is never removed. node's version is ade's `NODE_VERSION` and ade-computer's
+   `image/versions.env`; its sha256s are ade's `NODE_SHA256_LINUX_*`. A version change changes all three.
+   Then Playwright's Chromium with its system libraries, when missing, with `~/.local/node/bin` first on PATH:
    `npx -y @playwright/mcp@0.0.84 install-browser --with-deps chromium` (the MCP's own Playwright, `browser_mcp_pkg`;
    story V3, `.ade/context/browser.md`). Each tool must be found afterwards, or the install exits 1 (never "done"). No piped
    installer script. Another arch exits 1 before anything changes. Tests (AGENT_PLATFORM_TEST=1 only) may replace the
    pins with `AGENT_SERVER_SHA_FILE` (`<tool>-<arch> <sha256>` lines). Then Docker's daemon.json and service (below).
 4. **Hub**: the code folder `${AGENT_CODE_DIR:-~/Project}` (bin/work clones each checkout there on first use) and
    `bin/schedule install` when any job is absent (`bin/schedule status`, which lists only the jobs install would install,
-   so `HUB_AUTO_SYNC=0` reruns change nothing).
+   so `HUB_AUTO_SYNC=0` reruns change nothing). The units' PATH starts with `~/.local/node/bin` (V7); units installed
+   before keep their PATH until the next `bin/schedule install` (`bin/browser run` puts it first itself).
 5. Prints the one manual step: `claude` (the Pro or Max login, over SSH), then `bin/keys set telegram`; with Docker
    (below), the optional group command.
 
