@@ -222,4 +222,36 @@ server_node_old_left() {   # V7c AC5: the old node cannot be removed: the new on
 - contract: .ade/context/server.md, Tools
 
 ## Verification
-(the reviewer records the real output of `bash tests/run.sh` here)
+Reviewer (ade-reviewer subagent), 2026-12-07, on defb359 (branch v7c-node-links over fa8fb6a, worktree clean before and
+after), risk high. The build's review was in the builder's own session, so this pass is the thorough review plus the one
+adversarial pass. No fix round.
+- `bash tests/run.sh`, no other suite running (10:49:09 to 11:26:56 PST): exit=0, 64 ok, 0 FAIL, 2267 s; tail:
+  `ok test_sync.sh`, `ok test_update.sh`, `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`,
+  `ok e2e_share.sh`. test_root.sh, test_server.sh, test_browser.sh: ok. Part of the run overlapped the reviewer's
+  single-function test_server.sh runs on a scratch clone. Load at the end: 4.10 9.40 8.46. No lint is configured (CI
+  runs only the gate). `bash -n` is clean, and shellcheck finds no new warning in bin/server against fa8fb6a.
+- The code is exactly the story's diffs (changes 1 to 6). On fa8fb6a's bin/server and contract, these fail:
+  server_node_links_fail, server_node_links_rerun, server_node_old_left, manual_step_printed and server_contract_node.
+  dry_run_changes_nothing and server_node_login_path pass there, as expected for tests that were only made stronger.
+- Mutations on a scratch clone, each reverted afterwards: 15 of 19 caught.
+  - Caught: a failed mkdir returns 1 (AC1); no link note (AC1); the link note on stdout (AC1); the mkdir note on stdout
+    (AC1); no rerun links (AC2); the rerun guard without its `-x` (server_node_login_path); mkdir outside `run` in a dry
+    run (AC3); the fake tarball without npm (AC4); no rm note (AC5); a failed rm returns 1 (AC5); no "log in again" line
+    (AC6); each of the two contract phrases (AC7); no links after a fresh install; no `[ -e ] || [ -L ]` guard, with
+    `ln -sf`.
+  - Survived R1: `ln -s` outside `run`. A dry rerun with `~/.local/node` and `~/.local/bin` makes three real links, and
+    no test runs a dry rerun.
+  - Survived R2: no `[ -L ]`. A dangling link of the person's own is still left alone, but with a false "could not link"
+    note.
+  - Survived R3: the rerun guard tests the `~/.local/node` folder, not its node. That makes dangling links when the
+    folder holds no node and a node 22 is on PATH.
+  - Survived: `ln -sf` with the guard kept (equivalent).
+  - A proposed test for each of R1 to R3 passes on defb359 and fails on its mutant.
+- Findings, none blocking (for the owner):
+  1. (minor) R1: the dry rerun's links have no test. The code is right: a dry rerun prints the three `+ ln -s` lines and
+     makes nothing.
+  2. (nit) R2 and R3 have no test.
+  3. (nit, deferred by the builder) A dry rerun prints a no-op `+ mkdir -p ~/.local/bin`.
+  4. (nit, out of scope here) A `node.ade-old` that could not be removed fails a later node install at its first
+     `rm -rf`. That install happens only when the hub's node stops counting as present (older than 20, or no npx). A new
+     pin alone does not trigger it: `have node` does not compare versions with the pin.
