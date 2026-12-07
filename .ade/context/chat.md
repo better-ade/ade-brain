@@ -163,7 +163,8 @@
   which the plugin shows the paired owner as Allow / Deny. `asked`, `agents`, `status`, `forward` do not.
 - **Stdin only:** `to --sender <id> <agent>`, `ask` and `answer --sender <id>` read the owner's text from stdin (a
   quoted heredoc); an argument or an empty stdin exits 2. Lines are joined with spaces. `ask` refuses a question that
-  matches the event log's secret patterns (`events.py secret`), and cuts a question over 3500 characters to 3499 plus
+  matches the event log's secret patterns (`events.py secret`), and one that check does not pass cleanly (exit 1 with
+  nothing on stderr; story SC1: a crash never reads as clean), and cuts a question over 3500 characters to 3499 plus
   "…", never the reply line `reply 1 <ref> to approve, 2 <ref> to deny`.
 - **Answers need the ref:** `1|2|approve|deny|yes|no <ref>` or `ask:(approve|deny):<ref>`; a bare one exits 2. A new ref
   is never one that exists in `asks/` (asked or answered); `AGENT_CHAT_REFS` (tests) fixes the sequence.

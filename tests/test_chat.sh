@@ -715,6 +715,32 @@ assert d["text"]=="Restart web?", d' "$FAKE/sent" "$r2" || fail "buttons payload
   c7_done
 }
 
+# ---- story SC1: a broken secret check never reads as clean. asks_none: no ask was recorded
+asks_none() { [ -z "$(ls -A "$AGENT_STATE/chat/asks" 2>/dev/null)" ]; }
+ask_secret() {   # a secret-looking question exits 2 with the secret refusal and sends nothing; a plain one is sent
+  local s out; c7_setup
+  for s in "use token=ab12cd34ef?" "key AKIA""QWERTYUIOPASDFGH ok?" "push with ghp_""abcdefghijklmnopqrstuvwxyz0123456789?"; do
+    : > "$FAKE/sent"; out="$(printf '%s\n' "$s" | bin/chat ask 2>&1)"; assert_eq "$?" "2" "a secret-looking question [$s]"
+    echo "$out" | grep -q "looks like it holds a secret" || fail "the refusal says why [$out]"
+    [ -s "$FAKE/sent" ] && fail "a secret-looking question was sent [$s]"; asks_none || fail "a secret-looking question was recorded [$s]"; done
+  out="$(echo "Restart web?" | bin/chat ask 2>"$FAKE/err")" || fail "a plain question [$(cat "$FAKE/err")]"
+  [[ "$out" =~ ^[a-z]{5}$ ]] || fail "a plain question prints a ref [$out]"; [ -s "$FAKE/err" ] && fail "a plain question: stderr [$(cat "$FAKE/err")]"
+  assert_eq "$(sent_texts)" "Restart web?\\nreply 1 $out to approve, 2 $out to deny" "a plain question is sent"
+  c7_done
+}
+ask_broken_check() {   # the secret check crashes, exits oddly, is killed or is missing: exit 2, says so, nothing sent
+  local body out rc; c7_setup; cp bin/events.py "$FAKE/events.real"
+  for body in 'raise RuntimeError("broken")' 'import sys; sys.exit(3)' 'import sys; sys.stderr.write("x\n"); sys.exit(1)' \
+      'import os, signal; os.kill(os.getpid(), signal.SIGKILL)' ''; do
+    if [ -n "$body" ]; then printf '%s\n' "$body" > bin/events.py; else rm -f bin/events.py; fi
+    : > "$FAKE/sent"; out="$(echo "Restart web?" | bin/chat ask 2>&1)"; rc=$?; cp "$FAKE/events.real" bin/events.py
+    assert_eq "$rc" "2" "ask with a broken secret check [${body:-no events.py}]"
+    echo "$out" | grep -q "the secret check failed" || fail "says the check failed [${body:-no events.py}] [$out]"
+    [ -s "$FAKE/sent" ] && fail "a question was sent past a broken secret check [${body:-no events.py}]"
+    asks_none || fail "a question was recorded past a broken secret check [${body:-no events.py}]"; done
+  c7_done
+}
+
 agents_list() {
   c7_setup; ev --from ops/infra --to main --kind note --text "blocked: no VPN"
   out="$(bin/chat agents)" || fail "agents"
@@ -888,7 +914,7 @@ status_never_shows_token() { local s out part
 
 CHECKS="start_launches_channel_session token_short_lived_file missing_token_refuses skip_permissions_refused \
   single_instance stop_and_status start_lock_and_access mode_follows_lock no_terminal_session_ends same_folder_name schedule_installs_chat_job claude_md_forwarded_content_rule channels_from_conf state_per_orchestrator \
-  telegram_style_rule review_link_rule answer_needs_owner_permission status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
+  telegram_style_rule review_link_rule answer_needs_owner_permission status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
 run_check() { [ -z "${CHAT_CHECK_RAN:-}" ] || echo "$1" >> "$CHAT_CHECK_RAN"; "$1"; }
 if [ "${1:-}" = --each ]; then
   for c in $CHECKS; do
@@ -906,6 +932,6 @@ start_launches_channel_session; token_short_lived_file; missing_token_refuses; s
 single_instance; stop_and_status; start_lock_and_access; mode_follows_lock; no_terminal_session_ends; same_folder_name; schedule_installs_chat_job; claude_md_forwarded_content_rule; channels_from_conf
 state_per_orchestrator
 env_kept_until_bot_pid; env_gone_when_session_ends; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
-telegram_style_rule; review_link_rule; answer_needs_owner_permission; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
+telegram_style_rule; review_link_rule; answer_needs_owner_permission; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
 done_after_queued_notes; done_without_waiting_when_nothing_queued; done_holds_back_no_other_notes; done_after_a_failed_note
 echo ok
