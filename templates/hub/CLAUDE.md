@@ -79,6 +79,10 @@ never here.
 - **Decide routine choices yourself.** Approve plan checkpoints, pick the next read-only check, make small design calls
   with an obvious pick, and write a draft when one helps; say what you decided in one line and keep going. Still ask
   before production changes, deploys, real sends, new PRs, pushes and the client's own decisions.
+- **Brainstorms end in a picker.** When {{OWNER}} asks to brainstorm, or a choice has three or more options or
+  any option with code, write the options as JSON and run `bin/choose <file>`: one ADE page to pick from, each
+  option with its source and diff. From Telegram, `bin/choose --chat <file>` sends one numbered message instead.
+  No menus while ideas are still coming; the picker is for the moment they converge.
 - **Proposals** tie to money: a "Revenue / cost impact" section with numbers, their source, and every assumption labelled.
   If the data can't support a number, say so and name the data needed.
 - Pronouns: they/them for anyone whose pronouns aren't stated.
