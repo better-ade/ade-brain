@@ -173,10 +173,13 @@ install_node() { local t="$1" v d="$HOME/.local"; v="$(server_pin node)"
   [ "$DRY" = 1 ] || { [ -x "$t/u/node-v$v-linux-$ARCH/bin/npx" ] &&
     [ "$("$t/u/node-v$v-linux-$ARCH/bin/node" --version 2>/dev/null </dev/null)" = "v$v" ]; } ||
     { echo "server: node $v does not run on this machine" >&2; return 1; }
-  run mkdir -p "$d" && run rm -rf "$d/node.ade-new" "$d/node.ade-old" && run mv "$t/u/node-v$v-linux-$ARCH" "$d/node.ade-new" || return 1
+  run mkdir -p "$d" && run rm -rf "$d/node.ade-new" "$d/node.ade-old" && run mv "$t/u/node-v$v-linux-$ARCH" "$d/node.ade-new" || { run rm -rf "$d/node.ade-new"; return 1; }
   if [ -e "$d/node" ] || [ -L "$d/node" ]; then run mv "$d/node" "$d/node.ade-old" || { run rm -rf "$d/node.ade-new"; return 1; }; fi
-  run mv "$d/node.ade-new" "$d/node" || { [ ! -e "$d/node.ade-old" ] || run mv "$d/node.ade-old" "$d/node"; run rm -rf "$d/node.ade-new"; return 1; }
-  run rm -rf "$d/node.ade-old"; }
+  run mv "$d/node.ade-new" "$d/node" || { { [ ! -e "$d/node.ade-old" ] && [ ! -L "$d/node.ade-old" ]; } || run mv "$d/node.ade-old" "$d/node"; run rm -rf "$d/node.ade-new"; return 1; }
+  run rm -rf "$d/node.ade-old"
+  # a login shell (SSH) finds it too: Ubuntu's ~/.profile puts ~/.local/bin on PATH; a node already there is left alone
+  local b; run mkdir -p "$HOME/.local/bin" || return 1
+  for b in node npx npm; do [ -e "$HOME/.local/bin/$b" ] || [ -L "$HOME/.local/bin/$b" ] || run ln -s "$d/node/bin/$b" "$HOME/.local/bin/$b"; done; }
 # install_tool <tool>: download, verify, install; done only when the tool is there afterwards
 install_tool() { local t rc; t="$(tmpd)" || return 1
   "install_$1" "$t"; rc=$?; [ "$DRY" = 1 ] || rm -rf "$t"

@@ -330,14 +330,89 @@ server_npx_node_first() {   # V7 AC5: the Chromium step's npx runs with ~/.local
   assert_eq "$(cut -d: -f1 "$S/npx.path" 2>/dev/null)" "$HOME/.local/node/bin" "the Chromium step's npx, the hub's node present"
   reset; install; assert_eq "$(cut -d: -f1 "$S/npx.path" 2>/dev/null)" "$HOME/.local/node/bin" "the Chromium step's npx, node just installed"
 }
-server_contract_node() {   # V7 AC8: the contract names node's pin and the three places that change together, not apt's nodejs
+server_contract_node() {   # V7 AC8: the contract names node's pin and the three places that change together, not apt's nodejs;
+  # V7b AC6: and the links in ~/.local/bin
   local c=.ade/context/server.md k
-  for k in '24.22.3' '~/.local/node' 'NODE_VERSION' 'image/versions.env' 'NODE_SHA256_LINUX_' 'A version change changes all three'; do
+  for k in '24.22.3' '~/.local/node' 'NODE_VERSION' 'image/versions.env' 'NODE_SHA256_LINUX_' 'A version change changes all three' \
+      '`node`, `npx` and `npm` are linked into `~/.local/bin`' 'a login shell finds them' 'one already there is left alone'; do
     grep -qF -- "$k" "$c" || fail "$c names $k"; done
   grep -nE 'nodejs([^.]|$)' "$c" && fail "$c no longer names apt's nodejs"; true
+}
+# story V7b: the V7 reviewer's tests of the node swap's edges (as written), then a login shell's node and two more edges
+server_node_tar_fails() {   # tar unpacks the node tarball but exits 2 (a write error on its last file): nothing placed
+  reset; fake_node "$HOME/.local/node" 18.19.1
+  printf '#!/bin/bash\ncase "$1 $2" in "-xzf "*/node.tar.gz) "$S/sys/tar" "$@"; exit 2 ;; esac; exec "$S/sys/tar" "$@"\n' > "$S/bin/tar"; chmod +x "$S/bin/tar"
+  install; rm -f "$S/bin/tar"; assert_eq "$rc" 1 "tar failed: the install fails"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v18.19.1 "tar failed: the old node stays"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "tar failed: nothing beside ~/.local/node"
+}
+server_node_swap_rollback() {   # the last rename fails: the old node is put back, nothing left beside it
+  reset; fake_node "$HOME/.local/node" 18.19.1; echo old > "$HOME/.local/node/old"
+  printf '#!/bin/bash\n[ "$1" = "$HOME/.local/node.ade-new" ] && [ "$2" = "$HOME/.local/node" ] && exit 1\nexec "$S/sys/mv" "$@"\n' > "$S/bin/mv"; chmod +x "$S/bin/mv"
+  install; rm -f "$S/bin/mv"; assert_eq "$rc" 1 "the rename failed: the install fails"
+  assert_eq "$(cat "$HOME/.local/node/old" 2>/dev/null)" old "the old node is put back"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "nothing beside ~/.local/node"
+}
+server_node_links() {   # a ~/.local/node link (dangling, or to an old node) is replaced; what it pointed to is untouched
+  reset; mkdir -p "$HOME/.local"; ln -s "$S/nowhere" "$HOME/.local/node"; install; assert_eq "$rc" 0 "dangling link: $(cat "$S/err")"
+  [ -d "$HOME/.local/node" ] && [ ! -L "$HOME/.local/node" ] || fail "the dangling link is replaced by the folder"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "dangling link: nothing beside"
+  reset; rm -rf "$S/keep"; fake_node "$S/keep" 18.19.1; mkdir -p "$HOME/.local"; ln -s "$S/keep" "$HOME/.local/node"; install
+  assert_eq "$rc" 0 "link to node 18: $(cat "$S/err")"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "link replaced"
+  [ ! -L "$HOME/.local/node" ] && [ -x "$S/keep/bin/node" ] || fail "the link's target is left alone"
+}
+server_node_20() {   # node 20 exactly counts as present
+  reset; rm -rf "$S/n20"; fake_node "$S/n20" 20.0.0; cp "$S/n20/bin/node" "$S/bin/node"; install; assert_eq "$rc" 0 "node 20: $(cat "$S/err")"
+  grep -q 'nodejs.org' "$S/calls" && fail "node 20 is present"; true
+}
+server_node_stale() {   # a killed earlier run left node.ade-new and node.ade-old: cleared, the new node in place
+  reset; fake_node "$HOME/.local/node" 18.19.1; fake_node "$HOME/.local/node.ade-new" 18.0.0; mkdir -p "$HOME/.local/node.ade-old/x"
+  install; assert_eq "$rc" 0 "stale folders: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "stale folders: the new node in place"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "stale folders: nothing beside ~/.local/node"
+}
+server_node_login_path() {   # V7b AC7: node, npx and npm linked into ~/.local/bin, so a login shell finds the hub's node ahead of
+  # apt's; one already there is someone else's and left alone; a second install keeps the links; a node 22 on PATH gets none
+  local b
+  reset; install; assert_eq "$rc" 0 "install: $(cat "$S/err")"
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "~/.local/bin/$b links into ~/.local/node/bin"; done
+  rm -rf "$S/apt-node"; fake_node "$S/apt-node" 18.19.1
+  assert_eq "$(PATH="$HOME/.local/bin:$S/apt-node/bin:$PATH"; hash -r; node --version)" v24.22.3 "a login PATH (~/.local/bin before apt's node 18)"
+  reset; mkdir -p "$HOME/.local/bin"; printf '#!/bin/bash\necho mine\n' > "$HOME/.local/bin/node"; chmod +x "$HOME/.local/bin/node"
+  cp "$HOME/.local/bin/node" "$S/mine"; rm -f "$S/theirs"; ln -s "$S/theirs" "$HOME/.local/bin/npm"
+  install; assert_eq "$rc" 0 "someone else's node and npm: $(cat "$S/err")"
+  [ ! -L "$HOME/.local/bin/node" ] || fail "someone else's ~/.local/bin/node is not replaced by a link"
+  assert_eq "$(cat "$HOME/.local/bin/node")" "$(cat "$S/mine")" "someone else's ~/.local/bin/node is left as it was"
+  assert_eq "$(readlink "$HOME/.local/bin/npm")" "$S/theirs" "someone else's ~/.local/bin/npm link is left alone"
+  assert_eq "$(readlink "$HOME/.local/bin/npx")" "$HOME/.local/node/bin/npx" "the missing one, npx, is linked"
+  # a second install that swaps an older node out again keeps the links (they point into ~/.local/node/bin)
+  reset; install; fake_node "$HOME/.local/node" 18.19.1; install; assert_eq "$rc" 0 "a second install: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "the second install swapped node 18 out"
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "a second install keeps ~/.local/bin/$b"; done
+  reset; rm -rf "$S/n22"; fake_node "$S/n22" 22.11.0; cp "$S/n22/bin/node" "$S/bin/node"; install; assert_eq "$rc" 0 "node 22: $(cat "$S/err")"
+  for b in node npx npm; do [ ! -e "$HOME/.local/bin/$b" ] && [ ! -L "$HOME/.local/bin/$b" ] || fail "a node 22 on PATH is the person's own: no ~/.local/bin/$b"; done
+}
+server_node_move_fails() {   # V7b AC8: the move into node.ade-new stops partway (a full disk): the install fails, no
+  # node.ade-new is left, ~/.local/node as it was
+  reset; fake_node "$HOME/.local/node" 18.19.1; echo old > "$HOME/.local/node/old"
+  printf '#!/bin/bash\n[ "$2" = "$HOME/.local/node.ade-new" ] && { mkdir -p "$2/bin"; cp "$1/bin/node" "$2/bin/node"; exit 1; }\nexec "$S/sys/mv" "$@"\n' > "$S/bin/mv"; chmod +x "$S/bin/mv"
+  install; rm -f "$S/bin/mv"; assert_eq "$rc" 1 "the move failed: the install fails"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "the move failed: no node.ade-new left"
+  assert_eq "$(cat "$HOME/.local/node/old" 2>/dev/null)" old "the move failed: ~/.local/node as it was"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v18.19.1 "the move failed: the old node stays"
+}
+server_node_dangling_old() {   # V7b AC9: ~/.local/node is a dangling link and the last rename fails: the link is put back,
+  # nothing beside it
+  reset; rm -rf "$S/nowhere"; mkdir -p "$HOME/.local"; ln -s "$S/nowhere" "$HOME/.local/node"
+  printf '#!/bin/bash\n[ "$1" = "$HOME/.local/node.ade-new" ] && [ "$2" = "$HOME/.local/node" ] && exit 1\nexec "$S/sys/mv" "$@"\n' > "$S/bin/mv"; chmod +x "$S/bin/mv"
+  install; rm -f "$S/bin/mv"; assert_eq "$rc" 1 "the rename failed: the install fails"
+  assert_eq "$(readlink "$HOME/.local/node")" "$S/nowhere" "the dangling link is back at ~/.local/node"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "nothing beside ~/.local/node"
 }
 
 ALL="installs_missing_from_fixed_list downloads_verified refuses_root_needs_sudo safety_rows manual_step_printed status_report dry_run_changes_nothing docker_engine"
 ALL="$ALL server_node_pinned server_node_install server_node_present server_node_swap server_npx_node_first server_contract_node"
+ALL="$ALL server_node_tar_fails server_node_swap_rollback server_node_links server_node_20 server_node_stale"
+ALL="$ALL server_node_login_path server_node_move_fails server_node_dangling_old"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok
