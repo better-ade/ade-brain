@@ -144,3 +144,37 @@ builder shows that.
 - review: V7's reviewer, https://claude.ai/artifact/92TPEyAV5J1tUPwrCmoHJX
 - story: docs/stories/V7-the-hubs-node-on-linux-comes-from-nodejs-org.md (PR #132)
 - contract: .ade/context/server.md, Tools
+
+## Verification
+Reviewer (ade-reviewer subagent), 2026-12-07, on ee04281 (branch v7b-login-node over a459df8, worktree clean before and
+after), risk high: the build's thorough review, then one adversarial pass and this gate. No fix round.
+- `bash tests/run.sh`, with nothing else running (08:16:27 to 09:01:28 PST): EXIT=0, 64 ok, 0 FAIL, 2701 s; tail:
+  `ok test_sync.sh`, `ok test_update.sh`, `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`,
+  `ok e2e_share.sh`. test_root.sh and test_server.sh: ok.
+- bin/server:176-182 is the story's diff exactly, and its "before" is bdc6a65's 176-179 (a459df8 is the same there).
+  Tests 1 to 5 are the V7 reviewer's, word for word, and pass on a459df8. Tests 6 to 9 (server_contract_node,
+  server_node_login_path, server_node_move_fails, server_node_dangling_old) each fail on a459df8's bin/server and
+  contract (scratch copy). The commit touches only bin/server, .ade/context/server.md, tests/test_server.sh and this
+  story; no secret, no AI attribution.
+- Mutations on scratch copies: 12 of 17 caught. Caught: links into node.ade-new, npm not linked, relative link targets,
+  the restore testing -L only, a failed move removing ~/.local/node, the rollback keeping node.ade-new, node.ade-old
+  kept after a good swap, and the builder's no links, guard without -L, no rollback, dangling ~/.local/node kept, node
+  20 too old. Survived: R1 (the dry run really makes ~/.local/bin and the links: dry_run_changes_nothing checks only
+  ~/.local/bin/gitleaks), R10 (a failed link ignored: no test makes one fail), R2 (links made before the last rename),
+  R5 (the guard without -e: ln -s refuses the file anyway) and R9 (no mkdir: ~/.local/bin is always there in the tests).
+- By hand (scratch): AC7's second install downloads and swaps (one nodejs.org call, 18.19.1 to 24.22.3); a tarball laid
+  out as nodejs.org's (bin/npm and bin/npx relative links into lib/node_modules/npm) resolves through ~/.local/bin; a
+  ~/.local/bin that links to a folder gets the links there; the dry run prints the three `ln -s` and makes nothing; a
+  failed last rename leaves no link; apt's node 18 on PATH gets the links, and a login PATH finds node 24.22.3 and npx.
+- Findings, none blocking (for the owner):
+  1. (minor) A failed link: npm's (the loop's last) stops the install with "node 24.22.3 was not installed" though node
+     is in place; node's and npx's pass with only ln's own error. A rerun says "node: present" and never links. Inputs:
+     ~/.local/bin read-only, a file, or a dangling link.
+  2. (minor) A machine where V7's bin/server already placed node 24.22.3 gets no links on a rerun ("node: present").
+     V7 is unreleased; the owner's outside check needs a machine with no ~/.local/node.
+  3. (minor) R1 and R10 have no test.
+  4. (nit) The fake tarball has no bin/npm, so the npm link dangles in the tests.
+  5. (nit) A failed removal of node.ade-old is now silent (it no longer sets the status).
+  6. (nit) The SSH session that ran the install, and a non-login `ssh host cmd`, still find apt's node: ~/.profile runs
+     only at login, and adds ~/.local/bin only when it exists then.
+  7. (nit) bin/server's header names bun's link, not node's; Default 4 says tests 1 to 6, the ACs say 1 to 5.
