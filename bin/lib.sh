@@ -818,7 +818,13 @@ secret_forget() {
 secret_names() {
   local d
   case "$(secret_store)" in
-    keychain) security dump-keychain 2>/dev/null | awk -v s="$(keychain_service)" '/"svce"<blob>=/{x=($0 ~ "\"" s "\"")} x && /"acct"<blob>=/{gsub(/.*="|"$/,""); print; x=0}' | sort -u ;;
+    # one item per "keychain:" record; its "acct" comes before its "svce", so read the item whole; exact service match
+    keychain) security dump-keychain 2>/dev/null | awk -v s="$(keychain_service)" '
+      function out() { if (g && m && a != "") print a; a = ""; m = 0; g = 0 }
+      /^keychain: /{ out() } /^class: "genp"/{ g = 1 }
+      /^ *"acct"<blob>="/{ a = $0; sub(/^ *"acct"<blob>="/, "", a); sub(/"$/, "", a) }
+      /^ *"svce"<blob>="/{ v = $0; sub(/^ *"svce"<blob>="/, "", v); sub(/"$/, "", v); m = (v == s) }
+      END { out() }' | sort -u ;;
     pass) d="$(pass_dir)/ade/$(keychain_service)"; [ -d "$d" ] && for f in "$d"/*.gpg; do [ -f "$f" ] && basename "$f" .gpg; done | sort ;;
     file) d="$(secret_file_root)/$(keychain_service)"; [ -d "$d" ] && for f in "$d"/*; do [ -f "$f" ] && basename "$f"; done | grep -v '\.tmp\.[0-9]*$' | sort ;;
   esac
@@ -896,6 +902,12 @@ browser_profile_on() { local v; v="$(browser_profile_var "$1")"; [ "${!v:-}" = 1
 browser_profile_path() { echo "$(browser_root)/$(browser_profile_key "$1")"; }
 # browser_mcp_pkg: the one pinned Playwright MCP: bin/browser run execs it, bin/server installs its own Playwright's Chromium
 browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
+# hub_node_path: on Linux, ~/.local/node/bin first when its node is there (the node ade and bin/server install, V7)
+hub_node_path() { [ "$(platform)" = linux ] && [ -x "$HOME/.local/node/bin/node" ] || return 0
+  case "$PATH" in "$HOME/.local/node/bin:"*) ;; *) PATH="$HOME/.local/node/bin:$PATH"; export PATH; hash -r ;; esac; }
+# hub_node_ok: node 20 or newer, with npx (the pinned Playwright needs 20)
+hub_node_ok() { local v; command -v npx >/dev/null 2>&1 || return 1
+  v="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null </dev/null)"; [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 20 ]; }
 # browser_profile_dir <folder>: the profile folder, made 0700; refused (exit 1) when it, or the root, is a link or not
 # a 0700 folder of this user's
 browser_profile_dir() {

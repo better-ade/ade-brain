@@ -8,13 +8,14 @@
 #      apt-daily-upgrade.timer enabled); listeners (nothing but sshd listens beyond loopback). A failing row stops the
 #      install before anything changes, unless it is accepted with --accept-risk <row> (repeatable);
 #   2. the missing packages of a fixed list (apt; the distribution's versions): ade's tool set (git python3 tmux gh age) and
-#      the hub's needs (nodejs and npm only when node and npm are not already on PATH), plus, where the archive has them
+#      the hub's needs, plus, where the archive has them
 #      (each one it lacks is skipped with a note), Docker (docker.io docker-compose-v2 docker-buildx: recommended for
 #      isolated local tests, story V4; none of them when a docker from elsewhere is on PATH) and the file viewer's extras
 #      (bat glow poppler-utils chafa yazi), then the
 #      missing tools at pinned versions (server_pin), each from its release file over https only and checked against
 #      the sha256 pinned here (server_sha): gitleaks (~/.local/bin), bun (~/.bun/bin, linked into ~/.local/bin), Claude
-#      Code (its own `claude install`), and Playwright's Chromium with its system dependencies through the pinned
+#      Code (its own `claude install`), node (~/.local/node, unless a node 20 or newer with npx is on PATH; V7; its
+#      node, npx and npm linked into ~/.local/bin, V7b, V7c), and Playwright's Chromium with its system dependencies through the pinned
 #      Playwright MCP's own Playwright (story V3); each must be there afterwards. What is already there is left alone, so a rerun
 #      changes nothing;
 #      With the distribution's docker.io: /etc/docker/daemon.json {"ip": "127.0.0.1"} when there is none (published
@@ -36,21 +37,23 @@ USAGE="usage: bin/server install [--dry-run] [--accept-risk ${ROWS// /|}]... | b
 # required (ade's tool set first: git python3 tmux gh age, age for bin/keys share and receive; xvfb x11vnc novnc websockify: the SSH-tunnelled sign-in view of
 # bin/browser login, story V3), then the extras for ade's file viewer, installed where this system's archive has them
 # (apt-cache) and skipped with a note otherwise
-server_packages() { echo "git python3 tmux gh age curl ca-certificates nodejs npm ufw unattended-upgrades xvfb x11vnc novnc websockify"; }
+server_packages() { echo "git python3 tmux gh age curl ca-certificates ufw unattended-upgrades xvfb x11vnc novnc websockify"; }
 server_extras() { echo "bat glow poppler-utils chafa yazi"; }
 # Docker (story V4): recommended, never needed, so installed like the extras (where the archive has them)
 server_docker() { echo "docker.io docker-compose-v2 docker-buildx"; }
-server_pin() { case "$1" in gitleaks) echo 8.30.1 ;; bun) echo 1.3.9 ;; claude) echo 2.1.330 ;; *) return 1 ;; esac; }
+server_pin() { case "$1" in gitleaks) echo 8.30.1 ;; bun) echo 1.3.9 ;; claude) echo 2.1.330 ;; node) echo 24.22.3 ;; *) return 1 ;; esac; }
 # server_arch: x64 or arm64, the builds the pins cover; exit 1 on any other machine
 server_arch() { case "$(uname -m)" in x86_64|amd64) echo x64 ;; aarch64|arm64) echo arm64 ;; *) return 1 ;; esac; }
 # server_url <tool> <arch>: the pinned version's release file (bun: the baseline x64 build, which runs on every x64 CPU)
 server_url() { local v; v="$(server_pin "$1")"; case "$1" in
     gitleaks) echo "https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_$2.tar.gz" ;;
     bun) echo "https://github.com/oven-sh/bun/releases/download/bun-v$v/$(bun_build "$2").zip" ;;
-    claude) echo "https://downloads.claude.ai/claude-code-releases/$v/linux-$2/claude" ;; esac; }
+    claude) echo "https://downloads.claude.ai/claude-code-releases/$v/linux-$2/claude" ;;
+    node) echo "https://nodejs.org/dist/v$v/node-v$v-linux-$2.tar.gz" ;; esac; }
 bun_build() { if [ "$1" = x64 ]; then echo bun-linux-x64-baseline; else echo bun-linux-aarch64; fi; }
 # server_sha <tool> <arch>: the sha256 of that release file, copied from the project's published checksums for the pinned
-# version (gitleaks_8.30.1_checksums.txt, bun-v1.3.9 SHASUMS256.txt, Claude Code 2.1.330 manifest.json); a pin bump
+# version (gitleaks_8.30.1_checksums.txt, bun-v1.3.9 SHASUMS256.txt, Claude Code 2.1.330 manifest.json, node
+# v24.22.3 SHASUMS256.txt: the same as ade's NODE_SHA256_LINUX_*, .ade/context/server.md); a pin bump
 # changes both. A hermetic test (AGENT_PLATFORM_TEST=1 only) may give its own from AGENT_SERVER_SHA_FILE.
 server_sha() {
   if [ "${AGENT_PLATFORM_TEST:-}" = 1 ] && [ -n "${AGENT_SERVER_SHA_FILE:-}" ]; then
@@ -62,6 +65,8 @@ server_sha() {
     bun-arm64) echo a2c2862bcc1fd1c0b3a8dcdc8c7efb5e2acd871eb20ed2f17617884ede81c844 ;;
     claude-x64) echo f390eaa0814e6a1bff74cbb47acb74cb9c89d30ced809fe0af5af00c7bfe8ebb ;;
     claude-arm64) echo 6016f90cac783e367fb1aa97c768a2efb94a0128a5b46b70fb3d8fcbbd9dd444 ;;
+    node-x64) echo 061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 ;;
+    node-arm64) echo 261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 ;;
     *) return 1 ;;
   esac
 }
@@ -133,13 +138,8 @@ safety() {   # prints the rows; returns 1 when a row fails and is not accepted
   return "$bad"
 }
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed'; }
-# apt_missing: the missing packages; nodejs and npm are left alone when node and npm are already on PATH (a node from
-# elsewhere, whose npm the distribution's would clash with)
-apt_missing() { local p m=""; for p in $(server_packages); do
-    case "$p" in nodejs) command -v node >/dev/null 2>&1 && continue ;;
-      npm) command -v npm >/dev/null 2>&1 && continue
-        if command -v node >/dev/null 2>&1 && ! installed nodejs; then echo "npm: this node is not the distribution's; install npm the way node was installed" >&2; continue; fi ;; esac
-    installed "$p" || m="$m $p"; done; echo "${m# }"; }
+# apt_missing: the missing packages (node is a pinned tool, not apt's: V7)
+apt_missing() { local p m=""; for p in $(server_packages); do installed "$p" || m="$m $p"; done; echo "${m# }"; }
 # foreign_docker: a docker on PATH that is not the distribution's (Docker's own docker-ce, a snap, podman's shim); the
 # distribution's packages would clash with it, so they and the service step are left out
 foreign_docker() { command -v docker >/dev/null 2>&1 && ! installed docker.io; }
@@ -147,7 +147,9 @@ foreign_docker() { command -v docker >/dev/null 2>&1 && ! installed docker.io; }
 # each it lacks
 extras_missing() { local p m=""; for p in ${1:-$(server_extras)}; do installed "$p" && continue
     if apt-cache show "$p" >/dev/null 2>&1; then m="$m $p"; else echo "$p: not packaged for this system; skipped" >&2; fi; done; echo "${m# }"; }
-have() { command -v "$1" >/dev/null 2>&1 || [ -x "$HOME/.local/bin/$1" ] || [ -x "$HOME/.bun/bin/$1" ]; }
+# have <tool>: node is there when a node 20 or newer with npx is, ~/.local/node/bin first (in a subshell: PATH unchanged)
+have() { [ "$1" != node ] || { ( hub_node_path; hub_node_ok ); return; }
+  command -v "$1" >/dev/null 2>&1 || [ -x "$HOME/.local/bin/$1" ] || [ -x "$HOME/.bun/bin/$1" ]; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 tmpd() { if [ "$DRY" = 1 ]; then echo "<tmp>"; else mktemp -d; fi; }
 # fetch <tool> <file>: the pinned release file into <file>, over https only (redirects too), then checked against its
@@ -164,6 +166,25 @@ install_bun() { local t="$1" b; b="$(bun_build "$ARCH")"
     run cp "$t/$b/bun" "$HOME/.bun/bin/bun" && run chmod 755 "$HOME/.bun/bin/bun" && run ln -sf "$HOME/.bun/bin/bun" "$HOME/.local/bin/bun"; }
 install_claude() { local t="$1"   # the verified binary installs itself (launcher in ~/.local/bin), as Anthropic's installer does
   fetch claude "$t/claude" && run chmod 755 "$t/claude" && run "$t/claude" install "$(server_pin claude)"; }
+# install_node: the pinned tarball, unpacked in the temp folder, its node checked, then swapped into ~/.local/node:
+# the new one beside it first, an existing one moved aside and removed only once the new one is in place (as ade's A53)
+install_node() { local t="$1" v d="$HOME/.local"; v="$(server_pin node)"
+  fetch node "$t/node.tar.gz" && run mkdir "$t/u" && run tar -xzf "$t/node.tar.gz" -C "$t/u" --no-same-owner || return 1
+  [ "$DRY" = 1 ] || { [ -x "$t/u/node-v$v-linux-$ARCH/bin/npx" ] &&
+    [ "$("$t/u/node-v$v-linux-$ARCH/bin/node" --version 2>/dev/null </dev/null)" = "v$v" ]; } ||
+    { echo "server: node $v does not run on this machine" >&2; return 1; }
+  run mkdir -p "$d" && run rm -rf "$d/node.ade-new" "$d/node.ade-old" && run mv "$t/u/node-v$v-linux-$ARCH" "$d/node.ade-new" || { run rm -rf "$d/node.ade-new"; return 1; }
+  if [ -e "$d/node" ] || [ -L "$d/node" ]; then run mv "$d/node" "$d/node.ade-old" || { run rm -rf "$d/node.ade-new"; return 1; }; fi
+  run mv "$d/node.ade-new" "$d/node" || { { [ ! -e "$d/node.ade-old" ] && [ ! -L "$d/node.ade-old" ]; } || run mv "$d/node.ade-old" "$d/node"; run rm -rf "$d/node.ade-new"; return 1; }
+  run rm -rf "$d/node.ade-old" || echo "server: could not remove $d/node.ade-old; remove it yourself" >&2
+  node_links; }
+# node_links: ~/.local/bin/node, npx and npm linked into ~/.local/node/bin, so a login shell (SSH) finds the hub's node
+# (Ubuntu's ~/.profile puts ~/.local/bin on PATH). One already there is someone else's and left alone. A link that
+# cannot be made is a note, never a failed install: node itself is in place (V7c)
+node_links() { local b l="$HOME/.local/bin"
+  run mkdir -p "$l" || { echo "server: could not make ~/.local/bin; a login shell will not find node" >&2; return 0; }
+  for b in node npx npm; do [ -e "$l/$b" ] || [ -L "$l/$b" ] || run ln -s "$HOME/.local/node/bin/$b" "$l/$b" ||
+    echo "server: could not link ~/.local/bin/$b; a login shell will not find it" >&2; done; return 0; }
 # install_tool <tool>: download, verify, install; done only when the tool is there afterwards
 install_tool() { local t rc; t="$(tmpd)" || return 1
   "install_$1" "$t"; rc=$?; [ "$DRY" = 1 ] || rm -rf "$t"
@@ -191,7 +212,7 @@ case "${1:-}" in
       echo "(dry run: the install would stop here; the rest is what it would do once safe)"
     fi
     # the tools' pinned builds cover x64 and arm64 only: refused here, before anything changes
-    FAILED=0; NEED=""; for t in gitleaks bun claude; do have "$t" || NEED="$NEED $t"; done
+    FAILED=0; NEED=""; for t in gitleaks bun claude node; do have "$t" || NEED="$NEED $t"; done
     ARCH="$(server_arch)" || ARCH=""
     if [ -n "$NEED" ] && [ -z "$ARCH" ]; then echo "server: no pinned build of${NEED} for $(uname -m) (x86_64 and aarch64 only)" >&2
       [ "$DRY" = 1 ] || exit 1; FAILED=1; fi
@@ -202,13 +223,15 @@ case "${1:-}" in
     if [ -n "$m" ]; then run sudo apt-get update -q && run sudo apt-get install -y -q --no-install-recommends $m || { echo "server: apt-get install failed" >&2; exit 1; }
     else echo "all present: $(server_packages) (and every packaged extra: $(server_extras))"; fi
     echo "== tools"
-    for t in gitleaks bun claude; do
-      if have "$t"; then echo "$t: present"; elif [ -z "$ARCH" ]; then echo "$t: no build for $(uname -m); not installed"
+    for t in gitleaks bun claude node; do
+      if have "$t"; then echo "$t: present"; [ "$t" != node ] || [ ! -x "$HOME/.local/node/bin/node" ] || node_links
+      elif [ -z "$ARCH" ]; then echo "$t: no build for $(uname -m); not installed"
       else install_tool "$t" || exit 1; fi
     done
     # the browser (story V3): Chromium from the pinned Playwright MCP's own Playwright (so the MCP finds the revision it
-    # drives), headless, and its system libraries (Playwright runs sudo apt-get); it must be there afterwards
-    if browser_chromium >/dev/null; then echo "chromium: present"
+    # drives), headless, and its system libraries (Playwright runs sudo apt-get), with the hub's node first (V7); it must be
+    # there afterwards
+    hub_node_path; if browser_chromium >/dev/null; then echo "chromium: present"
     else run npx -y "$(browser_mcp_pkg)" install-browser --with-deps chromium && { [ "$DRY" = 1 ] || browser_chromium >/dev/null; } ||
       { echo "server: Chromium was not installed ($(browser_mcp_pkg) install-browser)" >&2; exit 1; }; fi
     # docker (story V4), only the distribution's docker.io (installed, or in this run's apt list): published ports bypass
@@ -239,6 +262,7 @@ case "${1:-}" in
     if ! case $'\n'"$st" in *$'\n'absent*) true ;; *) false ;; esac; then echo "scheduled jobs: installed (bin/schedule install refreshes them)"
     else run "$H/bin/schedule" install || { echo "server: bin/schedule install failed" >&2; exit 1; }; fi
     echo "== one manual step, over SSH on this machine"
+    echo "  (log in again first: a new SSH session finds node and claude in ~/.local/bin)"
     echo "  1. claude            sign in with your Pro or Max login (Claude Code prints a link to open on your own computer)"
     echo "  2. $H/bin/keys set telegram"
     if [ "$DOCKER" = 1 ]; then case " $(id -nG 2>/dev/null) " in *" docker "*) ;; *) echo "  docker, without sudo (optional; not done for you): $(docker_group_line)" ;; esac; fi

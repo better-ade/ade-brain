@@ -8,9 +8,9 @@
 # The key shapes are one list, KEYS below; .ade/context/paste-guard.md.
 # The switch is read from this hub's committed hub.conf alone, in a subshell: never the environment, never one $HUB
 # names, never .local/hub.conf (a per-machine file could otherwise keep it set past bin/lib.sh's policy restore).
-# bin/paste-guard --scan: the same KEYS over plain text on stdin, for bin/ code (the access registry, story X1): exit 10
-# when it holds a key shape, 0 when not, anything else when it cannot tell (callers refuse then); prints nothing; never
-# reads hub.conf (the switch does not apply).
+# bin/paste-guard --scan: the same KEYS over plain text on stdin, for bin/ code (the access registry, story X1; the names
+# bin/keys takes for a key of your own, story K4): exit 10 when it holds a key shape, 0 when not, anything else when it
+# cannot tell (callers refuse then); prints nothing; never reads hub.conf (the switch does not apply).
 unset HUB_PASTE_GUARD
 if [ "${1:-}" = --scan ]; then SW=""; else
 H="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)" || exit 0

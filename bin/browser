@@ -54,7 +54,7 @@ mcp_args() { local o p; o="$(out_dir "$1")" || exit 1; ARGS=(--browser chromium 
   ARGS+=(--output-dir "$o"); }
 case "${1:-}" in
   run) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
-    exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
+    hub_node_path; exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
   mcp) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
     python3 -c 'import json, sys; print(json.dumps({"args": sys.argv[1:]}))' "${ARGS[@]}" ;;
   login) [ $# -eq 3 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; U="$3"

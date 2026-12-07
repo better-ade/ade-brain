@@ -75,8 +75,10 @@ absent. Two earlier rows were dropped by the owner on 2026-11-29 (story SP2).
   `qwen` (each its row's `secret`), `gemini` (`gemini-api-key`), `telegram` (`telegram-bot-token`, the bot for `bin/chat`, .ade/context/chat.md), with stored or missing and what the tool still needs for `bin/agent`. Never a value. `key_tools`, `key_secret` and
   `key_source` are in `bin/lib.sh`; a key tool with no provider row would show "not connected yet"; `gemini` is the Gemini CLI
   engine (story E1) and shows what it still needs (a sign-in counts as well as a key).
-- `bin/keys set <tool>` reads the key from a hidden prompt or stdin through `bin/secret --set`; `bin/keys forget <tool>` removes
-  it. Exit 2 for an unknown tool or extra argument, so a key on the command line is refused. Storing a key enables nothing.
+- `bin/keys set <tool|name>` reads the key from a hidden prompt or stdin through `bin/secret --set`; `bin/keys forget <tool|name>`
+  removes it. A name that is not a tool is a key of your own only when it passes the name rule (story K4,
+  .ade/context/hub-interface.md); any other name or an extra argument exits 2 and is never repeated, so a key-shaped
+  argument is refused. Storing a key enables nothing.
   `set` execs `bin/secret --set <name> --note <line>`: bin/secret prints the line (where the key went, `secret_store_label`,
   and how to share it sealed; story K1) on stderr only after the key is stored and read back; a failed, refused or
   cancelled store exits non-zero with no such line.

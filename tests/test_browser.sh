@@ -31,7 +31,7 @@ printf '%s\n' "\$@" > "\$S/websockify.argv"; echo \$\$ > "\$S/websockify.pid"; [
 for a; do case "\$a" in 127.0.0.1:*) port="\${a#127.0.0.1:}"; break ;; esac; done
 exec python3 -c '$LISTEN' "\$port"
 STUB
-printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "$S/npx.argv"\n' > "$S/bin/npx"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "$S/npx.argv"; printf "%%s\\n" "$PATH" > "$S/npx.path"\n' > "$S/bin/npx"   # PATH: story V7
 CH="$HOME/.cache/ms-playwright/chromium-1234/chrome-linux/chrome"
 # Chromium: holds SingletonLock (<host>-<pid>) in its profile while up, and writes its disk cache where it is told
 make_chromium() { mkdir -p "$(dirname "$CH")"; cat > "$CH" <<'STUB'
@@ -201,7 +201,19 @@ PY
   done
   grep -qi 'policy' .ade/context/browser.md && grep -qi 'same Unix user' .ade/context/browser.md || fail "the contract says folder isolation is policy, not a Unix boundary"
 }
+browser_run_node_first() {   # V7 AC6: on Linux, run execs npx with ~/.local/node/bin first when its node is there
+  make_chromium; conf '# none'; rm -rf "$HOME/.local/node" "$S/npx.path"
+  AGENT_PLATFORM=linux bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  assert_eq "$(cat "$S/npx.path")" "$PATH" "Linux with no ~/.local/node: PATH unchanged"
+  mkdir -p "$HOME/.local/node/bin"; printf '#!/bin/bash\n' > "$HOME/.local/node/bin/node"; chmod +x "$HOME/.local/node/bin/node"; rm -f "$S/npx.path"
+  AGENT_PLATFORM=linux bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  assert_eq "$(cat "$S/npx.path")" "$HOME/.local/node/bin:$PATH" "Linux: ~/.local/node/bin first"
+  grep -qx -- '@playwright/mcp@0.0.84' "$S/npx.argv" || fail "still the pinned MCP: $(cat "$S/npx.argv")"
+  rm -f "$S/npx.path"; AGENT_PLATFORM=macos bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  assert_eq "$(cat "$S/npx.path")" "$PATH" "macOS: PATH unchanged"
+  rm -rf "$HOME/.local/node"
+}
 
-ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged"
+ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok
