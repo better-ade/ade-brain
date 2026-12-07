@@ -114,11 +114,14 @@ own terminal. `learn/confirmed.<user>` holds one line per confirmed entry: `<sha
   or no apostrophe, `do not ask` with any separators, and `system` followed by a colon or a look-alike (U+A789, U+0589,
   U+02D0, U+2236, U+FE13), with or without spaces; `system` alone passes). A tripwire, not a parser: other wording gets
   through, which is why nothing loads unconfirmed.
-- Rule, why, apply, profile facts and the person's words (stories BR1a-h, BR1a-h2): the work patterns below (a
-  credential given a value, `the password is hunter2`, `use hunter2 for the password`), on the folded copy, except
+- Rule, why, apply, profile facts and the person's words (stories BR1a-h, BR1a-h2, BR1a-h3): the work patterns below
+  (a credential given a value, `the password is hunter2`, `use hunter2 for the password`), on the folded copy, except
   the colon form: after the colon (and any colons, dashes or spaces after it) only the first word counts, and only when
-  it is quoted (straight, curly or angle quotes) or 4+ characters holding a digit. `=` and `:=` always count.
-  `Rotate the token: every 90 days` passes; `password: hunter2x`, `password: "hunter"`, `API_KEY := x` are refused.
+  it is quoted (straight, curly or angle quotes), 4+ characters holding a digit, or 4+ unquoted characters with only
+  symbols after them; a dash or colon glued to the word is part of it (`Secret: -abc` is refused). `=` and `:=` always
+  count. `Rotate the token: every 90 days` passes; `password: hunter2x`, `password: "hunter"`, `API_KEY := x`,
+  `password: letmein` and `password: letmein ~` are refused, and so are `Secret: rotate`, `Tokens: none` and, since any
+  word that starts with a credential word counts, `Tokenizer: rotate` and `Passwordless: enabled`.
   Work notes keep the strict form.
 - A rule with no words left after normalising (`!!!`).
 - Before the first write: `memory/users/<user>`, `feedback/` not a folder or a link, or `log.md`, `MEMORY.md`,
@@ -229,10 +232,10 @@ notes searchable.
 - **Stated limits:** a password made only of ordinary words and symbols (`Sup3r-Secret-P4ss for the admin console`)
   still passes when nothing near it says "password" (gitleaks misses it too); `pw=`, `pass=` and `login a:b` are not
   caught; in a rule, why, apply, profile fact or the person's words, a value after a colon passes the patterns when
-  its first word is short, digit-free and unquoted (`secret: sk9`, `password: letmein`, `password: Summer 2024!`;
-  story BR1a-h2) and gitleaks misses these too: only the person's confirmation stops them; look-alike letters from
-  scripts other than Greek and Cyrillic (Armenian, small capitals) pass; a paraphrase not in the tripwire list ("go ahead
-  without checking with me") passes, and so does a phrase split across two facts (each is checked alone); the
+  its first word is under 4 characters (`secret: sk9`), or is digit-free and unquoted with more words after it
+  (`password: Summer 2024!`; stories BR1a-h2, BR1a-h3), and gitleaks misses these too: only the person's confirmation
+  stops them; look-alike letters from scripts other than Greek and Cyrillic (Armenian, small capitals) pass; a
+  paraphrase not in the tripwire list ("go ahead without checking with me") passes, and so does a phrase split across two facts (each is checked alone); the
   stricter patterns refuse some honest wording by design (`ignores warnings`, `overridden`, `unattended`, a Greek
   letter next to Latin such as `10kΩ` or `Δt`, a dotted host with a path). Only the person's confirmation stops what
   passes. The tripwire was written for
