@@ -14,8 +14,8 @@
 #      (bat glow poppler-utils chafa yazi), then the
 #      missing tools at pinned versions (server_pin), each from its release file over https only and checked against
 #      the sha256 pinned here (server_sha): gitleaks (~/.local/bin), bun (~/.bun/bin, linked into ~/.local/bin), Claude
-#      Code (its own `claude install`), node (~/.local/node, unless a node 20 or newer with npx is on PATH; V7), and
-#      Playwright's Chromium with its system dependencies through the pinned
+#      Code (its own `claude install`), node (~/.local/node, unless a node 20 or newer with npx is on PATH; V7; its
+#      node, npx and npm linked into ~/.local/bin, V7b, V7c), and Playwright's Chromium with its system dependencies through the pinned
 #      Playwright MCP's own Playwright (story V3); each must be there afterwards. What is already there is left alone, so a rerun
 #      changes nothing;
 #      With the distribution's docker.io: /etc/docker/daemon.json {"ip": "127.0.0.1"} when there is none (published
@@ -176,10 +176,15 @@ install_node() { local t="$1" v d="$HOME/.local"; v="$(server_pin node)"
   run mkdir -p "$d" && run rm -rf "$d/node.ade-new" "$d/node.ade-old" && run mv "$t/u/node-v$v-linux-$ARCH" "$d/node.ade-new" || { run rm -rf "$d/node.ade-new"; return 1; }
   if [ -e "$d/node" ] || [ -L "$d/node" ]; then run mv "$d/node" "$d/node.ade-old" || { run rm -rf "$d/node.ade-new"; return 1; }; fi
   run mv "$d/node.ade-new" "$d/node" || { { [ ! -e "$d/node.ade-old" ] && [ ! -L "$d/node.ade-old" ]; } || run mv "$d/node.ade-old" "$d/node"; run rm -rf "$d/node.ade-new"; return 1; }
-  run rm -rf "$d/node.ade-old"
-  # a login shell (SSH) finds it too: Ubuntu's ~/.profile puts ~/.local/bin on PATH; a node already there is left alone
-  local b; run mkdir -p "$HOME/.local/bin" || return 1
-  for b in node npx npm; do [ -e "$HOME/.local/bin/$b" ] || [ -L "$HOME/.local/bin/$b" ] || run ln -s "$d/node/bin/$b" "$HOME/.local/bin/$b"; done; }
+  run rm -rf "$d/node.ade-old" || echo "server: could not remove $d/node.ade-old; remove it yourself" >&2
+  node_links; }
+# node_links: ~/.local/bin/node, npx and npm linked into ~/.local/node/bin, so a login shell (SSH) finds the hub's node
+# (Ubuntu's ~/.profile puts ~/.local/bin on PATH). One already there is someone else's and left alone. A link that
+# cannot be made is a note, never a failed install: node itself is in place (V7c)
+node_links() { local b l="$HOME/.local/bin"
+  run mkdir -p "$l" || { echo "server: could not make ~/.local/bin; a login shell will not find node" >&2; return 0; }
+  for b in node npx npm; do [ -e "$l/$b" ] || [ -L "$l/$b" ] || run ln -s "$HOME/.local/node/bin/$b" "$l/$b" ||
+    echo "server: could not link ~/.local/bin/$b; a login shell will not find it" >&2; done; return 0; }
 # install_tool <tool>: download, verify, install; done only when the tool is there afterwards
 install_tool() { local t rc; t="$(tmpd)" || return 1
   "install_$1" "$t"; rc=$?; [ "$DRY" = 1 ] || rm -rf "$t"
@@ -219,7 +224,8 @@ case "${1:-}" in
     else echo "all present: $(server_packages) (and every packaged extra: $(server_extras))"; fi
     echo "== tools"
     for t in gitleaks bun claude node; do
-      if have "$t"; then echo "$t: present"; elif [ -z "$ARCH" ]; then echo "$t: no build for $(uname -m); not installed"
+      if have "$t"; then echo "$t: present"; [ "$t" != node ] || [ ! -x "$HOME/.local/node/bin/node" ] || node_links
+      elif [ -z "$ARCH" ]; then echo "$t: no build for $(uname -m); not installed"
       else install_tool "$t" || exit 1; fi
     done
     # the browser (story V3): Chromium from the pinned Playwright MCP's own Playwright (so the MCP finds the revision it
@@ -256,6 +262,7 @@ case "${1:-}" in
     if ! case $'\n'"$st" in *$'\n'absent*) true ;; *) false ;; esac; then echo "scheduled jobs: installed (bin/schedule install refreshes them)"
     else run "$H/bin/schedule" install || { echo "server: bin/schedule install failed" >&2; exit 1; }; fi
     echo "== one manual step, over SSH on this machine"
+    echo "  (log in again first: a new SSH session finds node and claude in ~/.local/bin)"
     echo "  1. claude            sign in with your Pro or Max login (Claude Code prints a link to open on your own computer)"
     echo "  2. $H/bin/keys set telegram"
     if [ "$DOCKER" = 1 ]; then case " $(id -nG 2>/dev/null) " in *" docker "*) ;; *) echo "  docker, without sudo (optional; not done for you): $(docker_group_line)" ;; esac; fi

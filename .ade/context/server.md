@@ -39,8 +39,9 @@ elsewhere); never as root (exit 2); needs `sudo` (`sudo -v`, exit 2 without).
    unpacked in the temp folder, its `bin/npx` there and its `bin/node --version` `v<v>`, then swapped into
    `~/.local/node` (as ade's A53: the new folder goes beside it as `node.ade-new`, an existing one is moved aside to
    `node.ade-old` and removed only once the new one is in place; a failed step leaves the old one as it was).
-   `node`, `npx` and `npm` are linked into `~/.local/bin` (as bun is) so that a login shell finds them;
-   one already there is left alone. node is present when a node 20 or newer with npx is on PATH, `~/.local/node/bin`
+   `node`, `npx` and `npm` are linked into `~/.local/bin` (as bun is) so that a login shell finds them,
+   whenever `~/.local/node` holds a node, on a rerun too (V7c); one already there is left alone;
+   a link that cannot be made is a note, not a failed install. node is present when a node 20 or newer with npx is on PATH, `~/.local/node/bin`
    first (`hub_node_path`, `hub_node_ok` in `bin/lib.sh`; the pinned Playwright MCP needs node 20); an older one
    counts as missing, and a distribution's
    node already installed is never removed. node's version is ade's `NODE_VERSION` and ade-computer's

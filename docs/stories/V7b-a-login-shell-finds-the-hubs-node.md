@@ -38,8 +38,8 @@ thorough review plus one adversarial pass, on the stronger model, and at most on
    someone else's. A link made by an earlier run still points into `~/.local/node/bin`, so it stays right after a
    swap.
 3. **The links are made only after a node is placed.** A node 20 or newer that was already on PATH, from nodesource
-   or nvm, gets no links: it is the person's own.
-4. **Tests 1 to 6 below are the V7 reviewer's.** All of them pass on bdc6a65, and each surviving mutant fails at least
+   or nvm, gets no links: it is the person's own. (V7c changes this: a node already in `~/.local/node` gets them too.)
+4. **Tests 1 to 5 below are the V7 reviewer's.** All of them pass on bdc6a65, and each surviving mutant fails at least
    one of them.
 
 ## The change (lines at bdc6a65, V7's branch)

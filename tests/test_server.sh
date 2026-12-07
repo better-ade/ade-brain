@@ -4,7 +4,7 @@
 # Hermetic: AGENT_PLATFORM=linux and fakes first on PATH (sudo, apt-get, apt-cache, apt-config, dpkg-query, sshd, ufw, ss,
 # systemctl, loginctl, curl, id, uname); nothing is installed, no network is reached, no real service is touched. The
 # fake release files have their own sha256, given to bin/server through AGENT_SERVER_SHA_FILE (test flag only). node's
-# fake tarball (story V7) holds a node that answers --version and -p, and a copy of the npx fake.
+# fake tarball (story V7) holds a node that answers --version and -p, a copy of the npx fake, and an npm (V7c).
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state" "$S/apt" "$S/dl"
@@ -79,10 +79,10 @@ mkdir -p "$S/g"; printf '#!/bin/bash\necho 8.30.1\n' > "$S/g/gitleaks"; chmod +x
 tar -czf "$S/dl/gitleaks.tar.gz" -C "$S/g" gitleaks
 python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("bun-linux-x64-baseline/bun", "#!/bin/bash\necho 1.3.9\n"); z.close()' "$S/dl/bun.zip"
 printf '#!/bin/bash\n[ "$1" = install ] || exit 1\nmkdir -p "$HOME/.local/bin"; printf "#!/bin/bash\\necho $2\\n" > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"\n' > "$S/dl/claude"
-# fake_node <dir> <version>: <dir>/bin/node answering --version with v<version> and -p with its major, and <dir>/bin/npx
-# (the npx fake); node_tar <version>: nodejs.org's tarball layout (node-v24.22.3-linux-x64/bin/...) with that node
+# fake_node <dir> <version>: <dir>/bin/node answering --version with v<version> and -p with its major, <dir>/bin/npx
+# (the npx fake) and <dir>/bin/npm (V7c); node_tar <version>: nodejs.org's tarball layout (node-v24.22.3-linux-x64/bin/...) with that node
 fake_node() { mkdir -p "$1/bin"; printf '#!/bin/bash\ncase "$1" in --version) echo v%s ;; -p) echo %s ;; esac\n' "$2" "${2%%.*}" > "$1/bin/node"
-  cp "$S/bin/npx" "$1/bin/npx"; chmod +x "$1/bin/node" "$1/bin/npx"; }
+  cp "$S/bin/npx" "$1/bin/npx"; printf '#!/bin/bash\n' > "$1/bin/npm"; chmod +x "$1/bin/node" "$1/bin/npx" "$1/bin/npm"; }
 node_tar() { rm -rf "$S/n"; fake_node "$S/n/node-v24.22.3-linux-x64" "$1"; tar -czf "$S/dl/node.tar.gz" -C "$S/n" node-v24.22.3-linux-x64; }
 node_tar 24.22.3
 pins() { printf 'gitleaks-x64 %s\nbun-x64 %s\nclaude-x64 %s\nnode-x64 %s\n' "$(sha "$S/dl/gitleaks.tar.gz")" "$(sha "$S/dl/bun.zip")" "$(sha "$S/dl/claude")" "$(sha "$S/dl/node.tar.gz")" > "$S/pins"; }
@@ -201,6 +201,7 @@ safety_rows() {   # AC3
 manual_step_printed() {   # AC4
   reset; install; assert_eq "$rc" 0 "install"
   grep -q "claude .*Pro or Max login" "$S/out" || fail "claude login step: $(cat "$S/out")"
+  grep -q "log in again first" "$S/out" || fail "says to log in again: $(cat "$S/out")"
   grep -q "bin/keys set telegram" "$S/out" || fail "telegram key step"
   grep -qi "public port" "$S/out" || fail "says nothing listens"
 }
@@ -219,7 +220,7 @@ dry_run_changes_nothing() {   # AC6
   # with SIGPIPE ignored, as CI runners leave it: a reader that closed early would make a writer's next write fail
   reset; ( trap '' PIPE; bin/server install --dry-run ) > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "dry run: $(cat "$S/err")"
   grep -q 'write error' "$S/err" && fail "a write failed in the dry run: $(cat "$S/err")"
-  assert_eq "$(changes)" "" "a dry run installs nothing"; [ ! -e "$S/units" ] && [ ! -d "$HOME/Project" ] && [ ! -e "$HOME/.local/bin/gitleaks" ] || fail "a dry run changed the machine"
+  assert_eq "$(changes)" "" "a dry run installs nothing"; [ ! -e "$S/units" ] && [ ! -d "$HOME/Project" ] && [ ! -e "$HOME/.local" ] || fail "a dry run changed the machine"
   grep -q '^+ sudo apt-get install -y -q --no-install-recommends git python3 tmux gh .* bat glow poppler-utils chafa$' "$S/out" || fail "prints the apt command, ade's tools too: $(cat "$S/out")"
   grep -q '^+ curl --proto =https --tlsv1.2 -fsSL -o .*gitleaks_8.30.1_linux_x64.tar.gz$' "$S/out" && grep -q '^+ curl .*bun-v1.3.9/bun-linux-x64-baseline.zip$' "$S/out" && grep -q '^+ curl .*claude-code-releases/2.1.330/linux-x64/claude$' "$S/out" || fail "prints the tool downloads: $(cat "$S/out")"
   grep -q 'install 2.1.330$' "$S/out" || fail "prints the claude install: $(cat "$S/out")"
@@ -331,10 +332,11 @@ server_npx_node_first() {   # V7 AC5: the Chromium step's npx runs with ~/.local
   reset; install; assert_eq "$(cut -d: -f1 "$S/npx.path" 2>/dev/null)" "$HOME/.local/node/bin" "the Chromium step's npx, node just installed"
 }
 server_contract_node() {   # V7 AC8: the contract names node's pin and the three places that change together, not apt's nodejs;
-  # V7b AC6: and the links in ~/.local/bin
+  # V7b AC6: and the links in ~/.local/bin; V7c AC7: made on a rerun too, and a link that cannot be made is a note
   local c=.ade/context/server.md k
   for k in '24.22.3' '~/.local/node' 'NODE_VERSION' 'image/versions.env' 'NODE_SHA256_LINUX_' 'A version change changes all three' \
-      '`node`, `npx` and `npm` are linked into `~/.local/bin`' 'a login shell finds them' 'one already there is left alone'; do
+      '`node`, `npx` and `npm` are linked into `~/.local/bin`' 'a login shell finds them' 'one already there is left alone' \
+      'on a rerun too' 'a link that cannot be made is a note'; do
     grep -qF -- "$k" "$c" || fail "$c names $k"; done
   grep -nE 'nodejs([^.]|$)' "$c" && fail "$c no longer names apt's nodejs"; true
 }
@@ -375,7 +377,8 @@ server_node_login_path() {   # V7b AC7: node, npx and npm linked into ~/.local/b
   # apt's; one already there is someone else's and left alone; a second install keeps the links; a node 22 on PATH gets none
   local b
   reset; install; assert_eq "$rc" 0 "install: $(cat "$S/err")"
-  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "~/.local/bin/$b links into ~/.local/node/bin"; done
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "~/.local/bin/$b links into ~/.local/node/bin"
+    [ -x "$HOME/.local/bin/$b" ] || fail "~/.local/bin/$b runs"; done
   rm -rf "$S/apt-node"; fake_node "$S/apt-node" 18.19.1
   assert_eq "$(PATH="$HOME/.local/bin:$S/apt-node/bin:$PATH"; hash -r; node --version)" v24.22.3 "a login PATH (~/.local/bin before apt's node 18)"
   reset; mkdir -p "$HOME/.local/bin"; printf '#!/bin/bash\necho mine\n' > "$HOME/.local/bin/node"; chmod +x "$HOME/.local/bin/node"
@@ -409,10 +412,37 @@ server_node_dangling_old() {   # V7b AC9: ~/.local/node is a dangling link and t
   assert_eq "$(readlink "$HOME/.local/node")" "$S/nowhere" "the dangling link is back at ~/.local/node"
   assert_eq "$(ls -a "$HOME/.local" | grep node)" node "nothing beside ~/.local/node"
 }
+# story V7c: a link that cannot be made is a note; a rerun links a node already there; an old node left is a note.
+# present_tools: gitleaks, bun and claude on PATH, so only node is installed (none of them writes to ~/.local/bin);
+# absent_tools takes them away again (reset does not)
+present_tools() { local c; for c in gitleaks bun claude; do printf '#!/bin/bash\necho x\n' > "$S/bin/$c"; chmod +x "$S/bin/$c"; done; }
+absent_tools() { rm -f "$S/bin/gitleaks" "$S/bin/bun" "$S/bin/claude"; }
+server_node_links_fail() {   # V7c AC1: ~/.local/bin takes no link, or cannot be made: node in place, the install goes on, a note says so
+  local b; reset; present_tools
+  mkdir -p "$HOME/.local/bin"; chmod 555 "$HOME/.local/bin"; install; chmod 755 "$HOME/.local/bin"
+  assert_eq "$rc" 0 "links refused: $(cat "$S/err")"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "links refused: node in place"
+  for b in node npx npm; do grep -q "could not link ~/.local/bin/$b" "$S/err" || fail "a note names ~/.local/bin/$b: $(cat "$S/err")"; done
+  rm -rf "$HOME/.local"; mkdir -p "$HOME/.local"; : > "$HOME/.local/bin"; install; absent_tools
+  assert_eq "$rc" 0 "no ~/.local/bin: $(cat "$S/err")"; grep -q "could not make ~/.local/bin" "$S/err" || fail "a note: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "no ~/.local/bin: node in place"
+}
+server_node_links_rerun() {   # V7c AC2: V7 placed ~/.local/node and made no links; a rerun says present, downloads nothing, links it
+  local b; reset; present_tools; fake_node "$HOME/.local/node" 24.22.3; install; absent_tools
+  assert_eq "$rc" 0 "rerun: $(cat "$S/err")"; grep -qx 'node: present' "$S/out" || fail "node present: $(cat "$S/out")"
+  grep -q 'nodejs.org' "$S/calls" && fail "a rerun downloads node again: $(grep curl "$S/calls")"
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "a rerun links ~/.local/bin/$b"; done
+}
+server_node_old_left() {   # V7c AC5: the old node cannot be removed: the new one in place, the install goes on, a note says so
+  reset; present_tools; fake_node "$HOME/.local/node" 18.19.1; chmod 555 "$HOME/.local/node/bin"; install
+  chmod 755 "$HOME/.local/node.ade-old/bin" "$HOME/.local/node/bin" 2>/dev/null; absent_tools
+  assert_eq "$rc" 0 "old node kept: $(cat "$S/err")"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "the new node in place"
+  grep -q 'could not remove .*node.ade-old; remove it yourself' "$S/err" || fail "a note: $(cat "$S/err")"
+}
 
 ALL="installs_missing_from_fixed_list downloads_verified refuses_root_needs_sudo safety_rows manual_step_printed status_report dry_run_changes_nothing docker_engine"
 ALL="$ALL server_node_pinned server_node_install server_node_present server_node_swap server_npx_node_first server_contract_node"
 ALL="$ALL server_node_tar_fails server_node_swap_rollback server_node_links server_node_20 server_node_stale"
 ALL="$ALL server_node_login_path server_node_move_fails server_node_dangling_old"
+ALL="$ALL server_node_links_fail server_node_links_rerun server_node_old_left"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok
