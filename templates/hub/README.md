@@ -45,6 +45,7 @@ A task runs one of four ways; the main agent names the one it picks when it star
 | `bin/doctor` | what this Mac can reach; never prints a secret |
 | `bin/briefing`, `bin/schedule install` | the morning briefing; the launchd jobs (briefing, monitor, sync, recover at login, chat with `HUB_CHAT=telegram`) |
 | `bin/chat setup`, `bin/chat start\|stop\|status` | the main session on Telegram (paired account only) |
+| `bin/choose <file>`, `bin/choose --chat <file>` | a brainstorm's options as one ADE page to pick from (`.local/choices/`), or one numbered Telegram message |
 | `bin/recover` | after a crash or reboot: stale locks, dead agents (ticket blocked, work kept), a torn event log, a full disk; `bin/doctor` shows the same checks |
 | `bin/monitor` | run every folder's `monitors.d/*.sh`; journal status changes and ALERTs, notify on ALERT |
 | `bin/work --model M --agent-model [name=]M` | override this hub's models for one session (defaults in `hub.conf`; subagents with no model use an inherited `CLAUDE_CODE_SUBAGENT_MODEL`, else `HUB_SUBAGENT_MODEL`) |
