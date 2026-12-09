@@ -499,6 +499,11 @@ The first build step of HS3a, HS3b and HS3c is to run each check below and recor
     `Bash(*bin/link*)`, `Bash(*bin/invite*)`, `Bash(*bin/join*)`, `Bash(*.local/hubs*)`, `Edit(/hubs/**)` and
     `Write(/hubs/**)`, and `permissions.deny` holds the three `.local/hubs` entries.
 
+**HS3a verification (2026-12-09): Done.** The reviewer (not the builder) ran `bash tests/run.sh` on 8b36dba in a clean
+detached worktree: exit 0, 66 ok, 0 FAIL, 2260 s. ACs 1-10 each map to the named test, all run, none skipped. Review:
+thorough plus one adversarial pass; one fix round (N1-N4, N6-N8), checked against the diff. N5 (fetch size cap), the
+sync-lock race and N9 (review-mode listing) go to HS3a-2.
+
 ## HS3a-2: the refresh (tests/test_sync.sh, test_link.sh)
 1. `test_sync.sh hs3a2_refresh_moves_head`: after the other hub gains a commit, and after it force-pushes, `bin/sync
    --auto` moves `refs/linked/head` to it. This also holds while another process holds the hub's sync lock.
