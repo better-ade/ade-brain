@@ -103,6 +103,13 @@ echo d1 >> memory/MEMORY.md; bin/sync --auto; assert_eq "$?" "0" "behind: exit 0
 git --git-dir="$B" log --pretty=%s | grep -qx elsewhere || fail "remote commit lost"
 assert_eq "$(git --git-dir="$B" rev-parse HEAD)" "$(git rev-parse HEAD)" "behind: pushed after rebase"
 [ -f docs/from-elsewhere.md ] || fail "remote change not pulled"; grep -q "synced after rebase" "$L" || fail "rebase logged"
+CHECK=hs3a_deleted_docs_not_committed
+# story HS3a, a regression guard: a deleted docs/ is never committed (only hubs/ is added with -A)
+rm -rf docs; echo g1 >> memory/MEMORY.md; bin/sync --auto; assert_eq "$?" 0 "$CHECK: exit"
+[ -n "$(git ls-files docs)" ] || fail "$CHECK: docs/ left the index"
+git show --name-only --pretty=format: HEAD | grep -qx memory/MEMORY.md || fail "$CHECK: the rest not synced"
+[ -z "$(git log --diff-filter=D --name-only --pretty=format: -- docs)" ] || fail "$CHECK: a commit deletes docs/"
+git checkout -q -- docs
 # unreachable remote: exit 1, commit kept, logged
 git remote set-url origin /nonexistent; echo e1 >> memory/MEMORY.md; bin/sync --auto; assert_eq "$?" "1" "unreachable: exit 1"
 git log -1 --pretty=%s | grep -q "^sync " || fail "unreachable: commit not kept"; grep -q "failed: push failed" "$L" || fail "push failure logged"

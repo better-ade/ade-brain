@@ -1,0 +1,80 @@
+#!/bin/bash
+# bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R]
+#        | --own <name> [--yes|--ref R] | --remove <name> [--yes|--ref R]
+# Links another hub, read-only (story HS3a; contract in .ade/context/linked-hubs.md). hubs/<name>/LINK.md (tracked)
+# holds repo:, owner:, since: and joined: yes or member: yes, never a class. The other hub is a bare fetch of its newest
+# commit in .local/hubs/<name>/repo.git: never checked out, so no file, hook, filter, symlink or submodule of theirs is
+# on disk, and never pushed. --own (a person only) writes .local/hubs/<name>/class (own, this machine only).
+# --remove deletes LINK.md and .local/hubs/<name>/ (its fetch and class).
+# It asks first: at a terminal (at most AGENT_CONFIRM_WAIT seconds, default 300); in an agent session through bin/chat
+# (exit 3 with a ref; the same command with --ref <ref> runs after the yes). --yes skips the question, a person only.
+# Exit: 0 done; 1 no, no answer, refused, or the fetch failed; 2 bad input, or --yes/--own in an agent session; 3 asked.
+set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
+usage() { die "usage: bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R] | --own <name> | --remove <name>" 2; }
+# --yes and --own: a person only, before anything is read or written
+for a in "$@"; do case "$a" in --yes|--own) person_only "bin/link $a" ;; esac; done
+ARGS=("$@"); mode=add n="" u="" o="" own="" joined="" member=""
+case "${1:-}" in
+  --own|--remove) [ $# -ge 2 ] || usage; mode="${1#--}"; n="$2"; shift 2 ;;
+  ""|-*) usage ;;
+  *) [ $# -ge 2 ] || usage; n="$1"; u="$2"; shift 2 ;;
+esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes) shift ;;
+    --ref) [ $# -ge 2 ] || usage; shift 2 ;;
+    --owner) [ "$mode" = add ] && [ $# -ge 2 ] || usage; o="$2"; shift 2 ;;
+    --own) [ "$mode" = add ] || usage; own=1; shift ;;
+    --joined) [ "$mode" = add ] || usage; joined=1; shift ;;
+    --member) [ "$mode" = add ] || usage; member=1; shift ;;
+    *) usage ;;
+  esac
+done
+link_name_ok "$n" || die "bad name (a-z, 0-9 and -, at most 40, not starting with -)" 2
+L="hubs/$n/LINK.md"; D=".local/hubs/$n"
+# nothing is written through a symlink left in hubs/ or .local/hubs/
+for p in hubs "hubs/$n" "$L" .local/hubs "$D" "$D/class"; do [ -L "$p" ] && die "refused: $p is a symlink"; done
+
+if [ "$mode" = remove ]; then
+  [ -f "$L" ] || [ -d "$D" ] || die "no link hubs/$n"
+  confirm link "Remove the link hubs/$n and its copy on this machine?" "${ARGS[@]}"
+  rm -f "$L"; rmdir "hubs/$n" 2>/dev/null; rmdir hubs 2>/dev/null; rm -rf "$D" || die "could not remove $D"
+  echo "removed hubs/$n (bin/sync commits the removal)"; exit 0
+fi
+if [ "$mode" = own ]; then
+  [ -f "$L" ] || die "no link hubs/$n"
+  confirm link "Mark hubs/$n as your own on this machine? Non-Anthropic providers may then read it." "${ARGS[@]}"
+  mkdir -p "$D" && echo own > "$D/class" || die "could not write $D/class"
+  echo "hubs/$n is your own on this machine"; exit 0
+fi
+
+link_url_ok "$u" || die "refused: use https:// or ssh, no user or token, no spaces, at most 200 characters" 2
+since="$(date -u +%Y-%m-%d)"
+if [ -f "$L" ]; then   # a re-link of the same repo keeps since:, its flags, and its owner unless --owner is given
+  grep -qxF "repo: $u" "$L" || die "hubs/$n links another repo (bin/link --remove $n first)"
+  s="$(sed -n 's/^since: //p' "$L" | head -1)"; [[ $s =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && since="$s"
+  grep -qx 'joined: yes' "$L" && joined=1; grep -qx 'member: yes' "$L" && member=1
+  [ -n "$o" ] || o="$(sed -n 's/^owner: //p' "$L" | head -1)"; [[ $o =~ ^[A-Za-z0-9._\ -]{1,40}$ ]] || o=""
+fi
+o="${o:-$n}"; [[ $o =~ ^[A-Za-z0-9._\ -]{1,40}$ ]] || die "bad --owner (letters, digits, space, . _ -; at most 40)" 2
+echo "this copies all of $u (every folder, ACCESS.md, memory) to this machine"
+q="Link hubs/$n to $u? This copies all of it (every folder, ACCESS.md, memory) to this machine."
+[ -n "$own" ] && q="$q As your own: non-Anthropic providers may read it."
+confirm link "$q" "${ARGS[@]}"
+
+# fetch into a temp dir first: a failed fetch leaves no LINK.md and no repo.git
+mkdir -p .local/hubs || die "could not make .local/hubs"
+T="$(mktemp -d ".local/hubs/.tmp-$n.XXXXXX")" || die "could not make a temp dir in .local/hubs"
+trap 'rm -rf "$T"; rmdir .local/hubs 2>/dev/null' EXIT
+link_init_at "$T/repo.git" "$u" 2>/dev/null || die "could not set up the copy of $u"
+link_fetch_at "$T/repo.git" 2>/dev/null; rc=$?   # git's own messages hold the remote's text: never shown
+[ "$rc" = 124 ] && die "could not fetch $u: timed out"
+[ "$rc" = 0 ] || die "could not fetch $u (check the URL and that you can read it)"
+mkdir -p "$D" && rm -rf "$D/repo.git" && mv "$T/repo.git" "$D/repo.git" || die "could not put the copy in $D"
+[ -n "$own" ] && { echo own > "$D/class" || die "could not write $D/class"; }
+# LINK.md last
+mkdir -p "hubs/$n" || die "could not make hubs/$n"
+{ printf 'repo: %s\nowner: %s\nsince: %s\n' "$u" "$o" "$since"
+  [ -z "$joined" ] || echo 'joined: yes'; [ -z "$member" ] || echo 'member: yes'; } > "hubs/$n/.LINK.md.$$" \
+  && mv -f "hubs/$n/.LINK.md.$$" "$L" || { rm -f "hubs/$n/.LINK.md.$$"; die "could not write $L"; }
+echo "linked hubs/$n: $u at $(link_git_at "$D/repo.git" rev-parse --short refs/linked/head 2>/dev/null)"

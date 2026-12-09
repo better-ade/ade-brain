@@ -7,7 +7,7 @@
 # one line per run in $AGENT_SYNC_LOG (default $(state_dir)/logs/sync.log). HUB_AUTO_SYNC=0 in hub.conf turns it off.
 # Once a day --auto also runs bin/update --nightly (story U1). Exit 0 = synced, nothing to do or skipped; 1 = failed.
 set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
-PATHS="README.md CLAUDE.md ACCESS.md memory journal reports projects ops docs bin templates tests .claude .githooks .github .gitignore .bigfiles-allow launchd .ade _bmad _bmad-output llms.txt"
+PATHS="README.md CLAUDE.md ACCESS.md memory journal reports projects ops docs bin templates tests .claude .githooks .github .gitignore .bigfiles-allow hubs launchd .ade _bmad _bmad-output llms.txt"
 MODE="${1:-}"
 if [ "$MODE" != "--yes" ] && [ "$MODE" != "--auto" ]; then
   # review: read-only, the index is left as it is
@@ -52,9 +52,21 @@ if [ "$MODE" = "--yes" ]; then
   LOCK="$(sync_lock_path)"; sync_lock_take "$LOCK" "$(sync_lock_wait)" warn || { echo "another sync is running" >&2; exit 1; }
   trap 'sync_lock_release "$LOCK"' EXIT
 fi
-for p in $PATHS; do [ -e "$p" ] && git add -- "$p"; done
+# story HS3a (.ade/context/linked-hubs.md): under hubs/ only each link's LINK.md is synced (the .gitignore keeps the rest
+# out, and a note staged by force stays staged, uncommitted). A repo inside hubs/ (a checkout of another hub: their files,
+# hooks and filters) is refused before anything is staged. Without the .gitignore lines hubs/ is skipped, the rest synced.
+say() { if [ "$MODE" = --auto ]; then log "$*"; else echo "$*" >&2; fi; }
+for g in hubs/.git hubs/*/.git; do [ -e "$g" ] && { say "refused: a repo inside hubs/ ($g); nothing synced"; exit 1; }; done
+hubs=""; { [ -e hubs ] || git ls-files --error-unmatch -- hubs >/dev/null 2>&1; } && hubs=1
+if [ -n "$hubs" ] && ! { git check-ignore -q hubs/x/y && ! git check-ignore -q hubs/x/LINK.md; }; then
+  hubs=""; PATHS="${PATHS/ hubs / }"; say "skipped hubs/: .gitignore lacks hubs/*/* and !hubs/*/LINK.md (see .ade/context/linked-hubs.md)"
+fi
+for p in $PATHS; do [ "$p" = hubs ] && continue; [ -e "$p" ] && git add -- "$p"; done
+[ -n "$hubs" ] && git add -A -- hubs   # -A on hubs/ alone: a removed link is committed even when hubs/ went with it
 FILES=()
-while IFS= read -r f; do FILES+=("$f"); done < <(git diff --cached --name-only -- $PATHS)
+while IFS= read -r f; do
+  [[ $f == hubs/* ]] && ! [[ $f =~ ^hubs/[a-z0-9][a-z0-9-]*/LINK\.md$ ]] && continue
+  FILES+=("$f"); done < <(git diff --cached --name-only -- $PATHS)
 ahead=0; git rev-parse -q --verify '@{u}' >/dev/null 2>&1 && ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)
 if [ "${#FILES[@]}" -eq 0 ] && { [ "$MODE" != "--auto" ] || [ "$ahead" = 0 ]; }; then
   if [ "$MODE" = "--auto" ]; then log "nothing to sync"; else echo "nothing to sync"; fi; exit 0
