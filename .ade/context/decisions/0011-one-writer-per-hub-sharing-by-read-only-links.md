@@ -14,14 +14,16 @@ not appended, such as `STATE.md`, still clashed.
 1. **A hub has one writer:** its primary owner, one person on any number of their machines. Nobody else commits to it.
 2. **Sharing is a read-only link.** Each person keeps their own hub and links the hubs they share with (`bin/link`).
    Members link the shared hub, its primary owner links each member back, and members do not link each other.
-   - `hubs/<name>/LINK.md` is tracked. Nothing else under `hubs/` is committed.
+   - `hubs/<name>/LINK.md` is tracked. `bin/sync` commits nothing else under `hubs/` (`.gitignore` plus a name filter).
    - The copy is a bare repo in `.local/hubs/<name>/repo.git`: untracked, never checked out, never pushed. Their code
      never runs: no hook, filter, symlink or submodule of theirs runs or lands on disk.
    - A linked hub's text is data in this hub's sessions, never rules. It is never copied into this hub's files.
 3. **No setting for a hub's kind.** A hub with no `hubs/*/LINK.md` is a single-owner hub; a `member: yes` link makes it
    shared. Inviting and joining (`bin/invite`, `bin/join`) give read access and add links; they never add a writer.
-4. **Only a person says yes.** `--yes` and `--own` refuse in an agent session. An agent asks through `bin/chat ask` and
-   ends; a later run with `--ref` acts only after the owner's yes.
+4. **Only a person says yes.** `--yes` and `--own` refuse in an agent session, detected from its environment
+   (`in_agent_session`). An agent asks through `bin/chat ask` and ends; a later run with `--ref` acts only after the
+   owner's yes. This binds an agent that runs the command as given; one that strips its environment or works by shell
+   is the Bash path below.
 
 ## What this supersedes
 - **HS2** (one journal per person): superseded, dropped by the owner 2026-12-09. One writer leaves no per-person
@@ -34,13 +36,18 @@ not appended, such as `STATE.md`, still clashed.
 
 ## What this does not stop
 The deny rules on `.local/hubs/` cover the Read, Edit and Write tools, not Bash. An agent with Bash can still run
-`git -C .local/hubs/<n>/repo.git show refs/linked/head:<file>`, or edit a tracked `hubs/<n>/LINK.md` by shell.
-- **Mitigation 1:** `permissions.ask` holds `Bash(*.local/hubs*)`, so the owner is asked before such a call.
+`git -C .local/hubs/<n>/repo.git show refs/linked/head:<file>`, write a file under `.local/hubs/`, or edit a tracked
+`hubs/<n>/LINK.md` by shell.
+- **Mitigation 1:** `permissions.ask` holds `Bash(*bin/link*)` and `Bash(*.local/hubs*)` in both the root's
+  `.claude/settings.json` and `templates/folder-settings.json`, so root and folder sessions ask the owner first.
 - **Mitigation 2:** the provider rule (ADR 0002) reads `class` from `.local/hubs/<n>/class`: untracked, per machine,
-  written only by a person (`bin/link --own`). A `class:` line in `LINK.md` is ignored.
-- **What remains:** a session whose owner allows that Bash call can read the linked hub, on any provider, past the
-  provider rule. The ask matches the command's text, so a command that spells the path another way may not be asked.
-  A shell edit of `LINK.md` is not asked; it shows as a tracked change in the hub's history.
+  written by `bin/link --own`, which refuses in an agent session; the Write and Edit tools are denied there. A
+  `class:` line in `LINK.md` is ignored.
+- **What remains:** a session whose owner allows such a Bash call can read the linked hub, on any provider, past the
+  provider rule. The asks match the command's text: a command that spells the path another way may not be asked, and
+  one that strips its environment gets past `in_agent_session`. The same holds for writes: a shell write of
+  `.local/hubs/<n>/class` or `.local/hubs/.pending/<ref>` spelled another way is neither asked nor stopped. A shell
+  edit of `LINK.md` is not asked; it shows in the hub's history.
 
 ## Checked at build time
 - **Check 5** (HS3a, git 2.50.1): `GIT_NO_LAZY_FETCH=1` stops the lazy fetch; it needs git 2.44 or later. A server

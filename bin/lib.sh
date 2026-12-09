@@ -1258,6 +1258,9 @@ link_fetch_at() {   # <repo.git> [secs]: 0 ok; 124 timeout; else git's exit. New
   run_timeout "${2:-${AGENT_LINK_TIMEOUT:-60}}" env "${LINK_ENV[@]}" git "${c[@]}" --git-dir="$1" \
     fetch -q --depth 1 --no-tags --no-recurse-submodules --filter=blob:limit=1m origin '+HEAD:refs/linked/head' </dev/null; }
 link_fetch() { link_fetch_at "$(link_dir "$1")/repo.git" "${2:-}"; }
+# hubs_gitignore_ok [name]: the hub's .gitignore ignores hubs/<name>/x and not hubs/<name>/LINK.md (patterns only: --no-index)
+hubs_gitignore_ok() { local n="${1:-x}"; git check-ignore -q --no-index "hubs/$n/x" || return 1
+  git check-ignore -q --no-index "hubs/$n/LINK.md"; [ $? = 1 ]; }
 link_class() { [ "$(head -1 "$(link_dir "$1")/class" 2>/dev/null)" = own ] && echo own; return 0; }   # never from LINK.md
 person_only() { in_agent_session && die "$1 is for a person at a terminal" 2; return 0; }   # --yes --accept --decline --own
 # confirm <cmd> <question> <args...>: returns 0 for a yes, now; otherwise it exits: 1 no, no answer, no terminal, or a
@@ -1285,7 +1288,9 @@ confirm() {
     [ "$rc" = 2 ] && die "refused: bin/chat would not send the question; nothing changed"
     [ "$rc" = 0 ] || die "ask not sent (bin/chat exit $rc); nothing changed"
     r="$(printf '%s\n' "$r" | tail -1)"; [[ $r =~ ^[a-z]{5}$ ]] || die "ask not sent (no ref); nothing changed"
-    { [ ! -L "$p" ] && (umask 077; mkdir -p "$p") && printf '%s\n' "$h" > "$p/$r"; } || die "could not record ask $r"
+    # a ref already there (or a symlink) is never written over or through: set -C opens it O_EXCL
+    { [ ! -L "$p" ] && (umask 077; mkdir -p "$p") && [ ! -e "$p/$r" ] && [ ! -L "$p/$r" ] \
+      && (set -C; umask 077; printf '%s\n' "$h" > "$p/$r") 2>/dev/null; } || die "could not record ask $r; nothing changed"
     echo "asked $r; after the yes, run the same command with --ref $r"; exit 3
   fi
   [ -n "$yes" ] && return 0

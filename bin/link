@@ -74,7 +74,9 @@ mkdir -p "$D" && rm -rf "$D/repo.git" && mv "$T/repo.git" "$D/repo.git" || die "
 [ -n "$own" ] && { echo own > "$D/class" || die "could not write $D/class"; }
 # LINK.md last
 mkdir -p "hubs/$n" || die "could not make hubs/$n"
+t="$(mktemp "hubs/$n/.LINK.md.XXXXXX")" || die "could not write $L"
 { printf 'repo: %s\nowner: %s\nsince: %s\n' "$u" "$o" "$since"
-  [ -z "$joined" ] || echo 'joined: yes'; [ -z "$member" ] || echo 'member: yes'; } > "hubs/$n/.LINK.md.$$" \
-  && mv -f "hubs/$n/.LINK.md.$$" "$L" || { rm -f "hubs/$n/.LINK.md.$$"; die "could not write $L"; }
+  [ -z "$joined" ] || echo 'joined: yes'; [ -z "$member" ] || echo 'member: yes'; } > "$t" \
+  && chmod 644 "$t" && mv -f "$t" "$L" || { rm -f "$t"; die "could not write $L"; }
 echo "linked hubs/$n: $u at $(link_git_at "$D/repo.git" rev-parse --short refs/linked/head 2>/dev/null)"
+hubs_gitignore_ok "$n" || echo "link: note: bin/sync skips hubs/ until .gitignore has the lines hubs/*, !hubs/*/, hubs/*/* and !hubs/*/LINK.md (see .ade/context/linked-hubs.md)" >&2

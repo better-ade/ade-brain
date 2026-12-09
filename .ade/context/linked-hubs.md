@@ -28,7 +28,8 @@ HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
   - `<name>/lock/`, `<name>/skipped`: HS3a-2's (the refresh). A link over them leaves them and replaces only
     `repo.git`.
   - `.pending/<ref>`: one per agent ask, holding `git hash-object` of `link\0<args without --ref R>\0...`. Kept while
-    the ask is pending or denied; removed by the one run that uses it after the yes.
+    the ask is pending or denied; removed by the one run that uses it after the yes. Written only when new (no file or
+    symlink there; opened with `set -C`); else exit 1, nothing changed.
   - `.tmp-<name>.XXXXXX/`: a fetch in progress; removed on exit. A failed fetch leaves no LINK.md and no `repo.git`.
 - **Every git call on a link** (`link_git_at`, `link_init_at`, `link_fetch_at` in bin/lib.sh): `-c
   core.hooksPath=/dev/null`, `protocol.allow=never` with only https, ssh (and file in tests) allowed, `--git-dir`
@@ -49,20 +50,37 @@ HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
   - The link question: `Link hubs/<name> to <url>? This copies all of it (every folder, ACCESS.md, memory) to this
     machine.` plus ` As your own: non-Anthropic providers may read it.` with `--own`. Before it, stdout says `this
     copies all of <url> (every folder, ACCESS.md, memory) to this machine`.
+- **The `.gitignore` check** (`hubs_gitignore_ok [name]` in bin/lib.sh, patterns only, `git check-ignore
+  --no-index`): `hubs/<name>/x` is ignored and `hubs/<name>/LINK.md` is not. The template's four lines `hubs/*`,
+  `!hubs/*/`, `hubs/*/*`, `!hubs/*/LINK.md` pass. `.gitignore` is not updated by bin/update (owned-paths: exclude), so
+  an older hub adds the lines by hand. When they are missing, `bin/link` still links and then prints one stderr line
+  `link: note: bin/sync skips hubs/ until .gitignore has the lines ... (see .ade/context/linked-hubs.md)`.
 - **`bin/sync`** (`--yes` and `--auto`): `hubs` is in PATHS.
-  - A `hubs/.git` or `hubs/*/.git`: `refused: a repo inside hubs/ (<path>); nothing synced`, exit 1, nothing staged.
-  - Only when `hubs/` exists or is tracked: the hub's `.gitignore` must ignore `hubs/x/y` and not `hubs/x/LINK.md`
-    (the template's four lines `hubs/*`, `!hubs/*/`, `hubs/*/*`, `!hubs/*/LINK.md`); else one line `skipped hubs/:
-    .gitignore lacks ...` per run and the rest is synced. `.gitignore` is not updated by bin/update (owned-paths:
-    exclude), so an older hub adds the lines by hand.
+  - Any `.git` under `hubs/` (`find hubs -name .git`, dot-named dirs such as `hubs/.x/.git` included): `refused: a
+    repo inside hubs/ (<path>); nothing synced`, exit 1, nothing staged.
+  - Only when `hubs/` exists or is tracked: without the `.gitignore` lines, one line `skipped hubs/: .gitignore lacks
+    ...` per run, and the rest is synced.
   - `hubs` is added alone with `git add -A` (a removed last link is committed); the other paths as before (a deleted
-    `docs/` is never committed). Of what is staged under `hubs/`, only `hubs/<name>/LINK.md` is committed.
-- **Permissions** (the template's root `.claude/settings.json`): ask `Bash(*bin/link*)`, `Bash(*bin/invite*)`,
-  `Bash(*bin/join*)`, `Bash(*.local/hubs*)`, `Edit(/hubs/**)`, `Write(/hubs/**)`; deny `Read(/.local/hubs/**)`,
-  `Edit(/.local/hubs/**)`, `Write(/.local/hubs/**)`.
+    `docs/` is never committed). Of what is staged under `hubs/`, only `hubs/<name>/LINK.md` is committed, and only
+    as one regular-file entry (index mode `100644`, stage 0) or its removal: a symlink (`120000`) or a repo (`160000`)
+    LINK.md stays staged, uncommitted.
+- **Permissions**, the same rules in both files, nothing allowed:
+  - The root's `.claude/settings.json` (paths from the hub root): ask `Bash(*bin/link*)`, `Bash(*bin/invite*)`,
+    `Bash(*bin/join*)`, `Bash(*.local/hubs*)`, `Edit(/hubs/**)`, `Write(/hubs/**)`; deny `Read(/.local/hubs/**)`,
+    `Edit(/.local/hubs/**)`, `Write(/.local/hubs/**)`.
+  - `templates/folder-settings.json` (folder sessions, `projects/<x>` and `ops/<x>`): the same, with `//**/` for `/`
+    (`Edit(//**/hubs/**)`, `Read(//**/.local/hubs/**)` and so on).
 - **Variables:** `AGENT_CONFIRM_WAIT` (terminal wait, s), `AGENT_LINK_TIMEOUT` (fetch limit, s), `AGENT_LINK_FILE_OK`
   (tests only: file:// URLs). Later slices: `AGENT_LINK_DEADLINE` (HS3a-2), `AGENT_NO_LINKED` (HS3b),
   `HUB_OWNER_EMAILS` (HS3c).
+
+## The test that their code never runs
+
+`tests/test_link.sh hs3a_their_code_never_runs` (HS3 AC 6) covers `bin/link` and `bin/sync --auto` in HS3a. HS3a-2
+adds the refresh (`bin/link --refresh`) and HS3b both `bin/context` forms to the same test, each run under the same
+hostile HOME (an absolute `core.hooksPath` and a required smudge filter) before its checks. Its control proves that
+HOME's hook fires on a plain fetch. The hub's own test remote gets `core.hooksPath=/dev/null`: a real remote is a
+server and never reads the person's HOME.
 
 ## Checked at build time (HS3a)
 
