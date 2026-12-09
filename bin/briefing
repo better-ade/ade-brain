@@ -1,6 +1,12 @@
 #!/bin/bash
-# bin/briefing: the morning summary by the hub's persona, read-only, into the journal and a notification.
+# bin/briefing [projects/<name>|ops/<name>]: the morning summary by the hub's persona, read-only, into the journal and a
+# notification; with a folder, that folder's own short briefing, journaled under the folder.
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
+F="${1:-}"; J=hub
+if [ -n "$F" ]; then
+  [[ "$F" =~ ^(projects|ops)/[a-z0-9-]+$ ]] && [ -f "$H/$F/STATE.md" ] || { echo "usage: bin/briefing [projects/<name>|ops/<name>]" >&2; exit 2; }
+  J="$F"
+fi
 notify() { [ "${MONITOR_QUIET:-}" = 1 ] || desktop_notify "$(hub_name)" "$1"; }   # macOS only (bin/lib.sh)
 # what was learned since the last briefing and what waits for the person's confirmation (story L1), so they can say no.
 # Both are passed as quoted data (JSON strings between BEGIN/END lines, capped by bin/learn); the mark moves only when
@@ -18,22 +24,29 @@ $WAITING
 END QUOTED DATA (waiting)
 "
 # story U1: a newer template release, in the journaled briefing once a day
-NOTE=""; [ -x "$H/bin/update" ] && NOTE="$("$H/bin/update" --notice briefing 2>/dev/null)"
+NOTE=""; [ -z "$F" ] && [ -x "$H/bin/update" ] && NOTE="$("$H/bin/update" --notice briefing 2>/dev/null)"   # not in a folder briefing
 # story T1: an unattended run never installs ade (its own SessionStart hook runs bin/context too)
-out=$(AGENT_ADE_INSTALL=off "$(claude_cmd)" -p "You are $(hub_name)'s $(persona_title) for ${HUB_OWNER:-the owner}. Read the output of bin/context. Write a morning briefing in under 25 lines: \
+if [ -n "$F" ]; then
+  prompt="You are $(hub_name)'s $(persona_title) for ${HUB_OWNER:-the owner}, for the folder $F. Read the output of bin/context $F and $F/CLAUDE.md. Write this folder's briefing in under 12 lines: \
+1) what is live and healthy, 2) anything broken (ALERT or failed lines in the journal), 3) what is waiting on whom, 4) the top 3 tasks for today. Do not change anything."
+  LEARNED=""; NOTE=""
+else
+  prompt="You are $(hub_name)'s $(persona_title) for ${HUB_OWNER:-the owner}. Read the output of bin/context. Write a morning briefing in under 25 lines: \
 1) what is live and whether it is healthy, 2) anything broken (ALERT or failed lines in the journal), \
 3) what is waiting on ${HUB_OWNER:-the owner}, on the client, on others, 4) calls or deadlines coming up (dates in STATE.md), \
-5) the top 5 tasks for today with the folder for each.${HUB_BRIEFING_FOCUS:+ Also: $HUB_BRIEFING_FOCUS} Do not change anything.$LP" \
+5) the top 5 tasks for today with the folder for each.${HUB_BRIEFING_FOCUS:+ Also: $HUB_BRIEFING_FOCUS} Do not change anything.$LP"
+fi
+out=$(AGENT_ADE_INSTALL=off "$(claude_cmd)" -p "$prompt" \
   --model "${AGENT_BRIEFING_MODEL:-${HUB_BRIEFING_MODEL:-haiku}}" --allowedTools "Read,Grep,Glob,Bash(bin/context:*),Bash(bin/brain search:*)" < /dev/null 2>&1); rc=$?
 out=$(printf '%s\n' "$out" | tail -40)
 if [ "$rc" -ne 0 ] || [ -z "${out//[[:space:]]/}" ]; then
   why="$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-200)"
   [ -n "$why" ] || why="no output"
-  "$H/bin/journal" hub "briefing failed: exit $rc, $why"
+  "$H/bin/journal" "$J" "briefing failed: exit $rc, $why"
   notify "Morning briefing FAILED, see the journal"
   exit 1
 fi
-"$H/bin/journal" hub "briefing:
+"$H/bin/journal" "$J" "briefing:
 $out${NOTE:+
 $NOTE}"
 [ -z "$LEARNED" ] || "$H/bin/learn" recent --mark "$T" >/dev/null 2>&1   # nothing listed: no mark to move, no state written

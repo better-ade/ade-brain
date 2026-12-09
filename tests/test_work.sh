@@ -64,11 +64,29 @@ out=$(PATH="$S:$PATH" AGENT_CODE_DIR="$C" AGENT_CODE_OWNER=ardata-tech WORK_DRY=
 assert_contains "$S/gh.args" "repo clone ardata-tech/ghost $C/ghost" "gh clone args"
 assert_contains projects/bare/ACCESS.md "| $C/ghost |" "checkout path recorded in ACCESS.md"
 echo "$out" | grep -q "cd '$C/ghost'" || fail "work starts in the cloned repo"
+# HUB_CODE_DIR (hub.conf) is where clones go when AGENT_CODE_DIR is not set; AGENT_CODE_DIR wins
+C2="$(mktemp -d)"; printf '| ghost2 | /nonexistent/ghost2 | main | Owner | none |\n' >> projects/bare/ACCESS.md
+PATH="$S:$PATH" HUB_CODE_DIR="$C2" AGENT_CODE_OWNER=ardata-tech WORK_DRY=1 bin/work projects/bare ghost2 >/dev/null
+assert_contains "$S/gh.args" "repo clone ardata-tech/ghost2 $C2/ghost2" "HUB_CODE_DIR is the clone folder"
+printf '| ghost3 | /nonexistent/ghost3 | main | Owner | none |\n' >> projects/bare/ACCESS.md
+PATH="$S:$PATH" HUB_CODE_DIR="$C2" AGENT_CODE_DIR="$C" AGENT_CODE_OWNER=ardata-tech WORK_DRY=1 bin/work projects/bare ghost3 >/dev/null
+assert_contains "$S/gh.args" "repo clone ardata-tech/ghost3 $C/ghost3" "AGENT_CODE_DIR wins over HUB_CODE_DIR"
 # a non-owner row (empty Checkout, "checkout owned by <folder>") is refused, never cloned
 awk '{print} /^\|---/ && !d {print "| shared-code |  | main | Owner | checkout owned by projects/demo |"; d=1}' projects/bare/ACCESS.md > a.tmp && mv a.tmp projects/bare/ACCESS.md
 out=$(PATH="$S:$PATH" AGENT_CODE_DIR="$C" WORK_DRY=1 bin/work projects/bare shared-code 2>&1); assert_eq "$?" "2" "non-owner is refused"
 echo "$out" | grep -q "owned by projects/demo" || fail "refusal names the owner"
 [ ! -d "$C/shared-code" ] || fail "non-owner cloned a duplicate checkout"
+# a folder whose rows are all "checkout owned by <folder|hub>": its own session in the folder, with --add-dir to those
+# checkouts (the owner's, or the hub itself); a row whose owner has no checkout is reported, not fatal
+bin/new projects/uses >/dev/null
+awk '{print} /^\|---/ && !d {print "| demo-code |  | main | Owner | checkout owned by projects/demo |"; print "| acme/hub |  | main | Owner | checkout owned by hub |"; print "| gone |  | main | Owner | checkout owned by projects/nope |"; d=1}' projects/uses/ACCESS.md > a.tmp && mv a.tmp projects/uses/ACCESS.md
+out=$(WORK_DRY=1 bin/work projects/uses 2>err.txt); assert_eq "$?" "0" "a uses-only folder opens"
+echo "$out" | grep -q "^cd '$HUB/projects/uses' && " || fail "a uses-only folder starts in the folder: $out"
+echo "$out" | grep -q -- "--add-dir '$R'" || fail "--add-dir to the owner's checkout: $out"
+echo "$out" | grep -q -- "--add-dir '$HUB'" || fail "--add-dir to the hub"
+grep -q "gone: no checkout found in projects/nope" err.txt || fail "a missing owner is reported"; rm -f err.txt
+WORK_DRY=1 bin/work projects/uses demo-code >/dev/null 2>&1; assert_eq "$?" "2" "naming an owned-elsewhere repo still refuses"
+out=$(WORK_DRY=1 bin/work projects/demo); echo "$out" | grep -q -- "--add-dir" && fail "a folder with its own checkout gets no --add-dir"
 # owner/repo names: matched by full name or basename; the clone uses the given owner and the basename dir
 awk '{print} /^\|---/ && !d {print "| acme/widget | /nonexistent/widget | main | Owner | none |"; d=1}' projects/bare/ACCESS.md > a.tmp && mv a.tmp projects/bare/ACCESS.md
 for w in widget acme/widget; do
