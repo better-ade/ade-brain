@@ -31,15 +31,18 @@ HS3b (reading) and HS3c (invite, join) add to this file.
   - `<name>/lock/`: the link's lock, a `sync_lock_take` lock (`pid`, `start`; stale when its pid is gone or reused, or
     with no pid after 10 s). Held by a refresh while it fetches that link, and by a link, re-link, `--own` or
     `--remove` while it changes it. A link over a stale one takes it; nothing is left after.
-  - `<name>/skipped`: one line, why the last refresh did not fetch: `offline` (a timeout, or git's local words for a
-    name, connection or network failure), `budget` (no time left before the deadline), `over the size cap (<N> KB,
-    AGENT_LINK_MAX_KB)`, `refused (check the URL and that you can read it)` (any other failure), `refused: the repo:
-    line of hubs/<name>/LINK.md is not a URL bin/link takes` (no fetch), `failed: could not set up <dir>/repo.git`.
-    Fixed words only, never git's (they hold the remote's text). Removed by the next good fetch. A link leaves it.
+  - `<name>/skipped`: one line, why the last refresh did not fetch: `offline` (the fetch timed out: exit 124),
+    `budget` (under 2 s left before the deadline, and less than `AGENT_LINK_TIMEOUT`: not tried), `over the size cap
+    (<N> KB, AGENT_LINK_MAX_KB)`, `failed: offline or refused (check the URL and that you can read it)` (any other
+    failure), `refused: the repo: line of hubs/<name>/LINK.md is not a URL bin/link takes` (no fetch), `failed: could
+    not set up <dir>/repo.git`. Fixed words only, picked by exit code, never from git's words (see the refresh below).
+    Removed by the next good fetch. A link leaves it.
   - `<name>/fetched`: the UTC time (`YYYY-MM-DDTHH:MM:SSZ`) of the last good refresh fetch.
-  - `<name>/err`: git's stderr during one refresh fetch, read to pick the reason above, then removed.
+  - `<name>/tried`: epoch seconds when a refresh fetch of the link last started, whatever came of it (the refresh's
+    order). Not written for a link skipped without a fetch.
   - `.refresh/`: the refresh's own lock (one refresh at a time; a second one does nothing, so each link is fetched
-    once). `.last-refresh`: epoch seconds of the last refresh's end (the `--auto` throttle).
+    once; a killed refresh's lock, its pid gone, is cleared by the next). `.last-refresh`: epoch seconds of the end of
+    the last refresh that skipped no link for the budget (the `--auto` throttle).
   - `.pending/<ref>`: one per agent ask, holding `git hash-object` of `link\0<args without --ref R>\0...`. Kept while
     the ask is pending or denied; removed by the one run that uses it after the yes. Written only when new (no file or
     symlink there; opened with `set -C`); else exit 1, nothing changed.
@@ -51,20 +54,30 @@ HS3b (reading) and HS3c (invite, join) add to this file.
   ConnectTimeout=15`, `GIT_NO_LAZY_FETCH=1`; init uses `--template=` (no template hooks). The fetch runs under
   `run_timeout` (`AGENT_LINK_TIMEOUT`, default 60 s; exit 124), an external `timeout` running `env ... git` (never a
   shell function), and under the size cap (below). git's own messages are never shown (they hold the remote's text).
-- **The size cap** (`link_fetch_at`, story HS3a-2): at most `AGENT_LINK_MAX_KB` KB (default 102400, 100 MB) written
-  per fetch, the add's and the refresh's. git has no fetch-side input limit, so the fetch runs in a subshell under
-  `ulimit -f <KB>` with `-c fetch.unpackLimit=1` (all it gets is kept as one pack, never as loose objects, so the
-  per-file limit is a per-fetch limit). Over it, index-pack is stopped by SIGXFSZ before any ref moves; the fetch
-  returns 3 when a `objects/pack/tmp_pack_*` of the full cap is on disk (measured, never read from git's words), and
-  every `tmp_*` there is removed. The previous `refs/linked/head` and its objects stay. git's own exit 3 is read as 1.
+- **The size cap** (`link_fetch_at`, story HS3a-2): `AGENT_LINK_MAX_KB` KB (default 102400, 100 MB; at least 1, so 0
+  reads as 1) for the add's fetch and the refresh's. git has no fetch-side input limit, so the fetch runs in a subshell
+  under `ulimit -f <KB>` with `-c fetch.unpackLimit=1` (all it gets is kept as one pack, never as loose objects).
+  - The limit is per file: the pack, its `.idx` and its `.rev` may each reach the cap, so a fetch writes at most about
+    3 times the cap on disk.
+  - The pack over it: index-pack is stopped by SIGXFSZ before any ref moves; the fetch returns 3 when an
+    `objects/pack/tmp_pack_*` of the full cap is on disk (measured, never read from git's words). Every `tmp_*` there
+    is removed before the fetch (a cut pack a killed fetch left would read as this one's) and after it. The previous
+    `refs/linked/head` and its objects stay. git's own exit 3 is read as 1.
+  - An index file over the cap is not measured: that fetch fails as `failed: offline or refused (...)`.
+  - The cap bounds disk only. CPU and memory (a delta bomb: a small pack that expands hugely) are bounded only by the
+    fetch's timeout (`AGENT_LINK_TIMEOUT`, default 60 s).
 - **The refresh** (`bin/link --refresh [--auto]`; `bin/sync --auto` runs it with `--auto`):
   - With no `hubs/*/LINK.md` it writes nothing and says nothing. A symlinked `hubs`, `.local` or `.local/hubs`: one
     `refused` line, nothing done.
   - Deadline: `AGENT_LINK_DEADLINE` (epoch seconds) when set, else now + `AGENT_LINK_BUDGET` (s, default 90). Each
-    fetch gets `left <AGENT_LINK_TIMEOUT>` (`left` in bin/lib.sh: the smaller of that and the time to the deadline);
-    a link with none left is skipped as `budget` (each remaining link, not only the first).
+    fetch gets `left <AGENT_LINK_TIMEOUT>` (`left` in bin/lib.sh: the smaller of that and the time to the deadline).
+    A link the deadline leaves under 2 s, and less than its full `AGENT_LINK_TIMEOUT`, is skipped as `budget`, not
+    tried (a fetch cut that short tells nothing); so is each remaining link, not only the first.
+  - Order: the links tried longest ago first (`tried`; never tried: first; then by name), so one that hangs goes last
+    the next time and cannot starve the others.
   - `--auto` only: nothing when `.last-refresh` is under 1500 s (25 minutes) old; a time in the future counts as none.
-    By hand it always runs.
+    A run that skipped a link for the budget writes no `.last-refresh`, so the next `--auto` run refreshes again. By
+    hand it always runs.
   - One refresh at a time (`.local/hubs/.refresh`, never waited for). For each `hubs/<name>/LINK.md` (a valid name, a
     regular file, no symlink): the link's lock, never waited for (a live holder: `skipped link <name>: busy` by hand,
     nothing under `--auto`); LINK.md looked at again under the lock (gone: nothing, its emptied dir removed). The
@@ -75,6 +88,12 @@ HS3b (reading) and HS3c (invite, join) add to this file.
     (`refused: a symlink in .local/hubs/<name>` by hand); a symlinked `repo.git` is removed (the link only) and made
     again; `fetched` and `.last-refresh` are removed before they are written.
   - It writes only in `.local/hubs/`, never under `hubs/`, and never takes the hub's sync lock.
+  - The reason a fetch failed comes from its exit code only: 124 (the timeout) is `offline`, 3 the size cap, anything
+    else `failed: offline or refused (...)`. git's stderr goes to /dev/null, never read. Its words cannot pick the
+    reason: over ssh the server's stderr reaches git unprefixed, and its disconnect text reaches ssh's own log; a
+    server's error line may hold a newline, so a line that looks like git's own can be the server's. The local
+    client's words cannot be told from the server's, so a fast local failure (the host does not resolve) reads
+    `failed: offline or refused`, not `offline`.
   - Output: by hand `fetched hubs/<name> at <short sha>` or `skipped link <name>: <reason>` per link. Under `--auto`
     (into the sync log) only `<UTC time> skipped link <name>: <reason>`, and only when `skipped` did not already hold
     that reason (so an offline link is logged once, not every run).

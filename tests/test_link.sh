@@ -300,6 +300,9 @@ counting_git() { C="$(mktemp -d)"
   printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"; sleep 1 ;; esac\nexec "%s" "$@"\n' \
     "$C" "$REALGIT" > "$C/git"; chmod +x "$C/git"; : > "$C/fetches"; }
 dead_pid() { bash -c 'exit 0' & local p=$!; wait $p; echo $p; }
+# hanging_git: a git whose every fetch hangs (in $HG)
+hanging_git() { HG="$(mktemp -d)"
+  printf '#!/bin/bash\ncase "$*" in *" fetch "*) exec sleep 30 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$HG/git"; chmod +x "$HG/git"; }
 
 hs3a2_lock() {
   fresh_hub; counting_git
@@ -332,7 +335,13 @@ hs3a2_lock() {
   kill $sp; wait $sp 2>/dev/null
   bin/link --remove ana --yes </dev/null >/dev/null || fail "--remove once free"
   bin/link --refresh </dev/null >/dev/null; [ -e .local/hubs/ana ] && fail "a refresh brought a removed link back"
-  [ -e .local/hubs/bo/lock ] && fail "the dead lock on bo left"; return 0
+  [ -e .local/hubs/bo/lock ] && fail "the dead lock on bo left"
+  # a refresh killed mid-way leaves .refresh behind: the next one clears it (its pid is dead) and runs
+  mkdir .local/hubs/.refresh; dead_pid > .local/hubs/.refresh/pid; : > "$C/fetches"
+  out="$(PATH="$C:$PATH" bin/link --refresh </dev/null 2>&1)"; assert_eq "$?" 0 "refresh after a killed one"
+  assert_eq "$(grep -c 'hubs/bo/' "$C/fetches")" 1 "after a killed refresh: bo fetched"
+  [ -e .local/hubs/.refresh ] && fail "a killed refresh's lock left"
+  echo "$out" | grep -q 'another refresh is running' && fail "a dead refresh's lock taken as running: $out"; return 0
 }
 
 hs3a2_second_machine() {
@@ -395,6 +404,18 @@ hs3a2_size_cap() {
   bin/link --refresh </dev/null >/dev/null
   assert_eq "$(git --git-dir=$R rev-parse refs/linked/head)" "$(git --git-dir="$T/srv.git" rev-parse HEAD)" "under the default cap"
   [ -e .local/hubs/big/skipped ] && fail "skipped left after a good fetch"
+  # a cut pack left by a killed fetch never makes a later failure read as over the cap: a fetch that hangs is offline
+  hanging_git; head -c $(( 200 * 1024 )) /dev/zero > $R/objects/pack/tmp_pack_left
+  PATH="$HG:$PATH" AGENT_LINK_MAX_KB=200 AGENT_LINK_TIMEOUT=1 bin/link --refresh </dev/null >/dev/null
+  assert_eq "$(cat .local/hubs/big/skipped 2>/dev/null)" offline "a hang beside a left cut pack"
+  assert_eq "$(find $R/objects -name 'tmp_*')" "" "a cut pack left"
+  # AGENT_LINK_MAX_KB=0 is read as 1 KB, the least cap (not a find error that reads as a refusal)
+  ( set -e; cd "$T/src"; head -c 200000 /dev/urandom > b4; git add -A; git commit -qm b4
+    git push -q "$T/srv.git" HEAD:refs/heads/main ) || fail "their next commit"
+  h1="$(git --git-dir=$R rev-parse refs/linked/head)"
+  AGENT_LINK_MAX_KB=0 bin/link --refresh </dev/null >/dev/null
+  assert_eq "$(cat .local/hubs/big/skipped 2>/dev/null)" "over the size cap (1 KB, AGENT_LINK_MAX_KB)" "a cap of 0"
+  assert_eq "$(git --git-dir=$R rev-parse refs/linked/head)" "$h1" "a cap of 0: the previous fetch kept"
   # a new link over the cap is refused and leaves nothing
   s0="$(state)"; AGENT_LINK_MAX_KB=200 bin/link big2 "file://$T/srv.git" --yes </dev/null >/dev/null 2>"$T/err"
   assert_eq "$?" 1 "a link over the cap"; grep -q 'over the size cap' "$T/err" || fail "a link over the cap: $(cat "$T/err")"

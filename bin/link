@@ -21,9 +21,15 @@ usage() { die "usage: bin/link <name> <git-url> [--owner <who>] [--own] [--joine
 
 # the refresh. One at a time (.local/hubs/.refresh, never waited for), so two at once fetch each link once; each link
 # under its own lock, skipped while a live process holds it. Every fetch fits AGENT_LINK_DEADLINE (bin/sync sets it;
-# else now + AGENT_LINK_BUDGET, default 90 s): a link with no time left is skipped as "budget".
+# else now + AGENT_LINK_BUDGET, default 90 s): a link the deadline leaves under 2 s (less than its full time) is skipped
+# as "budget", and a run that skipped one writes no .last-refresh, so the next --auto run tries again. The links tried
+# longest ago go first (tried: when a fetch of the link last started), so a link that hangs cannot starve the others.
+# The reason a fetch failed comes from its exit code only: git's words can hold the other side's text, so they are
+# never read (offline is the timeout's 124; any other failure cannot be told apart, and says so).
+order() { local n; for n in $(ls hubs 2>/dev/null); do link_name_ok "$n" || continue
+  echo "$(link_num "$(head -c 20 ".local/hubs/$n/tried" 2>/dev/null)" 0) $n"; done | sort -k1,1n -k2,2 | cut -d' ' -f2; }
 refresh() {
-  local auto="${1:-}" f=.local/hubs/.last-refresh RL=.local/hubs/.refresh n d u t rc r now
+  local auto="${1:-}" f=.local/hubs/.last-refresh RL=.local/hubs/.refresh n d u t rc r now b=""
   compgen -G 'hubs/*/LINK.md' >/dev/null || return 0   # no link: nothing is written
   for d in hubs .local .local/hubs; do [ -L "$d" ] && { say "refused: $d is a symlink"; return 0; }; done
   now=$(date +%s)
@@ -33,14 +39,14 @@ refresh() {
   fi
   sync_lock_take "$RL" 0 || { hand "another refresh is running"; return 0; }
   trap 'sync_lock_release .local/hubs/.refresh' EXIT
-  for n in $(ls hubs 2>/dev/null); do
+  for n in $(order); do
     link_name_ok "$n" && [ ! -L "hubs/$n" ] && [ ! -L "hubs/$n/LINK.md" ] && [ -f "hubs/$n/LINK.md" ] || continue
     d=".local/hubs/$n"; { [ -L "$d" ] || [ -L "$d/lock" ]; } && { hand "refused: a symlink in $d"; continue; }
     sync_lock_take "$d/lock" 0 || { hand "skipped link $n: busy"; continue; }
     if [ ! -f "hubs/$n/LINK.md" ]; then sync_lock_release "$d/lock"; rmdir "$d" 2>/dev/null; continue; fi   # removed meanwhile
     u="$(sed -n 's/^repo: //p' "hubs/$n/LINK.md" | head -1)"; t="$(left "$(link_timeout)")"
     if ! link_url_ok "$u"; then skipped "$n" "refused: the repo: line of hubs/$n/LINK.md is not a URL bin/link takes"
-    elif [ "$t" = 0 ]; then skipped "$n" budget
+    elif [ "$t" = 0 ] || { [ "$t" -lt 2 ] && [ "$t" -lt "$(link_timeout)" ]; }; then b=1; skipped "$n" budget
     else
       # LINK.md now names another repo (re-linked on another machine): that repo is fetched afresh, the class goes.
       # A symlinked repo.git is removed (the link only), never fetched into.
@@ -50,16 +56,14 @@ refresh() {
       if [ ! -d "$d/repo.git" ] && ! link_init_at "$d/repo.git" "$u" 2>/dev/null; then
         rm -rf "$d/repo.git"; skipped "$n" "failed: could not set up $d/repo.git"
       else
-        rm -f "$d/err"; link_fetch_at "$d/repo.git" "$t" 2>"$d/err"; rc=$?
-        # git's words hold the remote's text: only read here, to pick a fixed reason, then removed
-        r="refused (check the URL and that you can read it)"
+        rm -f "$d/tried"; date +%s > "$d/tried"
+        link_fetch_at "$d/repo.git" "$t" 2>/dev/null; rc=$?
         case "$rc" in
           0) r="" ;;
           124) r=offline ;;
           3) r="over the size cap ($(link_max_kb) KB, AGENT_LINK_MAX_KB)" ;;
-          *) grep -v '^remote:' "$d/err" 2>/dev/null | grep -qiE 'resolve|connect|network|unreachable|no route|timed out' && r=offline ;;
+          *) r="failed: offline or refused (check the URL and that you can read it)" ;;
         esac
-        rm -f "$d/err"
         if [ -z "$r" ]; then rm -f "$d/skipped" "$d/fetched"; date -u +%FT%TZ > "$d/fetched"
           hand "fetched hubs/$n at $(link_git_at "$d/repo.git" rev-parse --short refs/linked/head 2>/dev/null)"
         else skipped "$n" "$r"; fi
@@ -67,7 +71,7 @@ refresh() {
     fi
     sync_lock_release "$d/lock"
   done
-  rm -f "$f"; date +%s > "$f"; return 0
+  [ -n "$b" ] || { rm -f "$f"; date +%s > "$f"; }; return 0
 }
 # say: a line (UTC time first under --auto, for the sync log); hand: said only by hand; skipped <name> <reason>: written
 # to .local/hubs/<name>/skipped and said, under --auto only when the file did not already hold that reason

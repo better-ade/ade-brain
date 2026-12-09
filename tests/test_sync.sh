@@ -174,17 +174,18 @@ theirs_move() { ( cd "$1/src" && echo "$2" >> CLAUDE.md && git commit -qam "$2" 
 srv_head() { git --git-dir="$1/srv.git" rev-parse HEAD; }
 linked_head() { git --git-dir=".local/hubs/$1/repo.git" rev-parse refs/linked/head 2>/dev/null; }
 # lhub: a hub bin/sync --auto can sync (its own HOME and state, the hub's hooks, a bare remote $B, today's update done).
-# $F holds fakes first on PATH: git (each fetch of a link logged in $F/fetches; with FAKE_HANG set the fetch hangs and
-# its parent's command line goes to $F/parent), ssh (offline), gitleaks (passes) and date (+%s is FAKE_CLOCK s ahead)
+# $F holds fakes first on PATH: git (each fetch of a link logged in $F/fetches; FAKE_HANG=1 hangs every link's fetch,
+# FAKE_HANG=<name> that link's, and the hanging fetch's parent command line goes to $F/parent), ssh (says the host does
+# not resolve), gitleaks (passes) and date (+%s is FAKE_NOW, else the time, plus FAKE_CLOCK s)
 lhub() {
   make_hub; cd "$HUB" || exit 1
   export HOME="$(mktemp -d)" AGENT_STATE="$(mktemp -d)"; unset $SESSION_VARS
   F="$(mktemp -d)"; L="$AGENT_SYNC_LOG"
-  printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"\n  [ -n "${FAKE_HANG:-}" ] && { ps -o command= -p $PPID >> "%s/parent"; exec sleep 30; } ;; esac\nexec "%s" "$@"\n' \
+  printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"\n  case "${FAKE_HANG:-}:$*" in :*) ;; 1:*|*"/hubs/${FAKE_HANG:-}/"*) ps -o command= -p $PPID >> "%s/parent"; exec sleep 30 ;; esac ;; esac\nexec "%s" "$@"\n' \
     "$F" "$F" "$REALGIT" > "$F/git"
   printf '#!/bin/sh\necho "ssh $*" >> "%s/ssh.log"\necho "ssh: Could not resolve hostname h.invalid: nodename nor servname provided, or not known" >&2\nexit 255\n' "$F" > "$F/ssh"
   printf '#!/bin/bash\nexit 0\n' > "$F/gitleaks"
-  printf '#!/bin/bash\n[ "$*" = +%%s ] && { echo $(( $("%s" +%%s) + ${FAKE_CLOCK:-0} )); exit 0; }\nexec "%s" "$@"\n' "$REALDATE" "$REALDATE" > "$F/date"
+  printf '#!/bin/bash\n[ "$*" = +%%s ] && { echo $(( ${FAKE_NOW:-$("%s" +%%s)} + ${FAKE_CLOCK:-0} )); exit 0; }\nexec "%s" "$@"\n' "$REALDATE" "$REALDATE" > "$F/date"
   chmod +x "$F"/*; : > "$F/fetches"; export PATH="$F:$P0"
   git config core.hooksPath .githooks; git add -A >/dev/null 2>&1; git commit -q --no-verify -m base >/dev/null 2>&1 || fail "base commit"
   B="$(mktemp -d)/hub.git"; git init -q --bare "$B"; git remote add origin "$B"; git push -q -u origin HEAD 2>/dev/null || fail "seed push"
@@ -210,25 +211,30 @@ hs3a2_refresh_moves_head() {
 }
 
 hs3a2_offline_logged_once() {
-  lhub; mkdir -p hubs/ana; printf 'repo: git@h.invalid:x/ana.git\nowner: ana\nsince: 2026-12-09\n' > hubs/ana/LINK.md
+  # offline is a fetch with no answer in time (the timeout's exit 124): an exit code picks it, never git's words, which
+  # can hold the other side's text
+  lhub; T="$(mktemp -d)"; their "$T"; bin/link ana "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link"
   for i in 1 2; do
     echo "o$i" >> memory/MEMORY.md; [ "$i" = 1 ] || past_throttle
-    bin/sync --auto; assert_eq "$?" 0 "offline, run $i"; pushed "offline, run $i"
+    FAKE_HANG=ana AGENT_LINK_TIMEOUT=1 bin/sync --auto; assert_eq "$?" 0 "offline, run $i"; pushed "offline, run $i"
   done
-  grep -q 'git@h.invalid' "$F/ssh.log" || fail "the fake ssh never ran, so offline proves nothing"
   assert_eq "$(grep -c 'skipped link ana: offline' "$L")" 1 "offline logged"
   assert_eq "$(cat .local/hubs/ana/skipped)" offline "ana's skipped"
-  # a refused fetch (their repo is gone): its reason, not offline, logged once
-  T="$(mktemp -d)"; their "$T"; bin/link bo "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link bo"
-  mv "$T/srv.git" "$T/gone.git"
-  for i in 1 2; do past_throttle; bin/sync --auto; assert_eq "$?" 0 "refused, run $i"; done
-  r="$(cat .local/hubs/bo/skipped 2>/dev/null)"; [ -n "$r" ] && [ "$r" != offline ] || fail "refused: skipped says [$r]"
-  assert_eq "$(grep -c 'skipped link bo: ' "$L")" 1 "the refusal logged"
-  grep -q 'skipped link bo: offline' "$L" && fail "a refusal logged as offline"
+  # any other failure is one reason, distinct from offline, logged once: an ssh that says the host does not resolve
+  # (words the other side could send), and a repo that is gone
+  mkdir -p hubs/bo; printf 'repo: git@h.invalid:x/bo.git\nowner: bo\nsince: 2026-12-09\n' > hubs/bo/LINK.md
+  T2="$(mktemp -d)"; their "$T2"; bin/link cy "file://$T2/srv.git" --yes </dev/null >/dev/null || fail "link cy"
+  mv "$T2/srv.git" "$T2/gone.git"
+  for i in 1 2; do past_throttle; bin/sync --auto; assert_eq "$?" 0 "failed, run $i"; done
+  grep -q 'git@h.invalid' "$F/ssh.log" || fail "the fake ssh never ran, so its words prove nothing"
+  for n in bo cy; do
+    assert_eq "$(cat .local/hubs/$n/skipped 2>/dev/null)" "failed: offline or refused (check the URL and that you can read it)" "$n's skipped"
+    assert_eq "$(grep -c "skipped link $n: " "$L")" 1 "$n's reason logged"
+  done
   # a later good fetch removes skipped
-  mv "$T/gone.git" "$T/srv.git"; past_throttle; bin/sync --auto; assert_eq "$?" 0 "good again"
-  [ -e .local/hubs/bo/skipped ] && fail "skipped left after a good fetch"; [ -s .local/hubs/bo/fetched ] || fail "no fetched"
-  assert_eq "$(linked_head bo)" "$(srv_head "$T")" "good again: fetched"
+  mv "$T2/gone.git" "$T2/srv.git"; past_throttle; bin/sync --auto; assert_eq "$?" 0 "good again"
+  [ -e .local/hubs/cy/skipped ] && fail "skipped left after a good fetch"; [ -s .local/hubs/cy/fetched ] || fail "no fetched"
+  assert_eq "$(linked_head cy)" "$(srv_head "$T2")" "good again: fetched"
 }
 
 hs3a2_hang_stops() {
@@ -248,12 +254,35 @@ hs3a2_hang_stops() {
 hs3a2_budget() {
   lhub; T="$(mktemp -d)"; their "$T"
   for n in ana bo cy; do bin/link $n "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link $n"; done
-  : > "$F/fetches"; past_throttle; s=$(date +%s)
+  # bin/link timed from start to end (a run that skips a link for the budget writes no .last-refresh)
+  mv bin/link bin/link.real
+  printf '#!/bin/bash\ndate +%%s >> "%s/took"\n"$(dirname "$0")/link.real" "$@"; r=$?\ndate +%%s >> "%s/took"\nexit $r\n' "$F" "$F" > bin/link
+  chmod +x bin/link; : > "$F/fetches"; past_throttle
   FAKE_HANG=1 AGENT_LINK_TIMEOUT=2 AGENT_LINK_BUDGET=3 bin/sync --auto; assert_eq "$?" 0 "sync"
-  e=$(( $(cat .local/hubs/.last-refresh) - s )); [ "$e" -le 5 ] || fail "the refresh took ${e}s"
+  assert_eq "$(grep -c . "$F/took")" 2 "the refresh ran once"
+  e=$(( $(tail -1 "$F/took") - $(head -1 "$F/took") )); [ "$e" -le 5 ] || fail "the refresh took ${e}s"
   grep -q 'skipped link cy: budget' "$L" || fail "the third link not skipped for the budget: [$(cat "$L")]"
   grep -q 'hubs/cy/' "$F/fetches" && fail "the third link was fetched"
   assert_eq "$(grep -c 'skipped link ana: offline' "$L")" 1 "the first link"
+}
+
+hs3a2_budget_no_starving() {
+  lhub; T="$(mktemp -d)"; their "$T"
+  for n in ana bo cy; do bin/link $n "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link $n"; done
+  theirs_move "$T" two; : > "$F/fetches"; past_throttle; t0="$(cat .local/hubs/.last-refresh)"
+  # ana hangs and takes the whole budget, so bo and cy are skipped for it; such a run does not hold the next one back
+  FAKE_HANG=ana AGENT_LINK_TIMEOUT=3 AGENT_LINK_BUDGET=3 bin/sync --auto; assert_eq "$?" 0 "run 1"
+  for n in bo cy; do assert_eq "$(cat .local/hubs/$n/skipped 2>/dev/null)" budget "run 1: $n"; done
+  assert_eq "$(cat .local/hubs/.last-refresh)" "$t0" "run 1, with links skipped for the budget, counted for the throttle"
+  # the next run takes first the links tried longest ago (never tried: first), so bo and cy are fetched
+  FAKE_HANG=ana AGENT_LINK_TIMEOUT=3 AGENT_LINK_BUDGET=3 bin/sync --auto; assert_eq "$?" 0 "run 2"
+  for n in bo cy; do assert_eq "$(linked_head $n)" "$(srv_head "$T")" "run 2: $n fetched"; done
+  assert_eq "$(sed -n 's,.*/hubs/\([a-z]*\)/repo\.git.*,\1,p' "$F/fetches" | head -3 | tr '\n' ' ')" "ana bo cy " "the order"
+  # a link the deadline leaves under 2 s is skipped for the budget, never tried (a fetch cut that short tells nothing)
+  : > "$F/fetches"; rm -f .local/hubs/*/skipped
+  FAKE_NOW=2000000000 AGENT_LINK_DEADLINE=2000000001 FAKE_HANG=1 bin/link --refresh </dev/null >/dev/null
+  assert_eq "$(fetches)" 0 "a fetch tried with 1 s left"
+  for n in ana bo cy; do assert_eq "$(cat .local/hubs/$n/skipped 2>/dev/null)" budget "1 s left: $n"; done
 }
 
 hs3a2_throttle() {
@@ -282,8 +311,8 @@ hs3a2_refresh_never_fails_sync() {
   grep -qx -- '--refresh --auto' "$F/link.calls" 2>/dev/null || fail "bin/sync did not run the refresh"
 }
 
-for t in ${SYNC_TESTS:-hs3a2_refresh_moves_head hs3a2_offline_logged_once hs3a2_hang_stops hs3a2_budget hs3a2_throttle \
-    hs3a2_auto_off hs3a2_refresh_never_fails_sync}; do
+for t in ${SYNC_TESTS:-hs3a2_refresh_moves_head hs3a2_offline_logged_once hs3a2_hang_stops hs3a2_budget \
+    hs3a2_budget_no_starving hs3a2_throttle hs3a2_auto_off hs3a2_refresh_never_fails_sync}; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok

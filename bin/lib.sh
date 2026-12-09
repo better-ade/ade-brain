@@ -1257,7 +1257,8 @@ link_init_at() {   # <repo.git> <url>: a new bare repo (no template hooks) whose
 # number from the environment or a file goes through it before $(( )), so none is ever evaluated as an expression.
 link_num() { if [[ ${1:-} =~ ^[0-9]{1,10}$ ]]; then echo $(( 10#$1 )); else echo "$2"; fi; }
 link_timeout() { link_num "${AGENT_LINK_TIMEOUT:-}" 60; }   # seconds one fetch may take
-link_max_kb() { link_num "${AGENT_LINK_MAX_KB:-}" 102400; }   # the size cap: KB one fetch may write (100 MB)
+# the size cap: KB one file of a fetch may reach (100 MB), at least 1 (0 would let nothing be written)
+link_max_kb() { local k; k="$(link_num "${AGENT_LINK_MAX_KB:-}" 102400)"; [ "$k" -ge 1 ] && echo "$k" || echo 1; }
 # left <secs>: <secs>, or the seconds to AGENT_LINK_DEADLINE (epoch seconds, set by bin/sync --auto or bin/link
 # --refresh) when that is sooner; 0 when the deadline has passed or is unset
 left() { local e n; e="$(link_num "${AGENT_LINK_DEADLINE:-}" 0)"; n=$(( e - $(date +%s) ))
@@ -1269,6 +1270,7 @@ left() { local e n; e="$(link_num "${AGENT_LINK_DEADLINE:-}" 0)"; n=$(( e - $(da
 # read from the cut pack left on disk (a tmp_pack_* at the cap), never from git's words, and the cut pack is removed.
 link_fetch_at() {
   local c=() l k rc; k="$(link_max_kb)"; while IFS= read -r l; do c+=("$l"); done < <(link_gitc)
+  rm -f "$1"/objects/pack/tmp_* 2>/dev/null   # a cut pack a killed fetch left would read as this one's
   ( ulimit -f "$k" 2>/dev/null   # it fails only above the hard limit, and then that lower limit holds
     run_timeout "${2:-$(link_timeout)}" env "${LINK_ENV[@]}" git "${c[@]}" -c fetch.unpackLimit=1 --git-dir="$1" \
       fetch -q --depth 1 --no-tags --no-recurse-submodules --filter=blob:limit=1m origin '+HEAD:refs/linked/head' </dev/null )
