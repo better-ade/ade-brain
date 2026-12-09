@@ -1,7 +1,7 @@
 # Linked hubs (`bin/link`, story HS3; HS3a built)
 
-The decision record is ADR 0011 (pending; the architect's). HS3a-2 (the refresh), HS3b (reading) and HS3c (invite,
-join) add to this file.
+The decision record is ADR 0011, `.ade/context/decisions/0011-one-writer-per-hub-sharing-by-read-only-links.md`.
+HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
 
 - **Commands:** `bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R]` links;
   `bin/link --own <name> [--yes|--ref R]` marks a link as your own; `bin/link --remove <name> [--yes|--ref R]` deletes
