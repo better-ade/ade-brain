@@ -81,11 +81,12 @@ hs3a_link_adds_entry() {
   bin/link cy "$URL" --member --owner "Cy Team" --yes </dev/null >/dev/null || fail "--member"
   grep -qx 'member: yes' hubs/cy/LINK.md || fail "no member line"; grep -qx 'owner: Cy Team' hubs/cy/LINK.md || fail "--owner"
   grep -l '^class:' hubs/*/LINK.md && fail "a class line in LINK.md"
-  # a re-link, or a second machine: skipped and lock/ are already there
+  # a re-link, or a second machine: skipped and a lock/ left by a refresh that was killed (its pid gone) are already there
   mkdir -p .local/hubs/dd/lock; echo offline > .local/hubs/dd/skipped
+  bash -c 'exit 0' & dp=$!; wait $dp; echo $dp > .local/hubs/dd/lock/pid
   bin/link dd "$URL" --yes </dev/null >/dev/null || fail "link over skipped and lock/"
   git --git-dir=.local/hubs/dd/repo.git rev-parse -q --verify refs/linked/head >/dev/null || fail "repo.git not at .local/hubs/dd/repo.git"
-  assert_eq "$(ls .local/hubs/dd | tr '\n' ' ')" "lock repo.git skipped " ".local/hubs/dd"
+  assert_eq "$(ls .local/hubs/dd | tr '\n' ' ')" "repo.git skipped " ".local/hubs/dd"
   # nothing of theirs is a file here: LINK.md only under hubs/, git's own files only (no index, no worktree) in repo.git
   assert_eq "$(find hubs -type f ! -name LINK.md)" "" "files under hubs/ besides LINK.md"
   assert_eq "$(find hubs .local -name CLAUDE.md -o -name MEMORY.md -o -name work -o -name .mcp.json -o -name '2099-*' -o -name index)" "" "their files on disk"
@@ -187,8 +188,9 @@ hs3a_confirm_never_answers() {
   assert_eq "$(state)" "" "no tty changed something"
 }
 
-# HS3a covers bin/link and bin/sync --auto. HS3a-2 adds the refresh (bin/link --refresh) and HS3b both bin/context
-# forms (bin/context hubs/ana, and the root's pointer lines) to this test, each run with HOME="$HH" before the checks.
+# HS3a covers bin/link and bin/sync --auto, HS3a-2 the refresh (bin/link --refresh, with a new commit of theirs to
+# fetch). HS3b adds both bin/context forms (bin/context hubs/ana, and the root's pointer lines) to this test, each run
+# with HOME="$HH" before the checks.
 hs3a_their_code_never_runs() {
   fresh_hub; auto_ready
   # the hub's own remote is a server, which never reads the person's HOME: its receive hooks are not this test's
@@ -200,6 +202,12 @@ hs3a_their_code_never_runs() {
   printf '[core]\n\thooksPath = %s\n[filter "x"]\n\tsmudge = %s\n\trequired = true\n' "$HH/hooks" "$HH/smudge" > "$HH/.gitconfig"
   out="$(HOME="$HH" bin/link ana "$URL" --yes </dev/null 2>&1)" || fail "link: $out"
   out="$out$(HOME="$HH" bin/sync --auto 2>&1)" || fail "sync: $out"
+  # the refresh: a new commit of theirs (put back after, as other tests read $SRV), fetched by hand
+  h0="$(git --git-dir="$SRV" rev-parse HEAD)"
+  ( cd "$T1/src" && echo more >> memory/MEMORY.md && git commit -qam more && git push -q "$SRV" HEAD:refs/heads/main ) || fail "their new commit"
+  out="$out$(HOME="$HH" bin/link --refresh </dev/null 2>&1)" || fail "refresh: $out"
+  assert_eq "$(git --git-dir=.local/hubs/ana/repo.git rev-parse refs/linked/head)" "$(git --git-dir="$SRV" rev-parse HEAD)" "the refresh fetched"
+  git --git-dir="$SRV" update-ref refs/heads/main "$h0"
   [ -e "$MARK" ] && fail "code ran: $(cat "$MARK")"
   [ -e "$T1/their-mark" ] && fail "their code ran: $(cat "$T1/their-mark")"
   printf '%s' "$out" | grep -qF "$THEIRS" && fail "their CLAUDE.md text in the output"
@@ -287,8 +295,115 @@ for f, at in ((sys.argv[1], "/"), (sys.argv[2], "//**/")):
 PY
 }
 
+# story HS3a-2: bin/link --refresh. A git that counts each fetch of a link (in $C/fetches) and takes a second over it.
+counting_git() { C="$(mktemp -d)"
+  printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"; sleep 1 ;; esac\nexec "%s" "$@"\n' \
+    "$C" "$REALGIT" > "$C/git"; chmod +x "$C/git"; : > "$C/fetches"; }
+dead_pid() { bash -c 'exit 0' & local p=$!; wait $p; echo $p; }
+
+hs3a2_lock() {
+  fresh_hub; counting_git
+  for n in ana bo; do bin/link $n "$URL" --yes </dev/null >/dev/null || fail "link $n"; done
+  : > "$C/fetches"
+  PATH="$C:$PATH" bin/link --refresh </dev/null >/dev/null 2>&1 & p1=$!
+  PATH="$C:$PATH" bin/link --refresh </dev/null >/dev/null 2>&1 & p2=$!
+  wait $p1; r1=$?; wait $p2; r2=$?; assert_eq "$r1 $r2" "0 0" "two refreshes at once: exits"
+  for n in ana bo; do assert_eq "$(grep -c "hubs/$n/" "$C/fetches")" 1 "two refreshes at once: $n fetched"; done
+  # a lock left by a dead pid is cleared and the link fetched; a lock whose pid is alive is skipped and kept
+  : > "$C/fetches"; sleep 30 & live=$!
+  mkdir .local/hubs/ana/lock .local/hubs/bo/lock; dead_pid > .local/hubs/ana/lock/pid; echo $live > .local/hubs/bo/lock/pid
+  out="$(PATH="$C:$PATH" bin/link --refresh </dev/null 2>&1)"; assert_eq "$?" 0 "refresh beside two locks"
+  assert_eq "$(grep -c 'hubs/ana/' "$C/fetches")" 1 "a dead pid's lock: fetched"; [ -e .local/hubs/ana/lock ] && fail "a dead pid's lock left"
+  grep -q 'hubs/bo/' "$C/fetches" && fail "a live pid's lock: fetched"
+  assert_eq "$(cat .local/hubs/bo/lock/pid)" "$live" "a live pid's lock"
+  echo "$out" | grep -q 'skipped link bo: busy' || fail "busy not said: $out"
+  # the lock race: bin/link changes no link a refresh holds, and no link while bin/sync holds the hub's lock (it would
+  # stage, commit or rebase a half-made change)
+  s0="$(state)"; export AGENT_LOCK_WAIT=1
+  bin/link --remove bo --yes </dev/null >/dev/null 2>&1; assert_eq "$?" 1 "--remove of a link a refresh holds"
+  bin/link bo "$URL2" --yes </dev/null >/dev/null 2>&1; assert_eq "$?" 1 "a re-link of a link a refresh holds"
+  bin/link --own bo --yes </dev/null >/dev/null 2>&1; assert_eq "$?" 1 "--own of a link a refresh holds"
+  assert_eq "$(state)" "$s0" "bin/link changed a link a refresh holds"
+  kill $live; wait $live 2>/dev/null
+  sleep 30 & sp=$!; mkdir "$AGENT_SYNC_LOCK"; echo $sp > "$AGENT_SYNC_LOCK/pid"; s1="$(state)"
+  bin/link --remove ana --yes </dev/null >/dev/null 2>&1; assert_eq "$?" 1 "--remove while bin/sync holds the hub"
+  bin/link cy "$URL" --yes </dev/null >/dev/null 2>&1; assert_eq "$?" 1 "a link while bin/sync holds the hub"
+  assert_eq "$(state)" "$s1" "bin/link changed a link while bin/sync held the hub"
+  kill $sp; wait $sp 2>/dev/null
+  bin/link --remove ana --yes </dev/null >/dev/null || fail "--remove once free"
+  bin/link --refresh </dev/null >/dev/null; [ -e .local/hubs/ana ] && fail "a refresh brought a removed link back"
+  [ -e .local/hubs/bo/lock ] && fail "the dead lock on bo left"; return 0
+}
+
+hs3a2_second_machine() {
+  fresh_hub
+  # LINK.md came with a sync from the person's other machine: nothing in .local/hubs/ana yet
+  mkdir -p hubs/ana; printf 'repo: %s\nowner: ana\nsince: 2026-12-09\n' "$URL" > hubs/ana/LINK.md
+  bin/link --refresh </dev/null >/dev/null; assert_eq "$?" 0 "refresh"
+  R=.local/hubs/ana/repo.git
+  assert_eq "$(git --git-dir=$R rev-parse refs/linked/head)" "$(git --git-dir="$SRV" rev-parse HEAD)" "fetched"
+  assert_eq "$(git --git-dir=$R rev-parse --is-bare-repository)" true "bare"
+  assert_eq "$(git --git-dir=$R config remote.origin.pushurl)" /dev/null/no-push "the push URL"
+  assert_eq "$(find hubs -type f)" hubs/ana/LINK.md "the refresh wrote under hubs/"
+  # the other machine linked ana to another repo: the next refresh fetches that one, and this machine's class goes
+  bin/link --own ana --yes </dev/null >/dev/null || fail "--own"
+  printf 'repo: %s\nowner: ana\nsince: 2026-12-09\n' "$URL2" > hubs/ana/LINK.md
+  bin/link --refresh </dev/null >/dev/null
+  assert_eq "$(git --git-dir=$R config remote.origin.url)" "$URL2" "the new repo"
+  git --git-dir=$R rev-parse -q --verify refs/linked/head >/dev/null || fail "the new repo not fetched"
+  [ -e .local/hubs/ana/class ] && fail "the class kept for another repo"
+  # a repo: line bin/link would refuse is never fetched
+  mkdir -p hubs/bo; printf 'repo: https://tok@h.invalid/x\n' > hubs/bo/LINK.md
+  : > "$GW/log"; PATH="$GW:$PATH" bin/link --refresh </dev/null >/dev/null; assert_eq "$?" 0 "refresh, a bad repo: line"
+  grep -q 'hubs/bo/' "$GW/log" && fail "a refused repo: line fetched"
+  grep -q '^refused' .local/hubs/bo/skipped 2>/dev/null || fail "no reason for a refused repo: line"
+  # nothing is written through a symlink in .local/hubs: a symlinked repo.git (even one naming the same URL) is
+  # removed, the link only, and fetched afresh; fetched and .last-refresh are replaced; a symlinked lock is skipped
+  rm -rf hubs/bo .local/hubs/bo; V="$(mktemp -d)"; git init -q --bare "$V/v.git"
+  git --git-dir="$V/v.git" config remote.origin.url "$URL"; echo keep > "$V/f"; echo keep > "$V/t"
+  mkdir -p hubs/cy hubs/dd .local/hubs/cy .local/hubs/dd "$V/lock"
+  for n in cy dd; do printf 'repo: %s\nowner: x\nsince: 2026-12-09\n' "$URL" > hubs/$n/LINK.md; done
+  ln -s "$V/v.git" .local/hubs/cy/repo.git; ln -s "$V/f" .local/hubs/cy/fetched; ln -s "$V/lock" .local/hubs/dd/lock
+  rm -f .local/hubs/.last-refresh; ln -s "$V/t" .local/hubs/.last-refresh
+  out="$(bin/link --refresh </dev/null 2>&1)"; assert_eq "$?" 0 "refresh, symlinks in .local/hubs"
+  git --git-dir="$V/v.git" rev-parse -q --verify refs/linked/head >/dev/null && fail "fetched into a symlinked repo.git"
+  [ -L .local/hubs/cy/repo.git ] && fail "a symlinked repo.git kept"
+  assert_eq "$(git --git-dir=.local/hubs/cy/repo.git rev-parse refs/linked/head)" "$(git --git-dir="$SRV" rev-parse HEAD)" "cy"
+  assert_eq "$(cat "$V/f") $(cat "$V/t")" "keep keep" "written through a symlink"
+  assert_eq "$(ls -A "$V/lock") $(ls -A .local/hubs/dd)" " lock" "a symlinked lock used"
+  printf '%s\n' "$out" | grep -qx 'refused: a symlink in .local/hubs/dd' || fail "a symlinked lock not said: $out"
+}
+
+hs3a2_size_cap() {
+  fresh_hub; T="$(mktemp -d)"
+  ( set -e; git init -q "$T/src"; cd "$T/src"; git config user.name o; git config user.email o@o; echo small > CLAUDE.md
+    git add -A; git commit -qm one; git init -q --bare "$T/srv.git"; git push -q "$T/srv.git" HEAD:refs/heads/main
+    git -C "$T/srv.git" config uploadpack.allowFilter true ) || fail "fixture"
+  bin/link big "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link"
+  R=.local/hubs/big/repo.git; h0="$(git --git-dir=$R rev-parse refs/linked/head)"
+  # they add about 600 KB that does not compress, each blob under the 1 MB filter
+  ( set -e; cd "$T/src"; for i in 1 2 3; do head -c 200000 /dev/urandom > "b$i"; done; git add -A; git commit -qm big
+    git push -q "$T/srv.git" HEAD:refs/heads/main ) || fail "their big commit"
+  out=""; for i in 1 2; do rm -f .local/hubs/.last-refresh
+    out="$out$(AGENT_LINK_MAX_KB=200 bin/link --refresh --auto </dev/null 2>&1)"; assert_eq "$?" 0 "over the cap, run $i"; done
+  r="$(cat .local/hubs/big/skipped 2>/dev/null)"; case "$r" in "over the size cap"*) ;; *) fail "skipped says [$r]" ;; esac
+  assert_eq "$(printf '%s\n' "$out" | grep -c 'skipped link big: over the size cap')" 1 "over the cap: logged"
+  assert_eq "$(git --git-dir=$R rev-parse refs/linked/head)" "$h0" "the previous fetch kept"
+  git --git-dir=$R cat-file -e "$h0^{tree}" || fail "the previous fetch damaged"
+  assert_eq "$(find $R/objects -name 'tmp_*')" "" "a partial pack left"
+  # control: the same fetch under the default cap goes through, so the cap is what refused it
+  bin/link --refresh </dev/null >/dev/null
+  assert_eq "$(git --git-dir=$R rev-parse refs/linked/head)" "$(git --git-dir="$T/srv.git" rev-parse HEAD)" "under the default cap"
+  [ -e .local/hubs/big/skipped ] && fail "skipped left after a good fetch"
+  # a new link over the cap is refused and leaves nothing
+  s0="$(state)"; AGENT_LINK_MAX_KB=200 bin/link big2 "file://$T/srv.git" --yes </dev/null >/dev/null 2>"$T/err"
+  assert_eq "$?" 1 "a link over the cap"; grep -q 'over the size cap' "$T/err" || fail "a link over the cap: $(cat "$T/err")"
+  assert_eq "$(state)" "$s0" "a link over the cap left something"
+}
+
 for t in ${LINK_TESTS:-hs3a_link_adds_entry hs3a_link_rejects_bad_input hs3a_agent_cannot_yes hs3a_agent_two_step \
-    hs3a_confirm_never_answers hs3a_their_code_never_runs hs3a_never_pushes hs3a_sync_tracks_only_link_md hs3a_permissions_ask}; do
+    hs3a_confirm_never_answers hs3a_their_code_never_runs hs3a_never_pushes hs3a_sync_tracks_only_link_md hs3a_permissions_ask \
+    hs3a2_lock hs3a2_second_machine hs3a2_size_cap}; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok

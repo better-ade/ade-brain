@@ -7,7 +7,8 @@
   the command session-end starts), `AGENT_SYNC_LOG` (default `$(state_dir)/logs/sync.log`), `AGENT_SYNC_LOCK`
   (default `$(state_dir)/sync.lock`). `tests/helpers.sh` sets all three off/temp in `make_hub`.
 - `bin/sync --auto` exit: 0 = synced, nothing to do or skipped (lock held, git busy, off); 1 = refused or failed.
-  One log line per run.
+  One log line per run, plus a `skipped link <name>: <reason>` line from the linked-hubs refresh when a link's reason
+  changes (story HS3a-2, `linked-hubs.md`).
 - The sync lock (`AGENT_SYNC_LOCK`) is taken by `bin/sync --auto` (never waits), `bin/sync --yes` and the
   `bin/session-end` commit step. `AGENT_HOOK_LOCK_WAIT` (default 5): seconds the session-end hook path (no `--since`)
   waits for a busy lock; `AGENT_LOCK_WAIT` (default 30): seconds session-end `--since` and `--yes` wait (attempts are

@@ -1,6 +1,6 @@
 #!/bin/bash
 # bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R]
-#        | --own <name> [--yes|--ref R] | --remove <name> [--yes|--ref R]
+#        | --own <name> [--yes|--ref R] | --remove <name> [--yes|--ref R] | --refresh [--auto]
 # Links another hub, read-only (story HS3a; contract in .ade/context/linked-hubs.md). hubs/<name>/LINK.md (tracked)
 # holds repo:, owner:, since: and joined: yes or member: yes, never a class. The other hub is a bare fetch of its newest
 # commit in .local/hubs/<name>/repo.git: never checked out, so no file, hook, filter, symlink or submodule of theirs is
@@ -8,9 +8,78 @@
 # --remove deletes LINK.md and .local/hubs/<name>/ (its fetch and class).
 # It asks first: at a terminal (at most AGENT_CONFIRM_WAIT seconds, default 300); in an agent session through bin/chat
 # (exit 3 with a ref; the same command with --ref <ref> runs after the yes). --yes skips the question, a person only.
-# Exit: 0 done; 1 no, no answer, refused, or the fetch failed; 2 bad input, or --yes/--own in an agent session; 3 asked.
+# A link, a re-link, --own and --remove change a link only holding its lock (.local/hubs/<name>/lock), and a link and
+# --remove also the hub's sync lock first, so neither a refresh nor bin/sync sees a change half made (each waits at
+# most AGENT_LOCK_WAIT seconds, default 30, else exit 1 with nothing changed).
+# --refresh (story HS3a-2; no question, any session): fetches every link's newest commit again, LINK.md's repo: line
+# being the one source (a LINK.md synced from another machine is fetched here the first time). It writes only in
+# .local/hubs, never under hubs/, and always exits 0. --auto (bin/sync --auto) refreshes at most every 25 minutes and
+# logs a skip only when its reason changes. See .ade/context/linked-hubs.md.
+# Exit: 0 done; 1 no, no answer, refused, busy, or the fetch failed; 2 bad input, or --yes/--own in an agent session; 3 asked.
 set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
-usage() { die "usage: bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R] | --own <name> | --remove <name>" 2; }
+usage() { die "usage: bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R] | --own <name> | --remove <name> | --refresh [--auto]" 2; }
+
+# the refresh. One at a time (.local/hubs/.refresh, never waited for), so two at once fetch each link once; each link
+# under its own lock, skipped while a live process holds it. Every fetch fits AGENT_LINK_DEADLINE (bin/sync sets it;
+# else now + AGENT_LINK_BUDGET, default 90 s): a link with no time left is skipped as "budget".
+refresh() {
+  local auto="${1:-}" f=.local/hubs/.last-refresh RL=.local/hubs/.refresh n d u t rc r now
+  compgen -G 'hubs/*/LINK.md' >/dev/null || return 0   # no link: nothing is written
+  for d in hubs .local .local/hubs; do [ -L "$d" ] && { say "refused: $d is a symlink"; return 0; }; done
+  now=$(date +%s)
+  [ "$(link_num "${AGENT_LINK_DEADLINE:-}" 0)" -gt 0 ] || export AGENT_LINK_DEADLINE=$(( now + $(link_num "${AGENT_LINK_BUDGET:-}" 90) ))
+  if [ -n "$auto" ]; then   # the throttle: 25 minutes (a time in the future counts as none)
+    t="$(link_num "$(head -c 20 "$f" 2>/dev/null)" "")"; [ -n "$t" ] && [ "$now" -ge "$t" ] && [ $(( now - t )) -lt 1500 ] && return 0
+  fi
+  sync_lock_take "$RL" 0 || { hand "another refresh is running"; return 0; }
+  trap 'sync_lock_release .local/hubs/.refresh' EXIT
+  for n in $(ls hubs 2>/dev/null); do
+    link_name_ok "$n" && [ ! -L "hubs/$n" ] && [ ! -L "hubs/$n/LINK.md" ] && [ -f "hubs/$n/LINK.md" ] || continue
+    d=".local/hubs/$n"; { [ -L "$d" ] || [ -L "$d/lock" ]; } && { hand "refused: a symlink in $d"; continue; }
+    sync_lock_take "$d/lock" 0 || { hand "skipped link $n: busy"; continue; }
+    if [ ! -f "hubs/$n/LINK.md" ]; then sync_lock_release "$d/lock"; rmdir "$d" 2>/dev/null; continue; fi   # removed meanwhile
+    u="$(sed -n 's/^repo: //p' "hubs/$n/LINK.md" | head -1)"; t="$(left "$(link_timeout)")"
+    if ! link_url_ok "$u"; then skipped "$n" "refused: the repo: line of hubs/$n/LINK.md is not a URL bin/link takes"
+    elif [ "$t" = 0 ]; then skipped "$n" budget
+    else
+      # LINK.md now names another repo (re-linked on another machine): that repo is fetched afresh, the class goes.
+      # A symlinked repo.git is removed (the link only), never fetched into.
+      if [ -L "$d/repo.git" ] || { [ -d "$d/repo.git" ] \
+          && [ "$(link_git_at "$d/repo.git" config --get remote.origin.url 2>/dev/null)" != "$u" ]; }; then
+        rm -rf "$d/repo.git"; rm -f "$d/class"; fi
+      if [ ! -d "$d/repo.git" ] && ! link_init_at "$d/repo.git" "$u" 2>/dev/null; then
+        rm -rf "$d/repo.git"; skipped "$n" "failed: could not set up $d/repo.git"
+      else
+        rm -f "$d/err"; link_fetch_at "$d/repo.git" "$t" 2>"$d/err"; rc=$?
+        # git's words hold the remote's text: only read here, to pick a fixed reason, then removed
+        r="refused (check the URL and that you can read it)"
+        case "$rc" in
+          0) r="" ;;
+          124) r=offline ;;
+          3) r="over the size cap ($(link_max_kb) KB, AGENT_LINK_MAX_KB)" ;;
+          *) grep -v '^remote:' "$d/err" 2>/dev/null | grep -qiE 'resolve|connect|network|unreachable|no route|timed out' && r=offline ;;
+        esac
+        rm -f "$d/err"
+        if [ -z "$r" ]; then rm -f "$d/skipped" "$d/fetched"; date -u +%FT%TZ > "$d/fetched"
+          hand "fetched hubs/$n at $(link_git_at "$d/repo.git" rev-parse --short refs/linked/head 2>/dev/null)"
+        else skipped "$n" "$r"; fi
+      fi
+    fi
+    sync_lock_release "$d/lock"
+  done
+  rm -f "$f"; date +%s > "$f"; return 0
+}
+# say: a line (UTC time first under --auto, for the sync log); hand: said only by hand; skipped <name> <reason>: written
+# to .local/hubs/<name>/skipped and said, under --auto only when the file did not already hold that reason
+say() { if [ -n "${AUTO:-}" ]; then echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*"; else echo "$*"; fi; }
+hand() { [ -n "${AUTO:-}" ] || echo "$*"; }
+skipped() { local s=".local/hubs/$1/skipped"
+  [ -n "${AUTO:-}" ] && [ ! -L "$s" ] && [ "$(head -c 300 "$s" 2>/dev/null)" = "$2" ] && return 0
+  rm -f "$s"; echo "$2" > "$s"; say "skipped link $1: $2"; }
+if [ "${1:-}" = --refresh ]; then
+  AUTO=""; case "$*" in "--refresh") ;; "--refresh --auto") AUTO=1 ;; *) usage ;; esac
+  refresh "$AUTO"; exit 0
+fi
 # --yes and --own: a person only, before anything is read or written
 for a in "$@"; do case "$a" in --yes|--own) person_only "bin/link $a" ;; esac; done
 ARGS=("$@"); mode=add n="" u="" o="" own="" joined="" member=""
@@ -33,18 +102,30 @@ done
 link_name_ok "$n" || die "bad name (a-z, 0-9 and -, at most 40, not starting with -)" 2
 L="hubs/$n/LINK.md"; D=".local/hubs/$n"
 # nothing is written through a symlink left in hubs/ or .local/hubs/
-for p in hubs "hubs/$n" "$L" .local/hubs "$D" "$D/class"; do [ -L "$p" ] && die "refused: $p is a symlink"; done
+for p in hubs "hubs/$n" "$L" .local .local/hubs "$D" "$D/class" "$D/lock"; do [ -L "$p" ] && die "refused: $p is a symlink"; done
+# the lock race (story HS3a-2): the hub's sync lock first (bin/sync never stages, commits or rebases mid-change), then
+# the link's own (no refresh fetches into it meanwhile). Released on exit; an emptied .local/hubs/<name> goes too.
+SL=""; LL=""; T=""
+cleanup() { [ -z "$LL" ] || sync_lock_release "$LL"; [ -z "$SL" ] || sync_lock_release "$SL"; [ -z "$T" ] || rm -rf "$T"
+  rmdir "$D" .local/hubs 2>/dev/null; return 0; }
+trap cleanup EXIT
+lock_link() {   # [sync]
+  if [ -n "${1:-}" ]; then sync_lock_take "$(sync_lock_path)" "$(sync_lock_wait)" || die "another sync is running; nothing changed (try again)"
+    SL="$(sync_lock_path)"; fi
+  sync_lock_take "$D/lock" "$(sync_lock_wait)" || die "hubs/$n is being refreshed; nothing changed (try again)"; LL="$D/lock"; }
 
 if [ "$mode" = remove ]; then
   [ -f "$L" ] || [ -d "$D" ] || die "no link hubs/$n"
   confirm link "Remove the link hubs/$n and its copy on this machine?" "${ARGS[@]}"
+  lock_link sync
   rm -f "$L"; rmdir "hubs/$n" 2>/dev/null; rmdir hubs 2>/dev/null; rm -rf "$D" || die "could not remove $D"
   echo "removed hubs/$n (bin/sync commits the removal)"; exit 0
 fi
 if [ "$mode" = own ]; then
   [ -f "$L" ] || die "no link hubs/$n"
   confirm link "Mark hubs/$n as your own on this machine? Non-Anthropic providers may then read it." "${ARGS[@]}"
-  mkdir -p "$D" && echo own > "$D/class" || die "could not write $D/class"
+  lock_link
+  echo own > "$D/class" || die "could not write $D/class"
   echo "hubs/$n is your own on this machine"; exit 0
 fi
 
@@ -64,13 +145,15 @@ confirm link "$q" "${ARGS[@]}"
 
 # fetch into a temp dir first: a failed fetch leaves no LINK.md and no repo.git
 mkdir -p .local/hubs || die "could not make .local/hubs"
-T="$(mktemp -d ".local/hubs/.tmp-$n.XXXXXX")" || die "could not make a temp dir in .local/hubs"
-trap 'rm -rf "$T"; rmdir .local/hubs 2>/dev/null' EXIT
+T="$(mktemp -d ".local/hubs/.tmp-$n.XXXXXX")" || { T=""; die "could not make a temp dir in .local/hubs"; }
 link_init_at "$T/repo.git" "$u" 2>/dev/null || die "could not set up the copy of $u"
 link_fetch_at "$T/repo.git" 2>/dev/null; rc=$?   # git's own messages hold the remote's text: never shown
 [ "$rc" = 124 ] && die "could not fetch $u: timed out"
+[ "$rc" = 3 ] && die "could not fetch $u: over the size cap ($(link_max_kb) KB, AGENT_LINK_MAX_KB)"
 [ "$rc" = 0 ] || die "could not fetch $u (check the URL and that you can read it)"
-mkdir -p "$D" && rm -rf "$D/repo.git" && mv "$T/repo.git" "$D/repo.git" || die "could not put the copy in $D"
+lock_link sync   # after the fetch, so no lock is held while it runs; the repo: check again, now nothing can change it
+[ -f "$L" ] && ! grep -qxF "repo: $u" "$L" && die "hubs/$n links another repo (bin/link --remove $n first)"
+rm -rf "$D/repo.git" && mv "$T/repo.git" "$D/repo.git" || die "could not put the copy in $D"
 [ -n "$own" ] && { echo own > "$D/class" || die "could not write $D/class"; }
 # LINK.md last
 mkdir -p "hubs/$n" || die "could not make hubs/$n"

@@ -1,15 +1,18 @@
-# Linked hubs (`bin/link`, story HS3; HS3a built)
+# Linked hubs (`bin/link`, story HS3; HS3a and HS3a-2 built)
 
 The decision record is ADR 0011, `.ade/context/decisions/0011-one-writer-per-hub-sharing-by-read-only-links.md`.
-HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
+HS3b (reading) and HS3c (invite, join) add to this file.
 
 - **Commands:** `bin/link <name> <git-url> [--owner <who>] [--own] [--joined] [--member] [--yes|--ref R]` links;
   `bin/link --own <name> [--yes|--ref R]` marks a link as your own; `bin/link --remove <name> [--yes|--ref R]` deletes
   `hubs/<name>/LINK.md` (then `hubs/<name>/` and `hubs/` when empty) and `.local/hubs/<name>/` (fetch and class).
-  `--refresh` comes in HS3a-2.
+  `bin/link --refresh [--auto]` fetches every link again (below); no question, any session, always exit 0.
 - **Exit codes:** 0 done; 1 no, no answer, no terminal, a `--ref` that is not this call's approved ask, a link to
-  another repo under that name, or a failed fetch; 2 bad input or usage, or `--yes`/`--own` in an agent session; 3
-  asked (an agent session; nothing linked yet). Messages are one stderr line `link: <reason>`.
+  another repo under that name, a failed fetch (`could not fetch <url>: timed out`, `...: over the size cap (<N> KB,
+  AGENT_LINK_MAX_KB)`, else `... (check the URL and that you can read it)`), or a lock still busy after
+  `AGENT_LOCK_WAIT` (`another sync is running; nothing changed`, `hubs/<name> is being refreshed; nothing changed`);
+  2 bad input or usage, or `--yes`/`--own` in an agent session; 3 asked (an agent session; nothing linked yet).
+  Messages are one stderr line `link: <reason>`.
 - **Input:** name `^[a-z0-9][a-z0-9-]{0,39}$`. URL (`link_url_ok`): `https://<host>/<path>`, `git@<host>:<path>` or
   `ssh://git@<host>[:port]/<path>`; host `[A-Za-z0-9.-]`, path `[A-Za-z0-9._/-]`; no `..`; at most 200 characters; a
   CR is refused, not removed (a caller that reads a URL from text strips CR first). `file:///` only with
@@ -25,8 +28,18 @@ HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
     disk. Its config is git's own; the guards are per call (below).
   - `<name>/class`: `own` or absent. Untracked, per machine, written only by a person (`--own`). `link_class <name>`
     (bin/lib.sh) reads it; nothing reads a class from LINK.md.
-  - `<name>/lock/`, `<name>/skipped`: HS3a-2's (the refresh). A link over them leaves them and replaces only
-    `repo.git`.
+  - `<name>/lock/`: the link's lock, a `sync_lock_take` lock (`pid`, `start`; stale when its pid is gone or reused, or
+    with no pid after 10 s). Held by a refresh while it fetches that link, and by a link, re-link, `--own` or
+    `--remove` while it changes it. A link over a stale one takes it; nothing is left after.
+  - `<name>/skipped`: one line, why the last refresh did not fetch: `offline` (a timeout, or git's local words for a
+    name, connection or network failure), `budget` (no time left before the deadline), `over the size cap (<N> KB,
+    AGENT_LINK_MAX_KB)`, `refused (check the URL and that you can read it)` (any other failure), `refused: the repo:
+    line of hubs/<name>/LINK.md is not a URL bin/link takes` (no fetch), `failed: could not set up <dir>/repo.git`.
+    Fixed words only, never git's (they hold the remote's text). Removed by the next good fetch. A link leaves it.
+  - `<name>/fetched`: the UTC time (`YYYY-MM-DDTHH:MM:SSZ`) of the last good refresh fetch.
+  - `<name>/err`: git's stderr during one refresh fetch, read to pick the reason above, then removed.
+  - `.refresh/`: the refresh's own lock (one refresh at a time; a second one does nothing, so each link is fetched
+    once). `.last-refresh`: epoch seconds of the last refresh's end (the `--auto` throttle).
   - `.pending/<ref>`: one per agent ask, holding `git hash-object` of `link\0<args without --ref R>\0...`. Kept while
     the ask is pending or denied; removed by the one run that uses it after the yes. Written only when new (no file or
     symlink there; opened with `set -C`); else exit 1, nothing changed.
@@ -36,8 +49,42 @@ HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
   explicit with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and
   `GIT_ALTERNATE_OBJECT_DIRECTORIES` unset, `GIT_TERMINAL_PROMPT=0`, `GIT_SSH_COMMAND=ssh -o BatchMode=yes -o
   ConnectTimeout=15`, `GIT_NO_LAZY_FETCH=1`; init uses `--template=` (no template hooks). The fetch runs under
-  `run_timeout` (`AGENT_LINK_TIMEOUT`, default 60 s; exit 124). git's own messages are never shown (they hold the
-  remote's text).
+  `run_timeout` (`AGENT_LINK_TIMEOUT`, default 60 s; exit 124), an external `timeout` running `env ... git` (never a
+  shell function), and under the size cap (below). git's own messages are never shown (they hold the remote's text).
+- **The size cap** (`link_fetch_at`, story HS3a-2): at most `AGENT_LINK_MAX_KB` KB (default 102400, 100 MB) written
+  per fetch, the add's and the refresh's. git has no fetch-side input limit, so the fetch runs in a subshell under
+  `ulimit -f <KB>` with `-c fetch.unpackLimit=1` (all it gets is kept as one pack, never as loose objects, so the
+  per-file limit is a per-fetch limit). Over it, index-pack is stopped by SIGXFSZ before any ref moves; the fetch
+  returns 3 when a `objects/pack/tmp_pack_*` of the full cap is on disk (measured, never read from git's words), and
+  every `tmp_*` there is removed. The previous `refs/linked/head` and its objects stay. git's own exit 3 is read as 1.
+- **The refresh** (`bin/link --refresh [--auto]`; `bin/sync --auto` runs it with `--auto`):
+  - With no `hubs/*/LINK.md` it writes nothing and says nothing. A symlinked `hubs`, `.local` or `.local/hubs`: one
+    `refused` line, nothing done.
+  - Deadline: `AGENT_LINK_DEADLINE` (epoch seconds) when set, else now + `AGENT_LINK_BUDGET` (s, default 90). Each
+    fetch gets `left <AGENT_LINK_TIMEOUT>` (`left` in bin/lib.sh: the smaller of that and the time to the deadline);
+    a link with none left is skipped as `budget` (each remaining link, not only the first).
+  - `--auto` only: nothing when `.last-refresh` is under 1500 s (25 minutes) old; a time in the future counts as none.
+    By hand it always runs.
+  - One refresh at a time (`.local/hubs/.refresh`, never waited for). For each `hubs/<name>/LINK.md` (a valid name, a
+    regular file, no symlink): the link's lock, never waited for (a live holder: `skipped link <name>: busy` by hand,
+    nothing under `--auto`); LINK.md looked at again under the lock (gone: nothing, its emptied dir removed). The
+    `repo:` line must pass `link_url_ok`. A `repo.git` whose origin is not that URL (LINK.md re-linked on another
+    machine) is removed with this machine's `class`, then made again from LINK.md, as on a machine with no `repo.git`
+    yet (a LINK.md that came with a sync).
+  - Nothing is written through a symlink in `.local/hubs/`: a symlinked `<name>` dir or `<name>/lock` skips the link
+    (`refused: a symlink in .local/hubs/<name>` by hand); a symlinked `repo.git` is removed (the link only) and made
+    again; `fetched` and `.last-refresh` are removed before they are written.
+  - It writes only in `.local/hubs/`, never under `hubs/`, and never takes the hub's sync lock.
+  - Output: by hand `fetched hubs/<name> at <short sha>` or `skipped link <name>: <reason>` per link. Under `--auto`
+    (into the sync log) only `<UTC time> skipped link <name>: <reason>`, and only when `skipped` did not already hold
+    that reason (so an offline link is logged once, not every run).
+- **The lock race** (story HS3a-2): a link and `--remove` take the hub's sync lock (`sync_lock_path`), then the link's
+  lock; `--own` the link's lock only; each waits at most `AGENT_LOCK_WAIT` (default 30) seconds, else exit 1 with
+  nothing changed. So `bin/sync` never stages, commits or rebases (`--autostash`) in the middle of a change to
+  `hubs/<name>/`, and a refresh never fetches into a link being changed. The refresh takes `.refresh` then a link's
+  lock; bin/link the sync lock then a link's lock; bin/sync runs the refresh before taking its own lock: no cycle.
+  `LINK.md` is still written through a temp file and `mv` (never half there), and `bin/sync` commits with `--only`
+  (the worktree as it is, so a removal is never lost).
 - **Who says yes** (`confirm` and `person_only` in bin/lib.sh):
   - `--yes` and `--own` refuse in an agent session (`in_agent_session`), exit 2, before anything is read or written.
   - At a terminal (stdin and stderr a tty): the question on stderr, `[y/N]`, at most `AGENT_CONFIRM_WAIT` seconds
@@ -56,6 +103,12 @@ HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
   an older hub adds the lines by hand. When they are missing, `bin/link` still links and then prints one stderr line
   `link: note: bin/sync skips hubs/ until .gitignore has the lines ... (see .ade/context/linked-hubs.md)`.
 - **`bin/sync`** (`--yes` and `--auto`): `hubs` is in PATHS.
+  - `--auto` only, after the `HUB_AUTO_SYNC=0` exit and before its lock: `export AGENT_LINK_DEADLINE=now +
+    AGENT_LINK_BUDGET` (default 90 s, one deadline for every network step of the run; HS3c's `bin/join --requests`
+    reads the same), then `bin/link --refresh --auto` with its output appended to the sync log. Its exit is ignored: a
+    refresh never fails the sync. With `HUB_AUTO_SYNC=0` nothing refreshes; `bin/doctor` then says `WARN linked hubs
+    links are not refreshed: auto sync is off (HUB_AUTO_SYNC=0); run bin/link --refresh by hand` (only when a
+    `hubs/*/LINK.md` exists; it needs no network).
   - Any `.git` under `hubs/` (`find hubs -name .git`, dot-named dirs such as `hubs/.x/.git` included): `refused: a
     repo inside hubs/ (<path>); nothing synced`, exit 1, nothing staged.
   - Only when `hubs/` exists or is tracked: without the `.gitignore` lines, one line `skipped hubs/: .gitignore lacks
@@ -70,15 +123,17 @@ HS3a-2 (the refresh), HS3b (reading) and HS3c (invite, join) add to this file.
     `Edit(/.local/hubs/**)`, `Write(/.local/hubs/**)`.
   - `templates/folder-settings.json` (folder sessions, `projects/<x>` and `ops/<x>`): the same, with `//**/` for `/`
     (`Edit(//**/hubs/**)`, `Read(//**/.local/hubs/**)` and so on).
-- **Variables:** `AGENT_CONFIRM_WAIT` (terminal wait, s), `AGENT_LINK_TIMEOUT` (fetch limit, s), `AGENT_LINK_FILE_OK`
-  (tests only: file:// URLs). Later slices: `AGENT_LINK_DEADLINE` (HS3a-2), `AGENT_NO_LINKED` (HS3b),
-  `HUB_OWNER_EMAILS` (HS3c).
+- **Variables:** `AGENT_CONFIRM_WAIT` (terminal wait, s), `AGENT_LINK_TIMEOUT` (one fetch, s, default 60),
+  `AGENT_LINK_DEADLINE` (epoch s; bin/sync --auto exports it), `AGENT_LINK_BUDGET` (s from now to that deadline,
+  default 90), `AGENT_LINK_MAX_KB` (the size cap, KB, default 102400), `AGENT_LOCK_WAIT` (the lock waits above, s,
+  default 30), `AGENT_LINK_FILE_OK` (tests only: file:// URLs). Each number is read only when it is digits (at most
+  10; `link_num` in bin/lib.sh), else its default. Later slices: `AGENT_NO_LINKED` (HS3b), `HUB_OWNER_EMAILS` (HS3c).
 
 ## The test that their code never runs
 
-`tests/test_link.sh hs3a_their_code_never_runs` (HS3 AC 6) covers `bin/link` and `bin/sync --auto` in HS3a. HS3a-2
-adds the refresh (`bin/link --refresh`) and HS3b both `bin/context` forms to the same test, each run under the same
-hostile HOME (an absolute `core.hooksPath` and a required smudge filter) before its checks. Its control proves that
+`tests/test_link.sh hs3a_their_code_never_runs` (HS3 AC 6) covers `bin/link` and `bin/sync --auto` (HS3a) and
+`bin/link --refresh` with a new commit of theirs to fetch (HS3a-2). HS3b adds both `bin/context` forms to the same
+test, each run under the same hostile HOME (an absolute `core.hooksPath` and a required smudge filter) before its checks. Its control proves that
 HOME's hook fires on a plain fetch. The hub's own test remote gets `core.hooksPath=/dev/null`: a real remote is a
 server and never reads the person's HOME.
 
@@ -101,3 +156,11 @@ server and never reads the person's HOME.
 - **Check 6, channel messages during a blocked Bash call:** not checked at build time; the design does not depend on
   it (an agent never waits: it asks and ends). The answer goes in ADR 0011.
 - **Checks 1-4 and 7** are HS3c's.
+
+## Checked at build time (HS3a-2)
+
+- **A fetch-side size limit** (2026-12-09, git 2.50.1 (Apple Git-155), bash, `file://` repos, no network): git has
+  none (`receive.maxInputSize` is the push side only; `transfer.unpackLimit`/`fetch.unpackLimit` only choose a pack
+  or loose objects). Under `ulimit -f <KB>` (bash counts 1024-byte blocks; zsh 512) with `fetch.unpackLimit=1`, a
+  fetch over the limit exits 128, `refs/linked/head` does not move, and `objects/pack/tmp_pack_*` is left cut at
+  exactly `<KB> * 1024` bytes. Under the limit it exits 0 and leaves no `tmp_*`.

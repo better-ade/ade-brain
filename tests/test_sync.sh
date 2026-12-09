@@ -159,4 +159,131 @@ echo y3 >> memory/MEMORY.md; bin/sync --yes >/dev/null; assert_eq "$?" 0 "$CHECK
 git log -1 --pretty=%s | grep -q "^sync " || fail "$CHECK: not committed"
 [ -d "$K" ] || fail "$CHECK: lock removed although its pid file named another live process"
 assert_eq "$(cat "$K/pid" 2>/dev/null)" "$sp" "$CHECK: lock owner"
+# story HS3a-2: bin/sync --auto refreshes the linked hubs first, outside the hub's lock (bin/link --refresh --auto). The
+# other hubs are local repos served over file:// (AGENT_LINK_FILE_OK=1, tests only); ssh is a fake that says the host
+# does not resolve, and every proxy is a dead local address, so nothing here reaches a network.
+export AGENT_LINK_FILE_OK=1 http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+unset no_proxy NO_PROXY AGENT_LOCK_WAIT
+SESSION_VARS="$(bash -c ". bin/lib.sh; agent_session_vars")"; REALGIT="$(command -v git)"; REALDATE="$(command -v date)"
+# their <dir>: someone else's hub, one commit in <dir>/src, served bare at <dir>/srv.git; theirs_move <dir> <word>: a new
+# commit of theirs, pushed
+their() { ( set -e; git init -q "$1/src"; cd "$1/src"; git config user.name o; git config user.email o@o; echo one > CLAUDE.md
+  git add -A; git commit -qm one; git init -q --bare "$1/srv.git"; git push -q "$1/srv.git" HEAD:refs/heads/main
+  git -C "$1/srv.git" config uploadpack.allowFilter true ) || fail "their hub"; }
+theirs_move() { ( cd "$1/src" && echo "$2" >> CLAUDE.md && git commit -qam "$2" && git push -q "$1/srv.git" HEAD:refs/heads/main ) || fail "their commit"; }
+srv_head() { git --git-dir="$1/srv.git" rev-parse HEAD; }
+linked_head() { git --git-dir=".local/hubs/$1/repo.git" rev-parse refs/linked/head 2>/dev/null; }
+# lhub: a hub bin/sync --auto can sync (its own HOME and state, the hub's hooks, a bare remote $B, today's update done).
+# $F holds fakes first on PATH: git (each fetch of a link logged in $F/fetches; with FAKE_HANG set the fetch hangs and
+# its parent's command line goes to $F/parent), ssh (offline), gitleaks (passes) and date (+%s is FAKE_CLOCK s ahead)
+lhub() {
+  make_hub; cd "$HUB" || exit 1
+  export HOME="$(mktemp -d)" AGENT_STATE="$(mktemp -d)"; unset $SESSION_VARS
+  F="$(mktemp -d)"; L="$AGENT_SYNC_LOG"
+  printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"\n  [ -n "${FAKE_HANG:-}" ] && { ps -o command= -p $PPID >> "%s/parent"; exec sleep 30; } ;; esac\nexec "%s" "$@"\n' \
+    "$F" "$F" "$REALGIT" > "$F/git"
+  printf '#!/bin/sh\necho "ssh $*" >> "%s/ssh.log"\necho "ssh: Could not resolve hostname h.invalid: nodename nor servname provided, or not known" >&2\nexit 255\n' "$F" > "$F/ssh"
+  printf '#!/bin/bash\nexit 0\n' > "$F/gitleaks"
+  printf '#!/bin/bash\n[ "$*" = +%%s ] && { echo $(( $("%s" +%%s) + ${FAKE_CLOCK:-0} )); exit 0; }\nexec "%s" "$@"\n' "$REALDATE" "$REALDATE" > "$F/date"
+  chmod +x "$F"/*; : > "$F/fetches"; export PATH="$F:$P0"
+  git config core.hooksPath .githooks; git add -A >/dev/null 2>&1; git commit -q --no-verify -m base >/dev/null 2>&1 || fail "base commit"
+  B="$(mktemp -d)/hub.git"; git init -q --bare "$B"; git remote add origin "$B"; git push -q -u origin HEAD 2>/dev/null || fail "seed push"
+  mkdir -p "$AGENT_STATE/update"; date +%Y-%m-%d > "$AGENT_STATE/update/nightly"
+}
+fetches() { grep -c . "$F/fetches"; }
+pushed() { assert_eq "$(git --git-dir="$B" rev-parse HEAD)" "$(git rev-parse HEAD)" "$1: pushed"; git diff --quiet HEAD -- memory/MEMORY.md || fail "$1: not synced"; }
+past_throttle() { echo $(( $(date +%s) - 1501 )) > .local/hubs/.last-refresh; }   # the last refresh, 25 minutes and 1 s ago
+
+hs3a2_refresh_moves_head() {
+  lhub; T="$(mktemp -d)"; their "$T"; bin/link ana "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link"
+  theirs_move "$T" two; echo m1 >> memory/MEMORY.md
+  bin/sync --auto; assert_eq "$?" 0 "sync"; pushed "a new commit"
+  assert_eq "$(linked_head ana)" "$(srv_head "$T")" "after their new commit"
+  # they force-push (history rewritten), while another process holds this hub's sync lock: the sync is skipped, the
+  # refresh is not
+  ( cd "$T/src" && git reset -q --hard HEAD~1 && echo three >> CLAUDE.md && git commit -qam three \
+    && git push -qf "$T/srv.git" HEAD:refs/heads/main ) || fail "force-push"
+  sleep 30 & sp=$!; mkdir "$AGENT_SYNC_LOCK"; echo $sp > "$AGENT_SYNC_LOCK/pid"; past_throttle
+  bin/sync --auto; assert_eq "$?" 0 "sync, the lock held"; kill $sp
+  tail -1 "$L" | grep -q "skipped: another sync is running" || fail "the sync lock was not held: $(tail -1 "$L")"
+  assert_eq "$(linked_head ana)" "$(srv_head "$T")" "after a force-push, the sync lock held"
+}
+
+hs3a2_offline_logged_once() {
+  lhub; mkdir -p hubs/ana; printf 'repo: git@h.invalid:x/ana.git\nowner: ana\nsince: 2026-12-09\n' > hubs/ana/LINK.md
+  for i in 1 2; do
+    echo "o$i" >> memory/MEMORY.md; [ "$i" = 1 ] || past_throttle
+    bin/sync --auto; assert_eq "$?" 0 "offline, run $i"; pushed "offline, run $i"
+  done
+  grep -q 'git@h.invalid' "$F/ssh.log" || fail "the fake ssh never ran, so offline proves nothing"
+  assert_eq "$(grep -c 'skipped link ana: offline' "$L")" 1 "offline logged"
+  assert_eq "$(cat .local/hubs/ana/skipped)" offline "ana's skipped"
+  # a refused fetch (their repo is gone): its reason, not offline, logged once
+  T="$(mktemp -d)"; their "$T"; bin/link bo "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link bo"
+  mv "$T/srv.git" "$T/gone.git"
+  for i in 1 2; do past_throttle; bin/sync --auto; assert_eq "$?" 0 "refused, run $i"; done
+  r="$(cat .local/hubs/bo/skipped 2>/dev/null)"; [ -n "$r" ] && [ "$r" != offline ] || fail "refused: skipped says [$r]"
+  assert_eq "$(grep -c 'skipped link bo: ' "$L")" 1 "the refusal logged"
+  grep -q 'skipped link bo: offline' "$L" && fail "a refusal logged as offline"
+  # a later good fetch removes skipped
+  mv "$T/gone.git" "$T/srv.git"; past_throttle; bin/sync --auto; assert_eq "$?" 0 "good again"
+  [ -e .local/hubs/bo/skipped ] && fail "skipped left after a good fetch"; [ -s .local/hubs/bo/fetched ] || fail "no fetched"
+  assert_eq "$(linked_head bo)" "$(srv_head "$T")" "good again: fetched"
+}
+
+hs3a2_hang_stops() {
+  lhub; T="$(mktemp -d)"; their "$T"; bin/link ana "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link"
+  # an external timeout first on PATH (so bin/lib.sh defines no timeout function), which logs how it is called
+  X="$(mktemp -d)"
+  printf '#!/bin/bash\necho "$*" >> "%s/calls"\ns="$1"; shift; "$@" & p=$!\n( sleep "$s"; kill "$p" ) >/dev/null 2>&1 & w=$!\nwait "$p"; rc=$?\nif kill -0 "$w" 2>/dev/null; then kill "$w" 2>/dev/null; exit "$rc"; fi\nexit 124\n' \
+    "$X" > "$X/timeout"; chmod +x "$X/timeout"
+  past_throttle; s=$(date +%s)
+  PATH="$X:$PATH" FAKE_HANG=1 AGENT_LINK_TIMEOUT=2 bin/sync --auto; assert_eq "$?" 0 "sync"
+  e=$(( $(cat .local/hubs/.last-refresh) - s )); [ "$e" -ge 2 ] && [ "$e" -le 4 ] || fail "a hang stopped after ${e}s (AGENT_LINK_TIMEOUT=2)"
+  grep -q '^2 env ' "$X/calls" 2>/dev/null || fail "the fetch did not run under the external timeout: [$(cat "$X/calls" 2>/dev/null)]"
+  grep -q '/timeout 2 env ' "$F/parent" 2>/dev/null || fail "the hanging git was not started by timeout: [$(cat "$F/parent" 2>/dev/null)]"
+  grep -q 'skipped link ana: offline' "$L" || fail "a hang is not logged as offline"
+}
+
+hs3a2_budget() {
+  lhub; T="$(mktemp -d)"; their "$T"
+  for n in ana bo cy; do bin/link $n "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link $n"; done
+  : > "$F/fetches"; past_throttle; s=$(date +%s)
+  FAKE_HANG=1 AGENT_LINK_TIMEOUT=2 AGENT_LINK_BUDGET=3 bin/sync --auto; assert_eq "$?" 0 "sync"
+  e=$(( $(cat .local/hubs/.last-refresh) - s )); [ "$e" -le 5 ] || fail "the refresh took ${e}s"
+  grep -q 'skipped link cy: budget' "$L" || fail "the third link not skipped for the budget: [$(cat "$L")]"
+  grep -q 'hubs/cy/' "$F/fetches" && fail "the third link was fetched"
+  assert_eq "$(grep -c 'skipped link ana: offline' "$L")" 1 "the first link"
+}
+
+hs3a2_throttle() {
+  lhub; T="$(mktemp -d)"; their "$T"; bin/link ana "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link"
+  : > "$F/fetches"
+  bin/sync --auto; bin/sync --auto; assert_eq "$(fetches)" 1 "two syncs within 25 minutes"
+  FAKE_CLOCK=1501 bin/sync --auto; assert_eq "$(fetches)" 2 "the clock 25 minutes and 1 s on"
+  bin/link --refresh >/dev/null; bin/link --refresh >/dev/null; assert_eq "$(fetches)" 4 "by hand"
+}
+
+hs3a2_auto_off() {
+  lhub; T="$(mktemp -d)"; their "$T"; bin/link ana "file://$T/srv.git" --yes </dev/null >/dev/null || fail "link"
+  theirs_move "$T" two; : > "$F/fetches"; s0="$(find .local | LC_ALL=C sort)"
+  echo HUB_AUTO_SYNC=0 > hub.conf; bin/sync --auto; assert_eq "$?" 0 "sync"
+  assert_eq "$(fetches)" 0 "refreshed with auto sync off"; assert_eq "$(find .local | LC_ALL=C sort)" "$s0" "auto sync off wrote something"
+  out="$(DOCTOR_OFFLINE=1 bin/doctor 2>&1)"
+  echo "$out" | grep -q 'links are not refreshed: auto sync is off' || fail "doctor: [$out]"
+  bin/link --refresh >/dev/null; assert_eq "$?" 0 "by hand"; assert_eq "$(fetches)" 1 "by hand"
+  assert_eq "$(linked_head ana)" "$(srv_head "$T")" "by hand: fetched"
+}
+
+hs3a2_refresh_never_fails_sync() {
+  lhub; printf '#!/bin/bash\necho "$*" >> "%s/link.calls"\nexit 9\n' "$F" > bin/link   # a refresh that crashes
+  mkdir -p hubs/ana; printf 'repo: https://h.invalid/x\nowner: ana\nsince: 2026-12-09\n' > hubs/ana/LINK.md
+  echo c1 >> memory/MEMORY.md; bin/sync --auto; assert_eq "$?" 0 "sync"; pushed "a crashed refresh"
+  grep -qx -- '--refresh --auto' "$F/link.calls" 2>/dev/null || fail "bin/sync did not run the refresh"
+}
+
+for t in ${SYNC_TESTS:-hs3a2_refresh_moves_head hs3a2_offline_logged_once hs3a2_hang_stops hs3a2_budget hs3a2_throttle \
+    hs3a2_auto_off hs3a2_refresh_never_fails_sync}; do
+  ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
+done
 echo ok

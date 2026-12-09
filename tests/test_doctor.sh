@@ -62,4 +62,13 @@ done
 grep -qE '^(brew|colima|apt-get) ' "$D/calls" 2>/dev/null && fail "doctor installed or started something: $(cat "$D/calls")"   # AC4
 grep -qvE '^docker (--version|info)$' "$D/calls" && fail "doctor only asks docker --version and info: $(cat "$D/calls")"
 rm -rf "$D"
+# story HS3a-2 (hs3a2_auto_off): with auto sync off, linked hubs are not refreshed; doctor says so, only when there is a link
+cd "$HUB" || exit 1; rm -f hub.conf
+out=$(DOCTOR_OFFLINE=1 bin/doctor); echo "$out" | grep -q 'linked hubs' && fail "a linked-hubs row with no link: [$out]"
+mkdir -p hubs/ana; printf 'repo: https://h.invalid/x\n' > hubs/ana/LINK.md
+out=$(DOCTOR_OFFLINE=1 bin/doctor); echo "$out" | grep -q 'linked hubs' && fail "a linked-hubs row with auto sync on: [$out]"
+echo HUB_AUTO_SYNC=0 > hub.conf
+out=$(DOCTOR_OFFLINE=1 bin/doctor); assert_eq "$?" 0 "doctor exits 0 with auto sync off"
+echo "$out" | grep -qE '^WARN +linked hubs +links are not refreshed: auto sync is off .*bin/link --refresh' || fail "auto sync off: [$out]"
+rm -rf hubs hub.conf
 echo ok
