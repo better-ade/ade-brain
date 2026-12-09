@@ -13,6 +13,14 @@ echo "- new" >> memory/MEMORY.md; out=$(DOCTOR_OFFLINE=1 bin/doctor); echo "$out
 bin/new projects/old >/dev/null 2>&1; S=projects/old/.claude/settings.json
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); del d["hooks"]["PostToolUse"]; json.dump(d, open(sys.argv[1],"w"))' "$S"
 echo "keep me" > projects/old/STATE.md
+# checkouts: a Code row with a path is OK when the folder is a git checkout, MISSING (with the command that clones it) when not;
+# a row with no path (checkout owned elsewhere) and a repo with no row are not reported
+CO="$(mktemp -d)/real-code"; mkdir -p "$CO" && git -C "$CO" init -q
+awk '{print} /^\|---/ && !d {print "| real-code | " co " | main | Owner | none |"; print "| lost-code | /nonexistent/lost-code | main | Owner | none |"; print "| owned-code |  | main | Owner | checkout owned by projects/x |"; d=1}' co="$CO" projects/old/ACCESS.md > a.tmp && mv a.tmp projects/old/ACCESS.md
+out=$(DOCTOR_OFFLINE=1 bin/doctor)
+echo "$out" | grep -qE "^OK +checkout +real-code" || fail "an existing checkout is OK: [$out]"
+echo "$out" | grep -qE "^MISSING +checkout +lost-code.*bin/work projects/old lost-code" || fail "a missing checkout names the command that clones it"
+echo "$out" | grep -q "owned-code" && fail "a row owned elsewhere is not reported"
 out=$(DOCTOR_OFFLINE=1 bin/doctor); echo "$out" | grep -qE "^WARN +settings projects/old +.*PostToolUse.*bin/new --settings projects/old" || fail "no warning for old settings: [$out]"
 echo "$out" | grep -qE "settings projects/[^o]" && fail "a current folder warned"
 bin/new --settings projects/old >/dev/null || fail "bin/new --settings failed"
