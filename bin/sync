@@ -5,7 +5,8 @@
 # --auto: unattended --yes for the 30-minute launchd job and the end of every focus session. One run at a time
 # (lock), skips while git is busy (index.lock, rebase, merge), refuses without gitleaks, rebases once if the push is rejected,
 # one line per run in $AGENT_SYNC_LOG (default $(state_dir)/logs/sync.log). HUB_AUTO_SYNC=0 in hub.conf turns it off.
-# Once a day --auto also runs bin/update --nightly (story U1). Exit 0 = synced, nothing to do or skipped; 1 = failed.
+# Once a day --auto also runs bin/update --nightly (story U1), and before its lock bin/link --refresh --auto (story HS3a-2:
+# the linked hubs; its lines go to the same log). Exit 0 = synced, nothing to do or skipped; 1 = failed.
 set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
 PATHS="README.md CLAUDE.md ACCESS.md memory journal reports projects ops docs bin templates tests .claude .githooks .github .gitignore .bigfiles-allow hubs launchd .ade _bmad _bmad-output llms.txt"
 MODE="${1:-}"
@@ -24,6 +25,11 @@ if [ "$MODE" = "--auto" ]; then
   LOG="${AGENT_SYNC_LOG:-$(state_dir)/logs/sync.log}"; mkdir -p "$(dirname "$LOG")" 2>/dev/null
   log() { echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*" >> "$LOG" 2>/dev/null; }
   [ "${HUB_AUTO_SYNC:-1}" = 0 ] && { log "skipped: auto sync is off (HUB_AUTO_SYNC=0 in hub.conf)"; exit 0; }
+  # story HS3a-2: the linked hubs first, outside the sync lock (the refresh has its own locks). One deadline for every
+  # network step of this run (AGENT_LINK_BUDGET s, default 90; HS3c's bin/join --requests shares it). Whatever the
+  # refresh does or exits with, the sync goes on.
+  export AGENT_LINK_DEADLINE=$(( $(date +%s) + $(link_num "${AGENT_LINK_BUDGET:-}" 90) ))
+  [ -x "$H/bin/link" ] && "$H/bin/link" --refresh --auto </dev/null >> "$LOG" 2>&1
   # one run at a time, no waiting; a stale lock (its owner process gone or its pid reused, or no pid file after a 10 s
   # grace: a run killed mid-way) is removed; a live owner's lock is kept however old
   LOCK="$(sync_lock_path)"; sync_lock_take "$LOCK" 0 log || { log "skipped: another sync is running"; exit 0; }

@@ -1253,10 +1253,30 @@ link_git() { local d; d="$(link_dir "$1")/repo.git"; shift; link_git_at "$d" "$@
 link_init_at() {   # <repo.git> <url>: a new bare repo (no template hooks) whose origin fetches <url> and never pushes
   env "${LINK_ENV[@]}" git -c core.hooksPath=/dev/null init -q --bare --template= "$1" >/dev/null \
     && link_git_at "$1" remote add origin "$2" && link_git_at "$1" remote set-url --push origin /dev/null/no-push; }
-link_fetch_at() {   # <repo.git> [secs]: 0 ok; 124 timeout; else git's exit. Newest commit only, no tags, no blob over 1 MB.
-  local c=() l; while IFS= read -r l; do c+=("$l"); done < <(link_gitc)   # external git under env: run_timeout can exec it
-  run_timeout "${2:-${AGENT_LINK_TIMEOUT:-60}}" env "${LINK_ENV[@]}" git "${c[@]}" --git-dir="$1" \
-    fetch -q --depth 1 --no-tags --no-recurse-submodules --filter=blob:limit=1m origin '+HEAD:refs/linked/head' </dev/null; }
+# link_num <value> <default>: <value> read as a whole number (digits only, at most 10, base 10), else <default>. Every
+# number from the environment or a file goes through it before $(( )), so none is ever evaluated as an expression.
+link_num() { if [[ ${1:-} =~ ^[0-9]{1,10}$ ]]; then echo $(( 10#$1 )); else echo "$2"; fi; }
+link_timeout() { link_num "${AGENT_LINK_TIMEOUT:-}" 60; }   # seconds one fetch may take
+# the size cap: KB one file of a fetch may reach (100 MB), at least 1 (0 would let nothing be written)
+link_max_kb() { local k; k="$(link_num "${AGENT_LINK_MAX_KB:-}" 102400)"; [ "$k" -ge 1 ] && echo "$k" || echo 1; }
+# left <secs>: <secs>, or the seconds to AGENT_LINK_DEADLINE (epoch seconds, set by bin/sync --auto or bin/link
+# --refresh) when that is sooner; 0 when the deadline has passed or is unset
+left() { local e n; e="$(link_num "${AGENT_LINK_DEADLINE:-}" 0)"; n=$(( e - $(date +%s) ))
+  [ "$n" -gt "$1" ] && n="$1"; [ "$n" -gt 0 ] && echo "$n" || echo 0; }
+# link_fetch_at <repo.git> [secs]: 0 ok; 124 timeout; 3 over the size cap; else git's exit (its own 3 read as 1).
+# Newest commit only, no tags, no blob over 1 MB. The size cap (story HS3a-2): git limits nothing a fetch takes in, so
+# the fetch runs under ulimit -f (bash counts KB) and keeps what it gets as one pack (fetch.unpackLimit=1: never loose
+# objects), so the cap is on the whole fetch. Over it, index-pack is stopped (SIGXFSZ) before any ref moves; that is
+# read from the cut pack left on disk (a tmp_pack_* at the cap), never from git's words, and the cut pack is removed.
+link_fetch_at() {
+  local c=() l k rc; k="$(link_max_kb)"; while IFS= read -r l; do c+=("$l"); done < <(link_gitc)
+  rm -f "$1"/objects/pack/tmp_* 2>/dev/null   # a cut pack a killed fetch left would read as this one's
+  ( ulimit -f "$k" 2>/dev/null   # it fails only above the hard limit, and then that lower limit holds
+    run_timeout "${2:-$(link_timeout)}" env "${LINK_ENV[@]}" git "${c[@]}" -c fetch.unpackLimit=1 --git-dir="$1" \
+      fetch -q --depth 1 --no-tags --no-recurse-submodules --filter=blob:limit=1m origin '+HEAD:refs/linked/head' </dev/null )
+  rc=$?; [ "$rc" = 0 ] && return 0; [ "$rc" = 3 ] && rc=1   # external git under env: run_timeout can exec it
+  [ -n "$(find "$1/objects/pack" -maxdepth 1 -type f -name 'tmp_pack_*' -size +$(( k * 1024 - 1 ))c 2>/dev/null)" ] && rc=3
+  rm -f "$1"/objects/pack/tmp_* 2>/dev/null; return "$rc"; }
 link_fetch() { link_fetch_at "$(link_dir "$1")/repo.git" "${2:-}"; }
 # hubs_gitignore_ok [name]: the hub's .gitignore ignores hubs/<name>/x and not hubs/<name>/LINK.md (patterns only: --no-index)
 hubs_gitignore_ok() { local n="${1:-x}"; git check-ignore -q --no-index "hubs/$n/x" || return 1
