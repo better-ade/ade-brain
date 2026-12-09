@@ -1229,3 +1229,73 @@ if hub:
 with open(dst, "w") as f: f.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
 PY
 }
+# Linked hubs (story HS3a, .ade/context/linked-hubs.md): hubs/<name>/LINK.md is tracked; the other hub is a bare fetch
+# of its newest commit in .local/hubs/<name>/repo.git, never checked out and never pushed. Every git call on it runs
+# with no hooks, no prompts, no lazy fetch, only https and ssh (and file:// in tests), and git's repo variables unset.
+die() { echo "${0##*/}: $1" >&2; exit "${2:-1}"; }
+run_timeout() { local s="$1"; shift; timeout "$s" "$@"; }   # an external command only: GNU timeout cannot run a shell function
+link_dir() { echo "$(hub_root)/.local/hubs/$1"; }   # repo.git (bare), lock/, skipped, class
+link_name_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; }
+link_url_ok() {   # the one URL rule: fixed characters, no userinfo, no "..", at most 200 (a CR is refused, not removed)
+  local u="$1"; [ ${#u} -le 200 ] && [[ $u != *..* ]] || return 1
+  [[ $u =~ ^(https://[A-Za-z0-9.-]+/|git@[A-Za-z0-9.-]+:|ssh://git@[A-Za-z0-9.-]+(:[0-9]+)?/)[A-Za-z0-9._/-]+$ ]] && return 0
+  [ -n "${AGENT_LINK_FILE_OK:-}" ] && [[ $u =~ ^file:///[A-Za-z0-9._/-]+$ ]]; }   # tests only
+LINK_ENV=(-u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES
+  GIT_TERMINAL_PROMPT=0 'GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=15' GIT_NO_LAZY_FETCH=1)
+link_gitc() {   # the -c options of every link git call (one per line)
+  local f=never; [ -n "${AGENT_LINK_FILE_OK:-}" ] && f=always
+  printf -- '-c\n%s\n' core.hooksPath=/dev/null protocol.allow=never protocol.https.allow=always protocol.ssh.allow=always \
+    "protocol.file.allow=$f"; }
+link_git_at() {   # <repo.git> <git args...>: git on a link's bare repo, the way every link call runs
+  local d="$1" c=() l; shift; while IFS= read -r l; do c+=("$l"); done < <(link_gitc)
+  env "${LINK_ENV[@]}" git "${c[@]}" --git-dir="$d" "$@"; }
+link_git() { local d; d="$(link_dir "$1")/repo.git"; shift; link_git_at "$d" "$@"; }
+link_init_at() {   # <repo.git> <url>: a new bare repo (no template hooks) whose origin fetches <url> and never pushes
+  env "${LINK_ENV[@]}" git -c core.hooksPath=/dev/null init -q --bare --template= "$1" >/dev/null \
+    && link_git_at "$1" remote add origin "$2" && link_git_at "$1" remote set-url --push origin /dev/null/no-push; }
+link_fetch_at() {   # <repo.git> [secs]: 0 ok; 124 timeout; else git's exit. Newest commit only, no tags, no blob over 1 MB.
+  local c=() l; while IFS= read -r l; do c+=("$l"); done < <(link_gitc)   # external git under env: run_timeout can exec it
+  run_timeout "${2:-${AGENT_LINK_TIMEOUT:-60}}" env "${LINK_ENV[@]}" git "${c[@]}" --git-dir="$1" \
+    fetch -q --depth 1 --no-tags --no-recurse-submodules --filter=blob:limit=1m origin '+HEAD:refs/linked/head' </dev/null; }
+link_fetch() { link_fetch_at "$(link_dir "$1")/repo.git" "${2:-}"; }
+# hubs_gitignore_ok [name]: the hub's .gitignore ignores hubs/<name>/x and not hubs/<name>/LINK.md (patterns only: --no-index)
+hubs_gitignore_ok() { local n="${1:-x}"; git check-ignore -q --no-index "hubs/$n/x" || return 1
+  git check-ignore -q --no-index "hubs/$n/LINK.md"; [ $? = 1 ]; }
+link_class() { [ "$(head -1 "$(link_dir "$1")/class" 2>/dev/null)" = own ] && echo own; return 0; }   # never from LINK.md
+person_only() { in_agent_session && die "$1 is for a person at a terminal" 2; return 0; }   # --yes --accept --decline --own
+# confirm <cmd> <question> <args...>: returns 0 for a yes, now; otherwise it exits: 1 no, no answer, no terminal, or a
+# --ref that is not this call's approved ask; 3 asked (agent session). The caller has run person_only for --yes.
+# - --ref R (any session): R was asked for this same cmd and args (.local/hubs/.pending/R holds their hash) and bin/chat
+#   says approved; the pending file is removed first, so a ref is used once.
+# - agent session, no --ref: never waits. One bin/chat ask, the pending file, the ref printed, exit 3.
+# - --yes: yes. A terminal: the question on stderr, at most AGENT_CONFIRM_WAIT seconds (300); only y or yes is a yes.
+confirm() {
+  local cmd="$1" q="$2" ref="" yes="" rest=() p h r rc w a; shift 2
+  while [ $# -gt 0 ]; do case "$1" in --ref) ref="${2:-}"; shift; [ $# -gt 0 ] && shift ;; --yes) yes=1; shift ;; *) rest+=("$1"); shift ;; esac; done
+  p="$(hub_root)/.local/hubs/.pending"
+  h="$(printf '%s\0' "$cmd" ${rest[@]+"${rest[@]}"} | git hash-object --stdin)" || die "could not hash the request"
+  if [ -n "$ref" ]; then
+    [[ $ref =~ ^[a-z]{5}$ ]] && [ -f "$p/$ref" ] && [ ! -L "$p/$ref" ] || die "no ask $ref is waiting for this command"
+    [ "$(cat "$p/$ref" 2>/dev/null)" = "$h" ] || die "ask $ref was for another command"
+    case "$("$(hub_root)/bin/chat" asked "$ref" 2>/dev/null </dev/null)" in
+      approved) rm "$p/$ref" 2>/dev/null || die "ask $ref was already used"; return 0 ;;
+      denied) die "ask $ref was denied: nothing changed" ;;
+      *) die "ask $ref has no yes yet: run this again after the yes" ;;
+    esac
+  fi
+  if in_agent_session; then
+    r="$(printf '%s\n' "$q" | "$(hub_root)/bin/chat" ask 2>/dev/null)"; rc=$?
+    [ "$rc" = 2 ] && die "refused: bin/chat would not send the question; nothing changed"
+    [ "$rc" = 0 ] || die "ask not sent (bin/chat exit $rc); nothing changed"
+    r="$(printf '%s\n' "$r" | tail -1)"; [[ $r =~ ^[a-z]{5}$ ]] || die "ask not sent (no ref); nothing changed"
+    # a ref already there (or a symlink) is never written over or through: set -C opens it O_EXCL
+    { [ ! -L "$p" ] && (umask 077; mkdir -p "$p") && [ ! -e "$p/$r" ] && [ ! -L "$p/$r" ] \
+      && (set -C; umask 077; printf '%s\n' "$h" > "$p/$r") 2>/dev/null; } || die "could not record ask $r; nothing changed"
+    echo "asked $r; after the yes, run the same command with --ref $r"; exit 3
+  fi
+  [ -n "$yes" ] && return 0
+  [ -t 0 ] && [ -t 2 ] || die "no terminal to ask on: nothing changed (a person can pass --yes)"
+  w="${AGENT_CONFIRM_WAIT:-300}"; [[ $w =~ ^[0-9]+$ ]] && [ "$w" -gt 0 ] || w=300
+  printf '%s [y/N] ' "$q" >&2
+  read -r -t "$w" a || { echo >&2; die "no answer: nothing changed"; }
+  case "$a" in y|Y|yes|Yes|YES) return 0 ;; esac; die "no: nothing changed"; }
