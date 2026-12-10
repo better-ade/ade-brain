@@ -51,6 +51,20 @@ make_hub() {
   export AGENT_ADE_INSTALL=off ADE_CLI_INSTALL_URL="file:///nonexistent/ade-install.sh"
   # nor ask ade-brain for its releases (story U1): bin/update's notice and --nightly see a dead local repo and no ade cache
   export AGENT_TEMPLATE_REPO="/nonexistent/ade-brain" AGENT_ADE_LATEST="/nonexistent/ade-brain.latest"
+  # tests never see a live session on the machine (story T2): bin/work refuses a folder whose `claude --remote-control
+  # <name>` is already running, so a stand-in ps goes first on PATH. It drops every --remote-control line from the full
+  # list (`ps -axww -o pid=,command=`); every other call (`ps -p ...`) runs the real ps, the first on PATH that is not a stand-in (found by its marker, so a copy or link of it never loops).
+  local psd; psd="$(dirname "$HUB")/psbin"; mkdir -p "$psd"   # beside the hub: removed with it, no new temp dir (test_providers counts them)
+  cat > "$psd/ps" <<'PS'
+#!/bin/bash
+# T2-PS-STANDIN
+real=""; IFS=:
+for d in $PATH; do [ -n "$d" ] && [ -x "$d/ps" ] && ! grep -qs T2-PS-STANDIN "$d/ps" && { real="$d/ps"; break; }; done
+unset IFS; [ -n "$real" ] || real=/bin/ps
+if [ "$*" = "-axww -o pid=,command=" ]; then "$real" "$@" | grep -v -e '--remote-control'; exit 0; fi
+exec "$real" "$@"
+PS
+  chmod +x "$psd/ps"; export PATH="$psd:$PATH"
 }
 # ade_sandbox (story T1): a temp HOME, a PATH without any ade, and a fake ade installer at ADE_CLI_INSTALL_URL. The
 # installer logs each run to $ADE_FAKE_RUNS, waits (at most 10 s) for $ADE_FAKE_RELEASE, then fails with
