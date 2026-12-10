@@ -53,15 +53,17 @@ make_hub() {
   export AGENT_TEMPLATE_REPO="/nonexistent/ade-brain" AGENT_ADE_LATEST="/nonexistent/ade-brain.latest"
   # tests never see a live session on the machine (story T2): bin/work refuses a folder whose `claude --remote-control
   # <name>` is already running, so a stand-in ps goes first on PATH. It drops every --remote-control line from the full
-  # list (`ps -axww -o pid=,command=`); every other call (`ps -p ...`) runs the real ps, the first on PATH that is not a stand-in (found by its marker, so a copy or link of it never loops).
-  local psd; psd="$(dirname "$HUB")/psbin"; mkdir -p "$psd"   # beside the hub: removed with it, no new temp dir (test_providers counts them)
-  cat > "$psd/ps" <<'PS'
-#!/bin/bash
-# T2-PS-STANDIN
-real=""; IFS=:
-for d in $PATH; do [ -n "$d" ] && [ -x "$d/ps" ] && ! grep -qs T2-PS-STANDIN "$d/ps" && { real="$d/ps"; break; }; done
-unset IFS; [ -n "$real" ] || real=/bin/ps
-if [ "$*" = "-axww -o pid=,command=" ]; then "$real" "$@" | grep -v -e '--remote-control'; exit 0; fi
+  # list (`ps -axww -o pid=,command=`); every other call (`ps -p ...`) execs the real ps. It runs nothing through PATH
+  # (a test may shim every command, grep included, with one that calls ps: that would recurse), so the real ps is an
+  # absolute path fixed here and the filter is a bash builtin loop.
+  local psd real; psd="$(dirname "$HUB")/psbin"; mkdir -p "$psd"   # beside the hub: removed with it, no new temp dir (test_providers counts them)
+  real=/bin/ps; [ -x "$real" ] || real=/usr/bin/ps
+  printf '#!/bin/bash\n# T2-PS-STANDIN\nreal=%q\n' "$real" > "$psd/ps"
+  cat >> "$psd/ps" <<'PS'
+if [ "$*" = "-axww -o pid=,command=" ]; then
+  "$real" "$@" | while IFS= read -r l; do case "$l" in *--remote-control*) ;; *) printf '%s\n' "$l" ;; esac; done
+  exit 0
+fi
 exec "$real" "$@"
 PS
   chmod +x "$psd/ps"; export PATH="$psd:$PATH"
