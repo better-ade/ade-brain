@@ -1,26 +1,18 @@
 #!/bin/bash
-# bin/stop-check [folder]: Stop hook (hub root and every folder). Blocks once per commit when a repo has commits newer
-# than STATE.md. Without repos it only prints a plain reminder if STATE.md was not updated today (UTC).
-# Events (story C6, .ade/context/events.md): otherwise it blocks once when a note addressed to this session is unread
-# in $(state_dir)/events.jsonl (never inside a stop-hook continuation), and a folder session that is not blocked
-# appends an `idle` event (its last STATE line). Reads the hook stdin for at most 1 s. Always exits 0.
+# bin/stop-check [folder]: Stop hook (hub root and every folder). One read of the hook stdin (at most 1 s, in
+# bin/events.py hook-stop) serves every check, and a stop blocks at most once (story BR1a-2, .ade/context/events.md):
+# - the commit check: blocks once per commit when a repo has commits newer than STATE.md;
+# - the work-note ask (a folder only): once per session, after this session's own commit in its folder's repos (bin/inbox
+#   notes it), unless it recorded a work note or ran bin/learn work --none. With the commit check it shares one block;
+# - events (story C6): otherwise it blocks once when a note addressed to this session is unread in
+#   $(state_dir)/events.jsonl. A stop-hook continuation never blocks. A folder session that is not blocked appends an
+#   `idle` event (its last STATE line).
+# Without repos it only prints a plain reminder if STATE.md was not updated today (UTC). Always exits 0.
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; F="${1:-.}"; S="$H/$F/STATE.md"
 session_mark "$F" idle   # the turn ended: bin/sessions shows the focus session as idle (busy again if this hook blocks)
-blocked=0
-if [ -f "$S" ] && [ -n "$(repos_of "$F")" ]; then
-  line=$(stale_repos "$F" | head -1)
-  if [ -n "$line" ]; then
-    repo="${line% *}"; hash="${line##* }"; K="$(state_dir)/stop-check/$(encode_path "$F")"
-    if [ "$(cat "$K" 2>/dev/null)" != "$hash" ]; then
-      mkdir -p "$(dirname "$K")"; echo "$hash" > "$K"
-      session_mark "$F" busy; blocked=1
-      printf '{"decision":"block","reason":"Commits were made in %s since STATE.md was updated. Update %s/STATE.md (Live/Open/Waiting on) and run bin/journal %s \\"...\\" before finishing."}\n' "$repo" "$F" "$F"
-    fi
-  fi
-fi
-# one block per turn: when the commit check blocked, unread events wait for the next stop (or prompt, or tool call)
-R=""; [ "$F" = . ] || R="$(repos_of "$F" 2>/dev/null)"
-EV_NO_BLOCK="$blocked" H="$H" ST="$(state_dir)" REPOS="$R" python3 -I "$(dirname "$0")/events.py" hook-stop "$F" 2>/dev/null
+CR=""; [ -f "$S" ] && CR="$(repos_of "$F" 2>/dev/null)"        # the commit check's checkouts (it needs STATE.md)
+R=""; [ "$F" = . ] || R="$(repos_of "$F" 2>/dev/null)"           # a folder's checkouts: its pushed/contract events
+H="$H" ST="$(state_dir)" REPOS="$R" STOP_REPOS="$CR" STATE_MD="$S" python3 -I "$(dirname "$0")/events.py" hook-stop "$F" 2>/dev/null
 [ $? = 3 ] && { session_mark "$F" busy; exit 0; }
 [ "$F" != . ] && [ -f "$S" ] || exit 0
 [ -n "$(repos_of "$F")" ] && exit 0

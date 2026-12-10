@@ -30,7 +30,8 @@
 #                                 send the agents' idle/ended/note/quiet events to main to the chat, tagged [<agent>], once
 #                                 each (start runs it every AGENT_CHAT_FORWARD_EVERY s, default 15, 0 = never)
 #   ask                           the question on stdin: Approve/Deny buttons where the channel takes them, else "reply
-#                                 1 <ref> to approve, 2 <ref> to deny"; prints the ref. A secret-looking question: exit 2
+#                                 1 <ref> to approve, 2 <ref> to deny"; prints the ref. A secret-looking question: exit 2.
+#                                 Its lines are kept; `answer` journals only the first (story BR1a-2)
 #   answer --sender <id>          the reply on stdin: "1 <ref>" / "2 <ref>" (always with the ref) or a button's data.
 #                                 It and `to` sit behind permissions.ask (.claude/settings.json): the owner's own Allow
 #   asked <ref>                   pending, approved or denied
@@ -188,6 +189,9 @@ resolve() { local c t; c="$("$H/bin/sessions" 2>/dev/null | awk -v t="$1" 'NR>1 
   printf '%s\n' "$c"; }
 # owner text (a /to message, a question, an answer) comes on stdin, from a quoted heredoc: never a shell argument
 read_text() { local t; [ -t 0 ] && return 1; t="$(cat)"; t="$(printf '%s' "$t" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"; [ -n "$t" ] || return 1; printf '%s' "$t"; }
+# read_lines: as read_text, but a question keeps its lines (`ask`, story BR1a-2): trailing spaces cut, leading blank lines
+# dropped; `answer` journals only its first line
+read_lines() { local t; [ -t 0 ] && return 1; t="$(cat)"; t="$(printf '%s\n' "$t" | sed 's/[[:space:]]*$//' | sed '/./,$!d')"; [ -n "$t" ] || return 1; printf '%s' "$t"; }
 pending() { local f; for f in "$ASKS"/*; do [ -f "$f" ] || continue; case "$f" in *.answer) continue ;; esac
   [ -f "$f.answer" ] || basename "$f"; done; }
 
@@ -453,7 +457,7 @@ EOF
       { [ "$r" = 0 ] || [ "$r" = 3 ]; } || exit 1; ev_py ack $last || exit 1; fi
     exit "$rc" ;;
   ask) [ $# -eq 1 ] || usage; mkdir -p "$ASKS" && chmod 700 "$S/chat" || exit 1
-    q="$(read_text)" || { echo "chat: the question comes on stdin (bin/chat ask <<'EOF' ... EOF)" >&2; exit 2; }
+    q="$(read_lines)" || { echo "chat: the question comes on stdin (bin/chat ask <<'EOF' ... EOF)" >&2; exit 2; }
     # exit 0 = looks like a secret; exit 1 with nothing on stderr = clean; anything else (a crash) is refused (story SC1)
     se="$(printf '%s' "$q" | ev_py secret 2>&1 >/dev/null)"; sr=$?
     [ "$sr" = 0 ] && { echo "chat: refused: the question looks like it holds a secret; nothing sent" >&2; exit 2; }

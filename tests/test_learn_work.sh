@@ -310,7 +310,136 @@ br1_rules_present() {
   echo ok
 }
 
-for t in br1_work_written br1_checks br1_source br1_bounds br1_confirm br1_not_shown_to_agents br1_rules_present; do
+# ---- story BR1a-2: bin/learn work --none, and confirming a work note by a reply on Telegram. A fake channel
+# (AGENT_CHAT_SEND, as tests/test_chat.sh) records each payload, one JSON line each; nothing reaches the network and a
+# stub `security` stands in for the Keychain.
+stub_security
+unset TELEGRAM_BOT_TOKEN TELEGRAM_STATE_DIR HUB_CHAT HUB_CHANNELS HUB_CHAT_MODE AGENT_CHAT_BUTTONS AGENT_CHAT_REFS
+FK="$(mktemp -d)"; SENT="$FK/sent"; CH="$AGENT_STATE/channels/telegram"
+printf '#!/bin/bash\np="$(cat)"; printf "%%s\\n" "$p" >> "%s"\n' "$SENT" > "$FK/send"; chmod +x "$FK/send"
+paired() { mkdir -p "$CH"; printf '{"dmPolicy": "allowlist", "allowFrom": ["99887766"], "groups": {}}\n' > "$CH/access.json"
+  : > "$SENT"; export AGENT_CHAT_SEND="$FK/send"; }
+unpaired() { rm -f "$CH/access.json"; : > "$SENT"; export AGENT_CHAT_SEND="$FK/send"; }
+ag() { env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID="${SID:-agent-7}" "$@"; }   # <cmd...> in an agent session
+snap() { { find memory journal -type f -exec cksum {} + 2>/dev/null; find "$AGENT_STATE" -print; } | sort; }
+nsent() { grep -c . "$SENT"; }
+first_sent() { python3 -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["text"].split("\n")[0])' "$SENT"; }
+ref_of() { sed -n 's/^asked \([a-z]\{5\}\);.*/\1/p' <<<"$1"; }
+owner_says() { printf '%s %s\n' "$1" "$2" | bin/chat answer --sender 99887766 >/dev/null 2>&1 || fail "the owner's $1 $2"; }
+whash() { python3 - "$U/work/$1.md" "$1" <<'PY'
+import hashlib, sys
+fm = dict(l.split(": ", 1) for l in open(sys.argv[1]).read().split("---")[1].strip().split("\n"))
+t = "work\nowner-one\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n" % (sys.argv[2], fm["scope"], fm["note"], fm["source"], fm["cited"], fm["first"], fm["nonce"])
+print(hashlib.sha256(t.encode()).hexdigest())
+PY
+}
+CF="$AGENT_STATE/learn/confirmed.owner-one"
+
+work_none() {
+  fresh; rm -rf "$AGENT_STATE/stop-check"; b="$(snap)"
+  out=$(ag bin/learn work --none 2>&1) || fail "--none in an agent session: $out"
+  new="$(diff <(echo "$b") <(snap) | sed -n 's/^> //p')"
+  assert_eq "$new" "$(printf '%s\n%s' "$AGENT_STATE/stop-check" "$AGENT_STATE/stop-check/agent-7.none")" "only the session's marker"
+  [ -L "$AGENT_STATE/stop-check/agent-7.none" ] && fail "the marker is a link"
+  ag bin/learn work --none >/dev/null 2>&1 || fail "--none twice"
+  # outside an agent session, with no valid session id, or with more arguments: exit 2, nothing written
+  for c in "env" "env CLAUDECODE=1" "env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=../x" "env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=---" \
+      "env CLAUDE_CODE_SESSION_ID=a/b"; do
+    b="$(snap)"; $c bin/learn work --none >/dev/null 2>&1; rc=$?
+    assert_eq "$rc" "2" "--none [$c]"; assert_eq "$(snap)" "$b" "--none [$c] writes nothing"; done
+  for extra in "x" "--scope hub" "--source $SRC"; do
+    b="$(snap)"; # shellcheck disable=SC2086
+    ag bin/learn work --none $extra >/dev/null 2>&1; rc=$?
+    assert_eq "$rc" "2" "--none $extra"; assert_eq "$(snap)" "$b" "--none $extra writes nothing"; done
+  # a marker that is a link is never written through
+  rm -rf "$AGENT_STATE/stop-check"; mkdir -p "$AGENT_STATE/stop-check"; T="$(mktemp -d)"; : > "$T/target"
+  ln -s "$T/target" "$AGENT_STATE/stop-check/agent-7.none"; t0="$(cksum < "$T/target")"
+  ag bin/learn work --none >/dev/null 2>&1; [ $? = 0 ] && fail "--none through a link"
+  assert_eq "$(cksum < "$T/target")" "$t0" "the link's target is untouched"
+  rm -rf "$AGENT_STATE/stop-check"
+  echo ok
+}
+
+confirm_on_telegram() {
+  fresh; paired; rm -rf "$AGENT_STATE/learn/asks"
+  printf 'line one\nUse the staging bucket for uploads\nline three\n' > projects/acme/notes.md
+  ag bin/learn work "Use the staging bucket" --source "$SRC" --scope projects/acme >/dev/null || fail "A"; A="$(slug_of "Use the staging bucket")"
+  ag bin/learn work "The retry loop was fixed" --source "commit:$CSHA" --scope projects/acme >/dev/null || fail "B"; B="$(slug_of "The retry loop was fixed")"
+  ag bin/learn work "Line three matters" --source projects/acme/notes.md:3 --scope projects/acme >/dev/null || fail "C"; C="$(slug_of "Line three matters")"
+  ag bin/learn work "Line one matters" --source projects/acme/notes.md:1 --scope projects/acme >/dev/null || fail "D"; D="$(slug_of "Line one matters")"
+  # the ask: one message, exit 3 with the ref; its first line names the slug and scope only
+  out=$(ag bin/learn confirm "work:$A" 2>&1); assert_eq "$?" "3" "the ask exits 3 [$out]"
+  ra="$(ref_of "$out")"; [ -n "$ra" ] || fail "the ask prints its ref: $out"
+  assert_eq "$(nsent)" "1" "one message"
+  assert_eq "$(first_sent)" "Keep work note work:$A [projects/acme]? (bin/learn)" "the ask's first line"
+  for s in "Use the staging bucket" "$SRC" "reply 1 $ra to approve, 2 $ra to deny"; do grep -qF "$s" "$SENT" || fail "the ask shows [$s]: $(cat "$SENT")"; done
+  [ -s "$CF" ] && fail "the ask confirmed something"
+  # before the reply: nothing confirmed, the ref kept
+  ag bin/learn confirm "work:$A" --ref "$ra" >/dev/null 2>&1; assert_eq "$?" "1" "--ref before the reply"
+  owner_says 1 "$ra"
+  out=$(ag bin/learn confirm "work:$A" --ref "$ra" 2>&1) || fail "--ref after 1 <ref>: $out"
+  assert_eq "$(cat "$CF")" "$(whash "$A") work:$A" "the same confirmed line as y at the terminal"
+  grep -qF "confirmed work:$A [projects/acme]" "$U/log.md" || fail "the confirmed log line"
+  # a used ref never confirms again (the line dropped, as if the note waited again)
+  sed -i.bak "/ work:$A\$/d" "$CF"; rm -f "$CF.bak"
+  ag bin/learn confirm "work:$A" --ref "$ra" >/dev/null 2>&1; assert_eq "$?" "1" "a reused ref"
+  grep -q "work:$A" "$CF" && fail "a reused ref confirmed"
+  # 2 <ref>: nothing changes, the note keeps waiting
+  out=$(ag bin/learn confirm "work:$B" 2>&1); assert_eq "$?" "3" "B's ask"; rb="$(ref_of "$out")"; owner_says 2 "$rb"
+  b="$(snap)"; ag bin/learn confirm "work:$B" --ref "$rb" >/dev/null 2>&1; assert_eq "$?" "1" "--ref after 2 <ref>"
+  assert_eq "$(snap)" "$b" "a no changes nothing"
+  bin/learn pending | grep -qF "work note" || fail "B still waits"
+  # a ref for another slug: nothing confirmed, and that ref still works for its own note
+  out=$(ag bin/learn confirm "work:$C" 2>&1); assert_eq "$?" "3" "C's ask"; rc_="$(ref_of "$out")"; owner_says 1 "$rc_"
+  ag bin/learn confirm "work:$B" --ref "$rc_" >/dev/null 2>&1; assert_eq "$?" "1" "another slug's ref"
+  grep -q "work:$B" "$CF" && fail "B confirmed by C's ref"
+  ag bin/learn confirm "work:$C" --ref "$rc_" >/dev/null 2>&1 || fail "C's own ref, after another slug tried it"
+  grep -qxF "$(whash "$C") work:$C" "$CF" || fail "C confirmed"
+  # a note changed after the ask: nothing confirmed
+  out=$(ag bin/learn confirm "work:$D" 2>&1); assert_eq "$?" "3" "D's ask"; rd="$(ref_of "$out")"; owner_says 1 "$rd"
+  sed -i.bak 's/^nonce: .*/nonce: 00000000ffffffff/' "$U/work/$D.md"; rm -f "$U/work/$D.md.bak"
+  ag bin/learn confirm "work:$D" --ref "$rd" >/dev/null 2>&1; assert_eq "$?" "1" "a note changed after the ask"
+  grep -q "work:$D" "$CF" && fail "a note changed after the ask was confirmed"
+  # bare confirm, a feedback slug and the profile still refuse in an agent session; nothing is sent
+  : > "$SENT"
+  for a in "" some-rule profile; do
+    b="$(snap)"; # shellcheck disable=SC2086
+    ag bin/learn confirm $a >/dev/null 2>&1; rc=$?
+    assert_eq "$rc" "1" "confirm [$a] in an agent session"; assert_eq "$(snap)" "$b" "confirm [$a] changes nothing"; done
+  assert_eq "$(nsent)" "0" "nothing sent for a terminal-only confirm"
+  unset AGENT_CHAT_SEND
+  echo ok
+}
+
+confirm_text_stays_out() {
+  fresh; paired; P="Quixotic marmalade turbine"
+  ag bin/learn work "$P spins twice per upload" --source "$SRC" --scope projects/acme >/dev/null || fail "record"
+  s="$(slug_of "$P spins twice per upload")"
+  out=$(ag bin/learn confirm "work:$s" 2>&1); assert_eq "$?" "3" "the ask [$out]"; r="$(ref_of "$out")"
+  echo "$out" | grep -qF "$P" && fail "the ask's output shows the note to the agent"
+  owner_says 1 "$r"
+  out=$(ag bin/learn confirm "work:$s" --ref "$r" 2>&1) || fail "--ref: $out"
+  echo "$out" | grep -qF "$P" && fail "the confirm's output shows the note to the agent"
+  grep -qxF "$(whash "$s") work:$s" "$CF" || fail "confirmed"
+  grep -qF "$P" "$SENT" || fail "the phrase is in the sent message"
+  grep -rqF "approved $r: Keep work note work:$s [projects/acme]? (bin/learn)" journal/ || fail "the journal has the ask's first line: $(cat journal/*.md)"
+  grep -rqF "$P" journal/ && fail "the phrase is in the journal"
+  grep -qF "$P" "$AGENT_STATE/events.jsonl" 2>/dev/null && fail "the phrase is in events.jsonl"
+  grep -qF "$P" "$U/log.md" && fail "the phrase is in log.md"
+  find "$HUB" "$AGENT_STATE" | grep -qi "quixotic" && fail "the phrase is in a file name"
+  # no chat channel: exit 1, nothing sent, nothing changed
+  ag bin/learn work "Unpaired notes wait at the terminal" --source "$SRC" --scope projects/acme >/dev/null || fail "record 2"
+  s2="$(slug_of "Unpaired notes wait at the terminal")"; unpaired; b="$(snap)"
+  out=$(ag bin/learn confirm "work:$s2" 2>&1); assert_eq "$?" "1" "no chat channel [$out]"
+  echo "$out" | grep -qF "bin/learn confirm work:$s2" || fail "it says to confirm at the terminal: $out"
+  assert_eq "$(nsent)" "0" "nothing sent without a channel"
+  assert_eq "$(snap)" "$b" "nothing changed without a channel"
+  unset AGENT_CHAT_SEND
+  echo ok
+}
+
+for t in br1_work_written br1_checks br1_source br1_bounds br1_confirm br1_not_shown_to_agents br1_rules_present \
+    work_none confirm_on_telegram confirm_text_stays_out; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok

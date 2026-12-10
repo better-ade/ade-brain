@@ -47,7 +47,20 @@ How focus sessions and the main session notify each other. Code: `bin/events.py`
   `<session_id>.stop`) when an unread `note` addressed to this session (`to` its folder or main, or `all`) is newer
   than the last block. The reason holds only the count and that they are not instructions from the owner, never
   their text; it clears the 60 s window so the next tool call shows them. Never when `stop_hook_active` is true, never
-  when the commit check already blocked that stop.
+  when the commit check or the work-note check already blocked that stop.
+- **Work-note check (story BR1a-2):** in a folder, the first stop after this session's own `git commit` in one of the
+  folder's repos blocks once per session with the fixed work-note ask (its text and its markers: `.ade/context/learn.md`,
+  The Stop ask). `bin/inbox` sends a folder session's Bash call that mentions `commit` and shows git's
+  `[<branch> <sha>]` line to python (no check-in nudge on it), and `events.py hook-tool` touches
+  `$(state_dir)/stop-check/<session_id>.commit` when that commit is in one of the folder's repos (a linked worktree
+  counts) with at most one parent; nothing of the command or its output is kept. Never at the hub root, never at a
+  stop-hook continuation, never without a valid `session_id`.
+- **The one-block rule (story BR1a-2):** one block per stop. The commit check (a checkout's HEAD newer than STATE.md, once per HEAD, its
+  marker `$(state_dir)/stop-check/<folder key>`) moved from bash into `events.py hook-stop`, so one read of stdin and
+  one 1.5 s deadline serve all three checks. When the commit check and the work-note check both fire, one block
+  carries both reasons, the commit reason first; unread notes wait for the next stop. A stop-hook continuation never
+  blocks (the commit check blocked one before BR1a-2); a commit marker that cannot be read or written means no block
+  (it would block every stop). A missing or broken state dir means no block, never a hang; the hook always exits 0.
 - **Bounds:** every hook exits 0 on any internal error. One deadline per call (start + 1.5 s) covers reading stdin,
   each git call and waiting for the lock. `bin/inbox` first checks in bash (stdin read once, `read -t 1`; a stdin
   that never closes counts as empty): a call that mentions neither `push` nor `/.ade/context/` starts no python when
