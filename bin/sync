@@ -5,9 +5,10 @@
 # --auto: unattended --yes for the 30-minute launchd job and the end of every focus session. One run at a time
 # (lock), skips while git is busy (index.lock, rebase, merge), refuses without gitleaks, rebases once if the push is rejected,
 # one line per run in $AGENT_SYNC_LOG (default $(state_dir)/logs/sync.log). HUB_AUTO_SYNC=0 in hub.conf turns it off.
-# Once a day --auto also runs bin/update --nightly (story U1). Exit 0 = synced, nothing to do or skipped; 1 = failed.
+# Once a day --auto also runs bin/update --nightly (story U1), and before its lock bin/link --refresh --auto (story HS3a-2:
+# the linked hubs; its lines go to the same log). Exit 0 = synced, nothing to do or skipped; 1 = failed.
 set -u; . "$(dirname "$0")/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
-PATHS="README.md CLAUDE.md ACCESS.md memory journal reports projects ops docs bin templates tests .claude .githooks .github .gitignore .bigfiles-allow launchd .ade _bmad _bmad-output llms.txt"
+PATHS="README.md CLAUDE.md ACCESS.md memory journal reports projects ops docs bin templates tests .claude .githooks .github .gitignore .bigfiles-allow hubs launchd .ade _bmad _bmad-output llms.txt"
 MODE="${1:-}"
 if [ "$MODE" != "--yes" ] && [ "$MODE" != "--auto" ]; then
   # review: read-only, the index is left as it is
@@ -24,6 +25,11 @@ if [ "$MODE" = "--auto" ]; then
   LOG="${AGENT_SYNC_LOG:-$(state_dir)/logs/sync.log}"; mkdir -p "$(dirname "$LOG")" 2>/dev/null
   log() { echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*" >> "$LOG" 2>/dev/null; }
   [ "${HUB_AUTO_SYNC:-1}" = 0 ] && { log "skipped: auto sync is off (HUB_AUTO_SYNC=0 in hub.conf)"; exit 0; }
+  # story HS3a-2: the linked hubs first, outside the sync lock (the refresh has its own locks). One deadline for every
+  # network step of this run (AGENT_LINK_BUDGET s, default 90; HS3c's bin/join --requests shares it). Whatever the
+  # refresh does or exits with, the sync goes on.
+  export AGENT_LINK_DEADLINE=$(( $(date +%s) + $(link_num "${AGENT_LINK_BUDGET:-}" 90) ))
+  [ -x "$H/bin/link" ] && "$H/bin/link" --refresh --auto </dev/null >> "$LOG" 2>&1
   # one run at a time, no waiting; a stale lock (its owner process gone or its pid reused, or no pid file after a 10 s
   # grace: a run killed mid-way) is removed; a live owner's lock is kept however old
   LOCK="$(sync_lock_path)"; sync_lock_take "$LOCK" 0 log || { log "skipped: another sync is running"; exit 0; }
@@ -52,9 +58,25 @@ if [ "$MODE" = "--yes" ]; then
   LOCK="$(sync_lock_path)"; sync_lock_take "$LOCK" "$(sync_lock_wait)" warn || { echo "another sync is running" >&2; exit 1; }
   trap 'sync_lock_release "$LOCK"' EXIT
 fi
-for p in $PATHS; do [ -e "$p" ] && git add -- "$p"; done
+# story HS3a (.ade/context/linked-hubs.md): under hubs/ only each link's LINK.md is synced (the .gitignore keeps the rest
+# out, and a note staged by force stays staged, uncommitted). A repo inside hubs/ (a checkout of another hub: their files,
+# hooks and filters) is refused before anything is staged. Without the .gitignore lines hubs/ is skipped, the rest synced.
+say() { if [ "$MODE" = --auto ]; then log "$*"; else echo "$*" >&2; fi; }
+g="$(find hubs -name .git 2>/dev/null | head -1)"; [ -n "$g" ] && { say "refused: a repo inside hubs/ ($g); nothing synced"; exit 1; }
+hubs=""; { [ -e hubs ] || git ls-files --error-unmatch -- hubs >/dev/null 2>&1; } && hubs=1
+if [ -n "$hubs" ] && ! hubs_gitignore_ok; then
+  hubs=""; PATHS="${PATHS/ hubs / }"; say "skipped hubs/: .gitignore lacks hubs/*/* and !hubs/*/LINK.md (see .ade/context/linked-hubs.md)"
+fi
+for p in $PATHS; do [ "$p" = hubs ] && continue; [ -e "$p" ] && git add -- "$p"; done
+[ -n "$hubs" ] && git add -A -- hubs   # -A on hubs/ alone: a removed link is committed even when hubs/ went with it
 FILES=()
-while IFS= read -r f; do FILES+=("$f"); done < <(git diff --cached --name-only -- $PATHS)
+t=$'\t'
+while IFS= read -r f; do
+  if [[ $f == hubs || $f == hubs/* ]]; then   # a link's LINK.md only: a regular file (100644, one entry) or its removal
+    [[ $f =~ ^hubs/[a-z0-9][a-z0-9-]*/LINK\.md$ ]] || continue
+    m="$(git ls-files -s -- "$f")"; [ -z "$m" ] || { [[ $m == "100644 "*" 0$t$f" ]] && [[ $m != *$'\n'* ]]; } || continue
+  fi
+  FILES+=("$f"); done < <(git diff --cached --name-only -- $PATHS)
 ahead=0; git rev-parse -q --verify '@{u}' >/dev/null 2>&1 && ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)
 if [ "${#FILES[@]}" -eq 0 ] && { [ "$MODE" != "--auto" ] || [ "$ahead" = 0 ]; }; then
   if [ "$MODE" = "--auto" ]; then log "nothing to sync"; else echo "nothing to sync"; fi; exit 0

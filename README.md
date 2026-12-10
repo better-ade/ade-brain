@@ -2,12 +2,12 @@
 
 The brain for agentic development: a template for an **AI technical persona that remembers your work and coordinates
 its agents**. The persona can be a staff software engineer, DevOps/SRE, data engineer, QA, security engineer,
-architect, tech lead, PM or fractional CTO, working for one client. It runs on Claude Code, inside ADE or in a plain
-terminal. (Formerly `ai-agent-hub-template`.)
+architect, tech lead, PM or fractional CTO, working for one client on as many of its projects as you give it. It runs
+on Claude Code, inside ADE or in a plain terminal. (Formerly `ai-agent-hub-template`.)
 
-Each brain is one **hub**: a private repo of Bash and Markdown that holds the **context, state and history** of the
-work. Every session starts with what is live, open and waiting; agents keep it up to date; the client's code stays in
-its own repos.
+Each brain is one **hub**: the persona's store, a private repo of Bash and Markdown that keeps its rules, its memory and
+the **context, state and history** of each project. Every session starts with what is live, open and waiting; agents
+keep it up to date; the client's code stays in its own repos.
 
 ## Quick start
 

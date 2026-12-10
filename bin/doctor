@@ -105,6 +105,9 @@ for f in $(folders); do
     while IFS='|' read -r n k; do k="${k/#\~/$HOME}"
       if [ -d "$k/.git" ] || [ -f "$k/.git" ]; then line OK "checkout" "$n"; else line MISSING "checkout" "$n: $k (bin/work $f ${n##*/} clones it)"; fi; done
 done
+# linked hubs (story HS3a-2): bin/sync --auto refreshes them, so with auto sync off nothing does
+[ "${HUB_AUTO_SYNC:-1}" = 0 ] && compgen -G "$H/hubs/*/LINK.md" >/dev/null \
+  && line WARN "linked hubs" "links are not refreshed: auto sync is off (HUB_AUTO_SYNC=0); run bin/link --refresh by hand"
 [ "${DOCTOR_OFFLINE:-}" = 1 ] && exit 0
 command -v gh >/dev/null && { gh auth status >/dev/null 2>&1 && line OK "github login" "$(gh api user --jq .login 2>/dev/null)" || line MISSING "github login" "gh auth login"; }
 for r in ${HUB_REPOS:-}; do gh api "repos/$r" >/dev/null 2>&1 && line OK "repo $r" "readable" || line MISSING "repo $r" "ask for access"; done
