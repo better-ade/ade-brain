@@ -111,12 +111,12 @@ story was not Done:
 
 **How the findings closed (reproduced on 59e5e32; each still reproduces on c9da622).**
 - Finding 1 (`a1`, `a1b`, A2b, A7):
-  - `BRAIN_PATHS` set to `hub/memory`, `HUB/memory`, `/Private/...`, `HUB/.../other-person` or `.../owner-one/work`
-    indexes only the confirmed note, once. No other person's row is indexed or found by search.
+  - `BRAIN_PATHS` set to `hub/memory`, `HUB/memory`, `/Private/...`, another person's folder under `HUB/...`, or
+    the person's own `work/` indexes only the confirmed note, once. No other person's row is indexed or found by search.
   - A shell in `<parent>/HUB` with `HUB` unset leaks nothing.
   - A committed relative link climbing back in through `../../HUB` leaks nothing.
-  - `ACCESS.md` checkouts at `HUB/...`, `Memory/Users/Other-Person`, `projects/../memory/users/...` or the person's own
-    `work/` leak nothing.
+  - `ACCESS.md` checkouts at `HUB/...`, another person's folder in other letter case, `projects/../memory/users/...`
+    or the person's own `work/` leak nothing.
 - Finding 2 (`a4`): no text line starts with the marker (3 did on c9da622). Newline, CR and line separator are escaped
   (`docs/a\n(work note...`). Paths shaped like the marker (CR, fullwidth, leading space, upper case) are not shown.
   `--json` has no marker key on them.
