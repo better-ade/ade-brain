@@ -536,6 +536,8 @@ agent_session_vars() { echo CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSIO
 in_agent_session() { local v; for v in $(agent_session_vars); do [ -n "${!v:-}" ] && return 0; done; return 1; }
 persona_title() { echo "${HUB_PERSONA_TITLE:-technical agent}"; }
 code_owner() { echo "${AGENT_CODE_OWNER:-${HUB_CODE_OWNER:-}}"; }
+# where bin/work clones a missing checkout: AGENT_CODE_DIR, else HUB_CODE_DIR from hub.conf, else ~/Project
+code_dir() { echo "${AGENT_CODE_DIR:-${HUB_CODE_DIR:-$HOME/Project}}"; }
 # The remote box (staging server, VM) reached by bin/remote; empty host = none configured.
 remote_host() { echo "${AGENT_REMOTE_HOST:-${HUB_REMOTE_HOST:-}}"; }
 remote_user() { echo "${AGENT_REMOTE_USER:-${HUB_REMOTE_USER:-}}"; }
