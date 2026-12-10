@@ -262,11 +262,21 @@ PY
   grep -qF '"Edit(//**/ops/access/**)"' templates/folder-settings.json && grep -qF '"Write(//**/ops/access/**)"' templates/folder-settings.json || fail "ssh_asks: folder edits of the registry do not ask"
 }
 
+ssh_asks_op() {   # story OP1, fix round M2: a raw 1Password read asks (the item ade.<service>.ssh.<name> puts a . before ssh.)
+  local c
+  for c in 'op read "op://Private/ade.hub.ssh.prod/password"' 'op item get ade.hub.ssh.prod --fields password --reveal' \
+      'op read op://Private/ade.hub.api-token/password' 'r=op://Private/x/password; op read "$r"' 'op inject -i tpl # op://V/i/f' \
+      'grep -n ade.hub.ssh.prod notes.md' 'echo x.SSH.prod'; do asks "$c"; done
+  # the wider ssh.<name> match stays quiet where no ssh.<name> is named
+  for c in 'bin/secret api-token' 'bin/secret --has ssh.web' 'cat ~/.ssh/config' 'git log -- docs/openssh.md' 'op --version' \
+      'grep -rn ssh_config .' 'ls ~/.ssh'; do quiet "$c"; done
+}
+
 ssh_rule() {   # AC7
   local f; for f in templates/hub/CLAUDE.md personas/devops-sre.md; do
     grep -qi "never ask for a password, key or passphrase in chat" "$f" || fail "ssh_rule: $f lacks the rule"
     grep -qF 'relay the command `bin/ssh` printed' "$f" || fail "ssh_rule: $f does not say to relay the command"; done
 }
 
-ssh_registry; ssh_agent_only; ssh_password_store; ssh_missing_secret; ssh_trust; ssh_asks; ssh_rule
+ssh_registry; ssh_agent_only; ssh_password_store; ssh_missing_secret; ssh_trust; ssh_asks; ssh_asks_op; ssh_rule
 echo ok
