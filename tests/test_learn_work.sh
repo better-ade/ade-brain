@@ -282,9 +282,10 @@ br1_not_shown_to_agents() {
   bin/learn work "Agents may still record" --source "$SRC" >/dev/null || fail "work runs in an agent session"
   unset CLAUDECODE CLAUDE_CODE_SESSION_ID
   ln -s "$HUB/$U/work" "$TMPDIR/work-link"
+  # the pending note (Zanzibar) is never in search; the confirmed one (Quokka) is since BR1a-ii (tests/test_brain_work.sh)
   for extra in "" "$HUB/$U/work" "$TMPDIR/work-link"; do
     AGENT_BRAIN_PATHS="$extra" AGENT_OLLAMA_URL=http://127.0.0.1:9 bin/brain index >/dev/null 2>&1 || fail "brain index [$extra]"
-    for q in Zanzibar Quokka; do
+    for q in Zanzibar; do
       r="$(AGENT_BRAIN_PATHS="$extra" AGENT_OLLAMA_URL=http://127.0.0.1:9 bin/brain search "$q" 2>&1)"
       echo "$r" | grep -qiE "/work/|work-link|$q" && fail "bin/brain search finds a work note [$extra]: $r"
     done

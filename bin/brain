@@ -9,11 +9,24 @@
 # eval (story BR2, .ade/context/brain.md): scores the owner's questions in memory/brain-eval.md through the same search,
 # read-only over the index; hit@1, hit@5 and MRR overall and per folder, misses with their top 3. Each run but --trend
 # appends a line to .local/brain-eval.log; --trend shows the last 10; --check prints one line only on a hit@5 drop > 0.05.
+# Work notes (story BR1a-ii, .ade/context/brain.md): only this person's confirmed ones ($(state_dir)/learn/confirmed.<user>,
+# read only), from their front matter; search rebuilds each from its file, marks it "(work note, recorded <date>)" and
+# shows it only when scoped hub or to the folder it runs in (AGENT_FOLDER, else the cwd's: the hub root sees all).
+# eval scores the unfiltered ranking. Another person's file under memory/users/ is never indexed, whichever walk reaches it.
 . "$(dirname "$0")/lib.sh"
 [ -f "$(hub_root)/hub.conf" ] && . "$(hub_root)/hub.conf"   # hubs whose lib.sh does not load it
+# the folder a search runs in (BRAIN_HERE): AGENT_FOLDER; else root at the hub root (real paths); else the hub folder the
+# cwd is in; else empty (hub notes only)
+here="${AGENT_FOLDER:-}"
+if [ -z "$here" ]; then hp="$(cd "$(hub_root)" 2>/dev/null && pwd -P)"; cwd="$(pwd -P 2>/dev/null)"
+  if [ -n "$hp" ] && [ "$cwd" = "$hp" ]; then here=root
+  elif [ -n "$hp" ]; then case "$cwd/" in "$hp"/projects/?*/*|"$hp"/ops/?*/*) here="$(printf '%s' "${cwd#"$hp"/}" | cut -d/ -f1-2)" ;; esac; fi
+fi
+u="$(hub_user)"
 # "<folder>\t<checkout>" per line for brain.py (story C4)
 BRAIN_CHECKOUTS="$(folders | while IFS= read -r f; do repos_of "$f" | while IFS= read -r r; do printf '%s\t%s\n' "$f" "$r"; done; done)" \
-BRAIN_FOLDERS="$(folders)" BRAIN_HUB="$(hub_root)" BRAIN_USER="$(hub_user)" BRAIN_PATHS="${AGENT_BRAIN_PATHS:-${HUB_BRAIN_PATHS:-}}" \
+BRAIN_FOLDERS="$(folders)" BRAIN_HUB="$(hub_root)" BRAIN_USER="$u" BRAIN_PATHS="${AGENT_BRAIN_PATHS:-${HUB_BRAIN_PATHS:-}}" \
+BRAIN_CONFIRMED="$(state_dir)/learn/confirmed.$u" BRAIN_HERE="$here" \
 BRAIN_OLLAMA_URL="${AGENT_OLLAMA_URL:-${HUB_OLLAMA_URL:-http://localhost:11434}}" \
 BRAIN_MODEL="${AGENT_EMBED_MODEL:-${HUB_EMBED_MODEL:-nomic-embed-text}}" \
   exec python3 -I "$(dirname "$0")/brain.py" "$@"

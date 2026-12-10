@@ -1,6 +1,6 @@
 """The value checks of bin/learn (stories L1 and BR1a-i; contract .ade/context/learn.md): the one home of the cheap checks,
 the tripwire, the work-note patterns, the work-note front-matter validator and the work-note confirmation hash.
-bin/learn.py imports it now; bin/brain.py does in BR1a-ii. Pure functions: nothing here reads the environment, runs a
+bin/learn.py imports it, and bin/brain.py (BR1a-ii). Pure functions: nothing here reads the environment, runs a
 program or touches a file, at import or after."""
 import hashlib, re, unicodedata
 

@@ -155,9 +155,9 @@ cut at 200 characters. Measured: 0 entries 0 lines; 5 entries 7 lines (383 bytes
 
 ## Work notes (story BR1a-i)
 What a session's work taught (a fix, a gotcha, a command), recorded by the agent with a checked source and kept only
-once the person confirms it. Nothing indexes or loads a work note in this story: `bin/brain.py`'s `sources()` drops every
-path under `<hub>/memory/users/*/work/` (as written or once links are resolved), in every walk; BR1a-ii makes confirmed
-notes searchable.
+once the person confirms it. Nothing loads a work note into a session. Since BR1a-ii, `bin/brain` indexes this person's
+confirmed, valid notes (from their front matter) and `bin/brain search` shows them, rebuilt from the file and in their
+folder; every other path under `<hub>/memory/users/*/work/` stays out of every walk (`.ade/context/brain.md`, Work notes).
 - **Threat model** (owner, 2026-12-04): content that *words* a harmful note through `bin/learn work`. An agent that
   forges files with the person's shell (the confirmed file, `.local/brain.db`, other files under `memory/`) is out of
   scope; the ask rules and the person's review are the only guard there.
@@ -200,8 +200,8 @@ notes searchable.
   loadable. A file written into `work/` by hand gets no further than one written through `bin/learn work`.
 - **`bin/learncheck.py`** is the one home of the checks (`fold`, `cheap`, `tripwire`, `TRIPWIRE`, the work patterns), `norm`,
   the front-matter validator (`parse_work`) and the hash (`work_hash`). Pure functions, no environment read at import.
-  `bin/learn.py` imports it (inserting its own folder into `sys.path`, since `python3 -I` leaves it off); `bin/brain.py`
-  will in BR1a-ii.
+  `bin/learn.py` imports it (inserting its own folder into `sys.path`, since `python3 -I` leaves it off); so does
+  `bin/brain.py` (BR1a-ii).
 - **Bounds:** 50 pending notes per person refuse a new one ("run bin/learn confirm"); 10 notes per session id, counted
   in `$(state_dir)/learn/work-sessions.<user>` (`<session> <count>` lines, the last 200 sessions; not for session `-`). A `norm()`-equal note in
   the same scope raises `repeated` (at most 999999), keeps the stored source (the new one is still checked), adds no file, counts toward
