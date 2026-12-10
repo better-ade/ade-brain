@@ -21,6 +21,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -69,7 +70,8 @@ def connect():
 def sources(conf=None):
     """{display path: absolute path} for the hub's Markdown plus BRAIN_PATHS and the checkouts' context. Never another
     person's file, and under a work/ folder only this person's confirmed, valid notes (story BR1a-ii). A file two walks
-    reach (same realpath) is taken once, from the first: the hub, then BRAIN_PATHS in order, then the checkouts."""
+    reach (the same file: file_id) is taken once, from the first: the hub, then BRAIN_PATHS in order, then the
+    checkouts."""
     out, seen = {}, set()
     conf = confirmed() if conf is None else conf
 
@@ -92,10 +94,10 @@ def sources(conf=None):
     def take(got):
         before = set(seen)
         for k, p in got.items():
-            real = os.path.realpath(p)
-            if real not in before:
+            key = file_id(p)
+            if key not in before:
                 out[k] = p
-                seen.add(real)
+                seen.add(key)
 
     take(walk(HUB, HUB))
     out.pop(EVAL_FILE, None)   # the eval questions (story BR2) would match themselves
@@ -122,24 +124,89 @@ def sources(conf=None):
     return {k: p for k, p in out.items() if not others(p) and (not work_note(p) or note_of(p, conf))}
 
 
+# Whose a file is, and whether it is a work note, is decided by identity, not spelling (story BR1a-ii, fix round): on
+# macOS (APFS is case-insensitive) <parent>/HUB/memory is the hub's memory, and realpath keeps the case typed.
+_STAT, _UNDER, _PARTS = {}, {}, {}
+
+
+def file_id(p):
+    """The file p names, by identity: (device, inode), links followed; its realpath when it cannot be stat'ed."""
+    try:
+        st = os.stat(p)
+    except (OSError, ValueError):
+        return os.path.realpath(p)
+    return (st.st_dev, st.st_ino)
+
+
+def stat_of(p):
+    """os.stat(p), links followed, once per run (a walk asks about the same folders again and again); None if it
+    fails."""
+    if p not in _STAT:
+        try:
+            _STAT[p] = os.stat(p)
+        except (OSError, ValueError):
+            _STAT[p] = None
+    return _STAT[p]
+
+
+def same_dir(a, b):
+    """True when a and b are the same file (device and inode), however spelled or linked; False when either fails."""
+    x, y = stat_of(a), stat_of(b)
+    return x is not None and y is not None and os.path.samestat(x, y)
+
+
+def under_users(d):
+    """[(u, parts)]: for each folder from d up to / that is the same folder as <hub>/memory/users, however spelled
+    (case, Unicode form) or linked, that folder u and d's parts below it. Cached per folder: one stat per folder per
+    run."""
+    users = os.path.join(HUB, "memory", "users")
+    todo, x = [], d
+    while x not in _UNDER:
+        todo.append(x)
+        up = os.path.dirname(x)
+        if up == x:
+            break
+        x = up
+    for x in reversed(todo):
+        up = os.path.dirname(x)
+        got = [] if up == x else [(u, r + (os.path.basename(x),)) for u, r in _UNDER[up]]
+        _UNDER[x] = got + ([(x, ())] if same_dir(x, users) else [])
+    return _UNDER[d]
+
+
 def hub_parts(p):
-    """p's path parts below the hub, as written and once links are resolved (two lists); a path outside the hub gives
-    parts starting with "..", which match nothing. Callers casefold memory/users/work (macOS: Memory/Users/x/Work too)."""
-    out = []
-    for q, root in ((os.path.abspath(p), os.path.abspath(HUB)), (os.path.realpath(p), os.path.realpath(HUB))):
-        out.append(os.path.relpath(q, root).split(os.sep))
-    return out
+    """[(u, parts)]: each way p is below <hub>/memory/users, as written and once links are resolved. By identity: a
+    folder above p that is the same folder as <hub>/memory/users (under_users). By spelling, as before: p's path below
+    the hub's starts with memory/users, case ignored (so a path no longer there is still caught). u is that users
+    folder, parts p's parts below it. Identity only adds to the spelling check: it never lets through what that
+    drops."""
+    if p not in _PARTS:
+        out = []
+        for q in (os.path.abspath(p), os.path.realpath(p)):
+            out += [(u, r + (os.path.basename(q),)) for u, r in under_users(os.path.dirname(q))]
+        for q, root in ((os.path.abspath(p), os.path.abspath(HUB)), (os.path.realpath(p), os.path.realpath(HUB))):
+            r = os.path.relpath(q, root).split(os.sep)
+            if len(r) > 2 and [x.casefold() for x in r[:2]] == ["memory", "users"]:
+                out.append((os.path.join(root, r[0], r[1]), tuple(r[2:])))
+        _PARTS[p] = out
+    return _PARTS[p]
 
 
 def others(p):
-    """True for another person's file: under <hub>/memory/users/<someone else>/, as written or once links are resolved."""
-    return any(len(r) >= 4 and [x.casefold() for x in r[:2]] == ["memory", "users"] and r[2] != USER for r in hub_parts(p))
+    """True for another person's file: below <hub>/memory/users/ (hub_parts) in a folder that is not this person's
+    own, which must be named <user> and be the same folder as <hub>/memory/users/<user> (a stat that fails: not their
+    own)."""
+    own = os.path.join(HUB, "memory", "users", USER) if USER else None
+    return any(len(r) >= 2 and not (own and r[0] == USER and same_dir(os.path.join(u, r[0]), own))
+               for u, r in hub_parts(p))
 
 
 def work_note(p):
-    """True for a path under <hub>/memory/users/*/work/, as written or once links are resolved."""
-    return any(len(r) >= 5 and [x.casefold() for x in r[:2]] == ["memory", "users"] and r[3].casefold() == "work"
-               for r in hub_parts(p))
+    """True for a path in a work folder of anyone's below <hub>/memory/users/ (hub_parts): one named work, case ignored,
+    or the same folder as that person's work/."""
+    return any(len(r) >= 3 and (r[1].casefold() == "work"
+                                or same_dir(os.path.join(u, r[0], r[1]), os.path.join(u, r[0], "work")))
+               for u, r in hub_parts(p))
 
 
 def read_regular(p, errors="strict"):
@@ -389,7 +456,27 @@ def cmd_search(args):
         return
     for r in rows:
         mark = r["marker"] + " " if "marker" in r else ""   # first on the line: no heading or path text can put it there
-        print(f"{mark}{r['path']}:{r['line']}  {r['heading']}\n    {r['snippet']}")
+        print(f"{mark}{one_line(r['path'])}:{r['line']}  {one_line(r['heading'])}\n    {one_line(r['snippet'])}")
+
+
+def one_line(s):
+    """s as a text row prints it: each character that is not printable (a control such as a newline, a carriage return
+    or an escape, a line or paragraph separator, a format character) as its Python escape, so one row stays one line
+    and nothing in it moves the cursor. --json needs none: JSON escapes them."""
+    s = str(s)
+    if s.isprintable():
+        return s
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in s)
+
+
+def marker_shaped(path):
+    """True when path starts like the marker as it is read: NFKC (a fullwidth parenthesis is "("), case ignored, past
+    any leading space, control, format character or combining mark."""
+    s = unicodedata.normalize("NFKC", path).casefold()
+    i = 0
+    while i < len(s) and (s[i].isspace() or not s[i].isprintable() or unicodedata.category(s[i])[0] == "M"):
+        i += 1
+    return s.startswith("(work note", i)
 
 
 def row_files(path):
@@ -406,14 +493,15 @@ def row_files(path):
 
 def shown_row(r, conf, here):
     """A search row as bin/brain search shows it, or None. A row naming another person's file, a work/ folder file that
-    is no work note confirmed now, or a path that starts like the marker, never shows. A work note is rebuilt from its file (never the index's text), marked,
+    is no work note confirmed now, or a path that starts like the marker (marker_shaped), never shows. A work note is
+    rebuilt from its file (never the index's text), marked,
     and shown only when scoped hub or here (here "root": every scope; empty: hub only)."""
     files = row_files(r["path"])
     if any(others(p) for p in files):
         return None
     if not any(work_note(p) for p in files):
         # a path shaped like the marker would print it first on the line, where only a work note's marker goes
-        return None if r["path"].casefold().startswith("(work note") else r
+        return None if marker_shaped(r["path"]) else r
     note = next((x for x in (note_of(p, conf) for p in files) if x), None)
     if note is None:
         return None
@@ -542,10 +630,10 @@ def cmd_eval(args):
         print("%-*s  hit@1 %.3f  hit@5 %.3f  mrr %.3f  (%d)" % (width, name, s["hit1"], s["hit5"], s["mrr"], s["n"]))
     if misses:
         print("misses (not in the top 5):")
-    for r in misses:
-        print(f"- {r['question']}  (expected {r['expected']})")
+    for r in misses:   # one_line: as in bin/brain search, a path or heading never breaks a line
+        print(f"- {one_line(r['question'])}  (expected {one_line(r['expected'])})")
         for i, t in enumerate(r["top"], 1):
-            print(f"    {i}. {t['path']}:{t['line']}  {t['heading']}")
+            print(f"    {i}. {one_line(t['path'])}:{t['line']}  {one_line(t['heading'])}")
 
 
 def cmd_status(_):

@@ -56,10 +56,24 @@ Builds on BR1a-i (`bin/learncheck.py`, the store and the hash) and BR2 (`bin/bra
    scoped to A, and an eval row asked in B that expects it, still ranks it.
 6. **br1_contract_present**: `.ade/context/brain.md` has the indexing, query-time and scope rules and the eval wording.
 
+### Fix round (finding 1, finding 2)
+The reviewer's adversarial pass found two material flaws; this is the one fix round.
+- **Finding 1: the hub's path in another spelling.** On a case-insensitive disk (macOS), `<parent>/HUB/memory` is the
+  hub's memory, but a path compare missed it: another person's file, a pending note and a second copy got in through
+  `BRAIN_PATHS`, a checkout in `ACCESS.md` or a relative link. Now identity decides: a folder above the file that is the
+  same folder (device and inode) as `<hub>/memory/users`, kept alongside the old compare; a file is the person's own
+  only under a folder named `<user>` that is the same folder as theirs; dedup is by device and inode. In
+  **br1_index_confirmed_only** (the variant checks skip, with a note, on a case-sensitive disk such as Linux CI).
+- **Finding 2: a forged marker line.** A path, heading or text with a newline, carriage return, escape or line
+  separator could print a line that starts with the marker. The text output now escapes every character that is not
+  printable, and a path shaped like the marker (NFKC, case ignored, past leading space, control, format character or
+  combining mark) is never shown. `--json` is unchanged. In **br1_query_rebuild**.
+
 ## Contract
 - `.ade/context/brain.md`:
   - Work notes are indexed from front matter only, only when confirmed and valid.
-  - Other people's files are dropped from every walk.
+  - Other people's files are dropped from every walk; identity, not spelling, decides.
+  - The text output escapes every character that is not printable.
   - `cmd_search` rebuilds work-note rows and filters them by `BRAIN_HERE`.
   - `eval` scores the unfiltered ranking.
 

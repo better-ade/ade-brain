@@ -66,14 +66,24 @@ confirms it. `bin/brain.py` imports the checks and the hash from `bin/learncheck
   reads it: it never writes it and never takes `learn.lock`. Confirming adds a note on the next incremental index;
   forgetting it or dropping its confirmation removes it on the next index. `status` counts the same set.
 - **Other people's files.** By the path as written and by realpath, another person's file under `memory/users/` is
-  dropped from every walk (the hub, `BRAIN_PATHS`, the checkouts), and from search results. A file two walks reach (same
-  realpath) is indexed once, under the first walk's path: the hub, then `BRAIN_PATHS` in order, then the checkouts.
+  dropped from every walk (the hub, `BRAIN_PATHS`, the checkouts), and from search results. Identity, not spelling,
+  decides: a folder above the file that is the same folder (device and inode, links followed) as
+  `<hub>/memory/users` counts, however it is spelled (on macOS `<parent>/HUB/Memory/Users` is the hub's), and so does a
+  path that reads `memory/users/` below the hub, case ignored. Below it, the file is this person's own only in a folder
+  named `<user>` that is the same folder as `<hub>/memory/users/<user>`; a folder that cannot be stat'ed is not their
+  own. A work folder is one named `work` (case ignored) or the same folder as `<person>/work`. A file two walks reach
+  (the same file: device and inode) is indexed once, under the first walk's path: the hub, then `BRAIN_PATHS` in order,
+  then the checkouts. Hardlinks and `AGENT_FOLDER=root` are out of scope.
 - **Query time (`cmd_search`).** `cmd_search` rebuilds a work-note row's heading and text from the file, never
   `chunks.text`, and shows it only while its hash is in the confirmed file now; a row under a `work/` folder that is no
   such note is dropped. Only rebuilt rows carry the marker `(work note, recorded <first>)`: first on the line in the text
   output (`(work note, recorded <first>) <path>:1  Work note (<scope>)`, then `    <note> Source: <source>`), and as
   `"marker"` in `--json`. A Markdown file elsewhere with a "Work note" heading has no marker, and a row whose path
-  starts with `(work note` (casefolded) is never shown.
+  starts with `(work note` is never shown: compared after NFKC and casefolding, past any leading space, control, format
+  character or combining mark. The text output escapes every character that is not printable (`str.isprintable()`:
+  a newline, a carriage return, an escape, U+2028) in a path, heading or text as its Python escape (`\n`, `\x1b`,
+  `\u2028`), so a row is always two lines and only a rebuilt row starts with the marker; `bin/brain eval` prints its
+  misses the same way. `--json` is unchanged (JSON escapes them).
 - **Scope (`BRAIN_HERE`).** `bin/brain` passes `BRAIN_HERE`: `AGENT_FOLDER`; else `root` when the working directory's
   realpath is the hub root; else the hub folder it is in; else empty. `cmd_search` (not `search()`) returns a work note
   scoped `hub` or `BRAIN_HERE`; at `root`, all; when empty, `hub` notes only. Other rows are not filtered. It asks
