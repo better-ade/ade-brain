@@ -76,3 +76,12 @@ build's quick review on the smaller model, then the reviewer's gate. Verificatio
 - A hook that notices any Claude session in a repo. The owner picked "only bin/work and ade project add".
 - Changes to ade-cli (`ade project add`).
 - Adding the repo's README and docs to `HUB_BRAIN_PATHS`. `ade project add` does that; bin/new does not today.
+
+## W2 verification (reviewer, 2026-12-10)
+- Commit 277a344 (the builder's 5dcdc28 rebased on T2 5ce1d09); reviewed `git diff 5ce1d09..277a344`; run in a worktree, bash, under a process watchdog (never fired).
+- **Green run:** `bash tests/run.sh`: exit 0, 67 ok, 0 FAIL, 2550 s, on a quiet machine (run at the journal commit, which changes only the journal and this story; the code is 277a344's). `tests/test_work.sh` passed, so all seven W2 tests pass.
+- **First run on the same commit** was red only on `test_events.sh` `hooks_never_block_or_hang: bin/inbox projects/a took 4070 ms` (the known timing test, with another full suite running at the same time): 66 ok, 1 FAIL, exit 1, 2720 s. A single-file rerun was ok, but only the full green run above counts.
+- Criteria: w2_registers_org_repo, w2_new_folder, w2_other_org_refused, w2_bad_name_refused, w2_existing_checkout_checked, w2_unchanged_paths and w2_contract each assert what the story says. A fake `gh` logs its arguments, no network. A refused run is compared by checksum of ACCESS.md, hub.conf and the journal, and "gh never ran".
+- Scope: bin/work, tests/test_work.sh, the contract and the story only.
+- Deviation judged acceptable: the stderr line says hub.conf must be committed by hand, because bin/sync does not commit it (bin/sync adds only its path list). The story's "bin/sync commits them" would be untrue for hub.conf; the honest line serves the story's intent.
+- Verdict: Done.
