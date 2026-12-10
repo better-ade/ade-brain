@@ -12,9 +12,15 @@
 #       what the work taught, recorded by the agent with a checked source: memory/users/<user>/work/<YYYYMMDD>-<8 hex>.md,
 #       pending until the person confirms it. Never loaded; once confirmed, searchable (bin/brain, BR1a-ii).
 #       Outside the hub with no AGENT_FOLDER: exit 2.
+#   bin/learn work --none                 (story BR1a-2) this agent session has nothing to note: the Stop hook does not
+#       ask for a work note. One marker in $(state_dir)/stop-check/; outside an agent session or with no session id: exit 2.
 #   bin/learn confirm [<slug>|profile|work:<slug>]   the person, at their own terminal (never an agent session): each
 #       waiting entry in full, yes / no (deleted, "rejected <slug>" logged) / later. Confirmations live in
 #       $(state_dir)/learn/.
+#   bin/learn confirm work:<slug> [--ref <ref>]   (story BR1a-2) in an agent session: one ask on the chat channel
+#       (bin/chat ask; its first line names the slug and scope only), exit 3 with the ref. After the person's reply is
+#       recorded (bin/chat answer), --ref <ref> from any session: 1 <ref> confirms (the same line as y), 2 <ref> changes
+#       nothing. No chat channel: exit 1, nothing changed. Bare confirm, rules and the profile stay terminal-only.
 #   bin/learn list | show <slug|profile|work:<slug>>  the person's own entries (a work note's text: outside an agent
 #       session only)
 #   bin/learn edit <slug|profile>         $EDITOR on a copy, the person's terminal only; saved only when it passes the
@@ -31,7 +37,7 @@
 # (rule, why, apply, fact) markup, a link, a # line or wording that grants an approval or switches off asking.
 # Exit: 0 done, 1 refused / not found / not confirmed, 2 usage.
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
-USAGE="usage: bin/learn feedback [--scope S] --rule R --words W --why Y --apply A | profile <fact> | work <note> --source <src> [--scope S] | confirm [slug] | list | show <slug> | edit <slug> | forget <slug> | context [folder] | pending | recent"
+USAGE="usage: bin/learn feedback [--scope S] --rule R --words W --why Y --apply A | profile <fact> | work <note> --source <src> [--scope S] | work --none | confirm [slug] | confirm work:<slug> [--ref R] | list | show <slug> | edit <slug> | forget <slug> | context [folder] | pending | recent"
 # this session's folder: AGENT_FOLDER (bin/work, bin/agent), else the hub folder the command runs in
 here="${AGENT_FOLDER:-}"
 if [ -z "$here" ]; then case "$PWD/" in "$H"/projects/?*/*|"$H"/ops/?*/*) here="$(printf '%s' "${PWD#"$H"/}" | cut -d/ -f1-2)" ;; esac; fi
@@ -51,7 +57,9 @@ person() { if in_agent_session; then echo "learn: refused: $1 is the person's ow
   tty_ok || { echo "learn: refused: $1 needs the person at an interactive terminal; nothing changed" >&2; exit 1; }; }
 case "${1:-}" in
   feedback|profile|work|list|show|context|pending|recent) learn_py "$@"; exit $? ;;
-  confirm) person confirm; learn_py "$@"; exit $? ;;
+  confirm)   # one work note by a reply on Telegram (story BR1a-2): the ask from an agent session, the --ref from any
+    case "${2:-}" in work:*) if [ "${3:-}" = --ref ] || in_agent_session; then learn_py relay "${@:2}"; exit $?; fi ;; esac
+    person confirm; learn_py "$@"; exit $? ;;
   edit)
     [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }
     case "$2" in work:*) echo "learn: a work note is not edited: forget it and record it again" >&2; exit 2 ;; esac

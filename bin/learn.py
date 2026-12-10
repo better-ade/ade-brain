@@ -8,7 +8,8 @@ No model is ever called. Exit 0 done, 1 refused / not found / not confirmed, 2 u
 A capture is pending until the person confirms it at their own terminal (bin/learn confirm); only confirmed entries load.
 A confirmation is a line in <state>/learn/confirmed.<user> holding the sha256 of what loads (see rule_hash, fact_hash,
 learncheck.work_hash). Work notes (story BR1a-i): `bin/learn work`, memory/users/<user>/work/<slug>.md; never loaded;
-confirmed ones are searchable (bin/brain, story BR1a-ii). The value checks live in bin/learncheck.py."""
+confirmed ones are searchable (bin/brain, story BR1a-ii); `work --none` and the Telegram confirm of one note (`relay`,
+story BR1a-2). The value checks live in bin/learncheck.py."""
 import datetime, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, unicodedata
 
 # python3 -I leaves this script's folder off sys.path (3.11+: -P): learncheck sits beside it
@@ -467,8 +468,194 @@ def session_counts():
     return out
 
 
+# --- story BR1a-2: `work --none` (nothing to note) and the Telegram confirm of one work note. The Stop hook's markers
+# live in <state>/stop-check/ (bin/events.py: <sid>.commit, <sid>.asked, <sid>.none); the relay's pending asks in
+# <state>/learn/asks/<ref> ("work:<slug> <hash>"). Neither holds a note's text.
+MARKS = os.path.join(STATE, "stop-check")
+MARK_NAME = re.compile(r"([A-Za-z0-9_-]{1,80})\.(commit|asked|none)")
+MARKS_KEEP = 200   # sessions whose markers are kept: bin/events.py's prune(), duplicated here (the same rule)
+ASKS = os.path.join(STATE, "learn", "asks")
+REF = re.compile(r"[a-z]{5}")
+
+
+def prune_marks():
+    by = {}
+    for n in os.listdir(MARKS):
+        m = MARK_NAME.fullmatch(n)
+        if not m:
+            continue
+        try:
+            t = os.lstat(os.path.join(MARKS, n)).st_mtime
+        except OSError:
+            continue
+        by[m.group(1)] = max(by.get(m.group(1), 0), t)
+    for sid in sorted(by, key=by.get)[: max(0, len(by) - MARKS_KEEP)]:
+        for k in ("commit", "asked", "none"):
+            try:
+                os.unlink(os.path.join(MARKS, f"{sid}.{k}"))
+            except OSError:
+                pass
+
+
+def cmd_none(args):
+    """bin/learn work --none: this agent session (CLAUDE_CODE_SESSION_ID) has nothing to note, so the Stop hook does not
+    ask. One marker, <state>/stop-check/<session>.none; no memory file, no log line, no journal line."""
+    session = ENV.get("CLAUDE_CODE_SESSION_ID", "")
+    if args or not in_session() or not SESSION.fullmatch(session) or not session.strip("-"):
+        die("usage: bin/learn work --none (in an agent session with a session id: CLAUDE_CODE_SESSION_ID); nothing written", 2)
+    try:
+        if os.path.islink(MARKS) or (os.path.lexists(MARKS) and not os.path.isdir(MARKS)):
+            raise OSError("not a folder")
+        os.makedirs(MARKS, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(MARKS, session + ".none"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("not a regular file")
+            os.utime(fd)
+        finally:
+            os.close(fd)
+        prune_marks()
+    except OSError:
+        die("refused: the stop-check marker cannot be written (a link or not a regular file); nothing written", 1)
+    print("noted: nothing to note in this session (the Stop hook will not ask)")
+
+
+def work_question(slug, fm):
+    """the Telegram ask: its first line names the slug and scope only (bin/chat answer journals that line); the note's
+    text and its source come after it."""
+    return (f"Keep work note work:{slug} [{fm['scope']}]? (bin/learn)\n"
+            f"note: {json.dumps(fm['note'], ensure_ascii=False)}\nsource: {json.dumps(fm['source'], ensure_ascii=False)}")
+
+
+def read_work(slug):
+    """(fm) of a work note as it is now, or None (missing, a link, unreadable, does not parse)."""
+    p = os.path.join(WORK, slug + ".md")
+    try:
+        if os.path.islink(p) or not os.path.isfile(p):
+            return None
+        with open(p, encoding="utf-8") as f:
+            return parse_work(f.read(), FOLDERS)
+    except (OSError, Invalid, UnicodeDecodeError):
+        return None
+
+
+def chat(*args, text=None):
+    try:
+        return subprocess.run([os.path.join(HUB, "bin", "chat"), *args], input=text, capture_output=True, text=True,
+                              errors="replace", stdin=None if text is not None else subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def cmd_relay(args):
+    """bin/learn confirm work:<slug> [--ref <ref>] in an agent session, or with --ref from any session (story BR1a-2).
+    Without --ref: one ask through bin/chat ask, exit 3 with its ref. With --ref: after the owner's 1 <ref>, the same
+    confirmed line as y at the terminal; after 2 <ref>, nothing. A ref is used once, for its own note, and never when the
+    note changed after the ask."""
+    usage = "usage: bin/learn confirm work:<slug> [--ref <ref>]"
+    if len(args) not in (1, 3) or not args[0].startswith("work:") or not WORK_SLUG.fullmatch(args[0][5:]) \
+            or (len(args) == 3 and (args[1] != "--ref" or not REF.fullmatch(args[2]))):
+        die(usage, 2)
+    slug = args[0][5:]
+    name = f"work:{slug}"
+    if len(args) == 1:
+        return relay_ask(slug, name)
+    return relay_answer(slug, name, args[2])
+
+
+def relay_ask(slug, name):
+    if not in_session():
+        die("usage: bin/learn confirm work:<slug> at the person's own terminal; --ref <ref> after a reply", 2)
+    fm = read_work(slug)
+    if fm is None:
+        die(f"no entry {name} for {USER} (bin/learn list)", 1)
+    h = work_hash(USER, slug, fm)
+    if h in confirmations():
+        print(f"{name} is confirmed already")
+        return 0
+    if recheck(fm) is None:
+        die(f"{name}: the source changed since it was recorded; not asked (bin/learn forget {name})", 1)
+    r = chat("ask", text=work_question(slug, fm) + "\n")
+    if r is not None and r.returncode == 2:
+        die(f"refused: bin/chat did not send the ask ({(r.stderr or '').strip()[:200]}); nothing changed", 1)
+    ref = (r.stdout.strip().split("\n")[-1] if r is not None and r.returncode == 0 else "")
+    if not REF.fullmatch(ref):
+        die(f"no ask sent (no chat channel, or it failed); nothing changed: the person confirms at their terminal: "
+            f"bin/learn confirm {name}", 1)
+    try:
+        if os.path.islink(ASKS) or (os.path.lexists(ASKS) and not os.path.isdir(ASKS)):
+            raise OSError("not a folder")
+        os.makedirs(ASKS, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(ASKS, ref), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(f"{name} {h}\n")
+    except OSError:
+        die(f"refused: the ask {ref} was sent but cannot be recorded under the state dir; nothing changed", 1)
+    print(f"asked {ref}; after the person's reply, run bin/learn confirm {name} --ref {ref}")
+    return 3
+
+
+def read_small(p, n):
+    """a regular file's first n bytes as UTF-8, never through a link (OSError otherwise)"""
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        return os.read(fd, n).decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def relay_answer(slug, name, ref):
+    p = os.path.join(ASKS, ref)
+    try:
+        if os.path.islink(ASKS):
+            raise OSError("a link")
+        want, _, h = read_small(p, 200).strip().partition(" ")
+    except (OSError, UnicodeDecodeError):
+        die(f"no ask {ref} from bin/learn is waiting (used already, or never asked); nothing confirmed", 1)
+    if want != name or not re.fullmatch(r"[0-9a-f]{64}", h):
+        die(f"the ask {ref} is not for {name}; nothing confirmed", 1)
+    fm = read_work(slug)
+    q = os.path.join(STATE, "chat", "asks", ref)   # bin/chat's own record of what was asked
+    try:
+        asked = [line.rstrip() for line in read_small(q, 16384).rstrip("\n").split("\n")]
+    except (OSError, UnicodeDecodeError):
+        asked = None
+    if fm is None or asked != [line.rstrip() for line in work_question(slug, fm).split("\n")]:
+        die(f"the ask {ref} is not this note's ask, or the note changed after it; nothing confirmed", 1)
+    r = chat("asked", ref)
+    v = r.stdout.strip() if r is not None else ""
+    if v == "denied":
+        print(f"the person said no to {name} ({ref}); nothing changed: it keeps waiting")
+        return 1
+    if v != "approved":
+        die(f"no yes to {ref} yet ({v or 'unknown'}); nothing confirmed", 1)
+    try:
+        os.remove(p)   # the ref is used before anything is confirmed: never twice
+    except OSError:
+        die(f"the ask {ref} was used already; nothing confirmed", 1)
+    with lock():
+        preflight_work(f"work/{slug}.md")
+        now_fm = read_work(slug)
+        if now_fm is None or work_hash(USER, slug, now_fm) != h:
+            die(f"{name} changed after the ask; nothing confirmed (ask again)", 1)
+        if h in confirmations():
+            print(f"{name} is confirmed already")
+            return 0
+        if recheck(now_fm) is None:
+            die(f"{name}: the source changed since it was recorded; nothing confirmed (bin/learn forget {name})", 1)
+        confirm_add(h, name)
+        log(f"confirmed {name} [{now_fm['scope']}]")
+        reindex()
+    print(f"confirmed {name} (the person's yes on {ref})")
+    return 0
+
+
 def cmd_work(args):
-    usage = 'usage: bin/learn work "<note>" --source <commit:[<repo>@]<sha> | <path>:<line>> [--scope hub|<folder>]'
+    if args[:1] == ["--none"]:
+        return cmd_none(args[1:])
+    usage = 'usage: bin/learn work "<note>" --source <commit:[<repo>@]<sha> | <path>:<line>> [--scope hub|<folder>] | work --none'
     if not args or args[0] in ("--source", "--scope"):
         die(usage, 2)
     note, opts, rest = args[0].strip(), {}, list(args[1:])
@@ -1033,7 +1220,7 @@ def cmd_recent(args):
 
 CMDS = {"feedback": cmd_feedback, "profile": cmd_profile, "list": cmd_list, "show": cmd_show, "path": cmd_path,
         "apply": cmd_apply, "forget": cmd_forget, "confirm": cmd_confirm, "context": cmd_context,
-        "pending": cmd_pending, "recent": cmd_recent, "work": cmd_work}
+        "pending": cmd_pending, "recent": cmd_recent, "work": cmd_work, "relay": cmd_relay}
 
 if __name__ == "__main__":
     if not HUB or not NAME.fullmatch(USER):

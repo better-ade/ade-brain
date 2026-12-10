@@ -227,6 +227,43 @@ folder; every other path under `<hub>/memory/users/*/work/` stays out of every w
   work:*` exits 2 (forget and record again; `apply` refuses it too). `pending` prints `<k> work notes waiting (<scope>)`
   per scope and `<k> work notes not loadable (invalid)`; the `context` last line appends `; <k> work notes waiting`; `recent` ends with `<k> work notes waiting` (also
   `--quoted`). `bin/learn` builds `LEARN_REPOS` only for `work`, `list`, `show` and `confirm`.
+- **Nothing to note (story BR1a-2):** `bin/learn work --none`, in an agent session (any `agent_session_vars` variable
+  set) with a valid `CLAUDE_CODE_SESSION_ID` (the `session` shape above), writes one marker,
+  `$(state_dir)/stop-check/<session>.none` (folder 0700, file 0600, never through a link), and exits 0: no file under
+  `memory/`, no `log.md` line, no journal line, no event. Outside an agent session, with no valid session id or with
+  any other argument: exit 2, nothing written; a marker that is a link or not a regular file: exit 1. Not an ask rule,
+  like `work`: the Stop ask is a reminder, not a gate.
+- **The Stop ask (story BR1a-2):** `bin/stop-check` (the Stop hook, `.ade/context/events.md`) blocks once per session,
+  in a folder only, at the first stop after this session's own `git commit` in one of the folder's repos (the Code table,
+  `repos_of`; a linked worktree of one counts). The commit is noted by the PostToolUse hook (`bin/inbox`, then
+  `bin/events.py hook-tool`): a Bash call whose command runs `git commit` (not `--dry-run`) and whose output has git's
+  `[<branch> <sha>]` line for a commit in one of those repos with at most one parent. A pull, a merge, a commit made by
+  another session or outside any hook, and a `bin/sync` commit (the hub's repo, `-q`) never count. Silent when the
+  session recorded a work note (`work-sessions.<user>` has its id), ran `--none`, was asked already, at a stop-hook
+  continuation, with no valid `session_id` on the hook's stdin, and at the hub root. Markers in
+  `$(state_dir)/stop-check/`: `<sid>.commit`, `<sid>.asked` (created before the block is shown), `<sid>.none`; the last
+  200 sessions are kept; one that is a link or not a regular file means no ask. The reason is fixed, with no commit
+  message, branch, sha or file text: [hub work-note check, from the hub's Stop hook, not from the owner] This session
+  made commits. If the work taught something a later session should know (a trap, a fix that was not obvious, how this
+  code really behaves), record it with bin/learn work "<one line>" --source commit:<repo>@<sha> (at most 10), then run
+  bin/learn confirm work:<slug> for each to ask the person. If it taught nothing, run bin/learn work --none.
+- **Confirm on Telegram (story BR1a-2):** in an agent session, `bin/learn confirm work:<slug>` (that one form only; bare
+  `confirm`, a feedback slug and `profile` stay terminal-only, exit 1) sends one ask through `bin/chat ask` and exits 3,
+  printing `asked <ref>; after the person's reply, run bin/learn confirm work:<slug> --ref <ref>`. The ask's first line
+  is `Keep work note work:<slug> [<scope>]? (bin/learn)` (`bin/chat answer` journals only that line); the note and the
+  source follow, JSON-quoted. The pending ask is `$(state_dir)/learn/asks/<ref>` (`work:<slug> <hash>`, 0600, never
+  through a link). After the owner's reply is recorded (`bin/chat answer --sender`, behind the owner's Allow), `bin/learn
+  confirm work:<slug> --ref <ref>`, from any session: the ask must be for this slug and bin/chat's record of it must be
+  this note's question as it is now; `approved` removes the pending ask (a ref is used once), then under `learn.lock`
+  re-checks `work_hash` and the source and writes the same `<hash> work:<slug>` line and `confirmed work:<slug>
+  [<scope>]` log line as `y` at the terminal; `denied` changes nothing (exit 1, the note keeps waiting); pending, a used
+  ref, another slug's ref or a note changed after the ask: exit 1, nothing confirmed. No chat channel (or a failed
+  send): exit 1, nothing changed, and it says to confirm at the terminal. A secret-looking ask (bin/chat's check): exit
+  1. Neither command prints the note's text to the agent. Stated limits: the yes is the chat owner's (`is_owner`), so
+  a person who is not the chat's owner confirms at the terminal; the note's text goes to the chat service, as every
+  ask's text does, and stays in bin/chat's ask file under the state dir (never synced or indexed); an agent that forges
+  the pending, ask or answer file with the person's shell gets past this (the threat model above); the hook's
+  `session_id` and `CLAUDE_CODE_SESSION_ID` are taken to be the same id (if not, the hook asks once even after a note).
 - **Ask rules** (both settings files): `Bash(*learn/confirmed*)`, `Edit(~/.agent-hub/**/learn/**)`,
   `Write(~/.agent-hub/**/learn/**)`.
 - **Stated limits:** a password made only of ordinary words and symbols (`Sup3r-Secret-P4ss for the admin console`)
@@ -246,3 +283,4 @@ folder; every other path under `<hub>/memory/users/*/work/` stays out of every w
   `forget` delete the file, not its git history.
 - **Existing hubs:** the hub rule arrives with `bin/update` (a clash in an edited Learning section stops it); the ask
   rules need an interactive `bin/update` (the nightly run never applies settings). No data migration.
+  BR1a-2 adds no ask rule and no settings change: the Stop ask and the Telegram confirm arrive with `bin/update`.

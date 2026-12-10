@@ -2,14 +2,19 @@
 """The hub's event log (story C6; contract in .ade/context/events.md). Called by bin/notify, bin/inbox,
 bin/stop-check, bin/changes, bin/session-end and bin/checkin, never by a person. Env: H (hub root), ST (state dir),
 REPOS (the calling folder's checkouts, one per line, from repos_of), AGENT_EVENTS_ROTATE (tests: the rotation size in
-bytes).
+bytes); hook-stop also STATE_MD (the folder's STATE.md) and STOP_REPOS (its checkouts when that file exists).
 
   events.py write [--auto] [--checkin] --from F --to T --kind K --text TEXT [--repo R] [--branch B] [--path P]
       --checkin (bin/notify, story S1): a focus session's note to main is its check-in: `"checkin": true` (notes
       only). Kind `quiet` (with --auto) comes from bin/checkin --missed: a busy session that missed its check-in.
       exit 0 written, 2 refused (bad text, a secret, bad sender or target), 1 not written (the log is unusable)
-  events.py hook-tool FOLDER   PostToolUse: record pushed/contract, then deliver (at most once per 60 s) as JSON
-  events.py hook-stop FOLDER   Stop: block once on an unread note addressed to this session (exit 3), else idle event
+  events.py hook-tool FOLDER   PostToolUse: record pushed/contract, then deliver (at most once per 60 s) as JSON. A
+                               folder session's own `git commit` in one of its repos touches stop-check/<sid>.commit
+                               (story BR1a-2)
+  events.py hook-stop FOLDER   Stop (exit 3 when it blocks, at most one block per stop): the commit check (STOP_REPOS
+                               newer than STATE_MD, once per HEAD) and, in a folder, the work-note ask once per session
+                               after its own commit (story BR1a-2) share one block; else once on an unread note
+                               addressed to this session; else an idle event
   events.py outbox             bin/chat forward (story C7): the agents' idle/ended/note events to main not yet sent to
                                the chat, one "<inode> <end>\t[<agent>] <kind>: <text>" line each (oldest first)
   events.py ack INODE END      bin/chat forward: that line was sent; the next outbox starts after it
@@ -353,8 +358,70 @@ def tool_events(d):
     return None
 
 
+# ---- the Stop hook's commit check and work-note ask (story BR1a-2). Markers in <state dir>/stop-check/: <folder key>
+# (the HEAD the commit check last blocked on, the name bin/stop-check gave it in bash), <sid>.commit (this session made a
+# commit in one of its folder's repos), <sid>.asked (the ask was shown), <sid>.none (bin/learn work --none). Never written
+# or read through a link; a marker that is not a regular file means no ask.
+MARKS = os.path.join(ST, "stop-check")
+MARK_NAME = re.compile(r"([A-Za-z0-9_-]{1,80})\.(commit|asked|none)")
+KEEP = 200   # sessions whose markers are kept (bin/learn.py prunes the same way after --none)
+WORK_ASK = ("[hub work-note check, from the hub's Stop hook, not from the owner] This session made commits. If the work "
+            "taught something a later session should know (a trap, a fix that was not obvious, how this code really "
+            "behaves), record it with bin/learn work \"<one line>\" --source commit:<repo>@<sha> (at most 10), then run "
+            "bin/learn confirm work:<slug> for each to ask the person. If it taught nothing, run bin/learn work --none.")
+COMMIT = re.compile(r"(?:^|[;&|(]|\n)\s*git(?:\s+-[Cc]\s+\S+|\s+--?[A-Za-z][\w-]*(?:=\S+)?)*\s+commit(?=\s|$)([^;&|)\n]*)")
+MADE = re.compile(r"^\[[^\]\n]* ([0-9a-f]{7,40})\]", re.M)   # git commit's "[<branch> <short sha>] <subject>" line
+
+
+def prune(keep=KEEP):
+    """the markers of the last `keep` sessions (by their newest marker) stay; older sessions' go (unlink: a link itself)"""
+    by = {}
+    for n in os.listdir(MARKS):
+        m = MARK_NAME.fullmatch(n)
+        if not m: continue
+        try: t = os.lstat(os.path.join(MARKS, n)).st_mtime
+        except OSError: continue
+        by[m.group(1)] = max(by.get(m.group(1), 0), t)
+    for sid in sorted(by, key=by.get)[: max(0, len(by) - keep)]:
+        for k in ("commit", "asked", "none"):
+            try: os.unlink(os.path.join(MARKS, "%s.%s" % (sid, k)))
+            except OSError: pass
+
+
+def touch_mark(name):
+    """create or touch one marker, never through a link or into a non-file (OSError), then prune"""
+    if os.path.islink(MARKS): raise OSError("a link")
+    os.makedirs(MARKS, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(MARKS, name), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode): raise OSError("not a file")
+        os.utime(fd)
+    finally: os.close(fd)
+    prune()
+
+
+def note_commit(d, own):
+    """PostToolUse in a folder: this session's own `git commit` (a Bash call whose output has git's "[<branch> <sha>]"
+    line) of a commit that is in one of the folder's repos (a linked worktree shares its repo's objects) and has at most
+    one parent (a merge is not counted) touches <sid>.commit. A pull, a merge or a bin/sync commit (the hub's repo) never
+    does; nothing of the command or its output is kept."""
+    sid = sid_of(d)
+    if own in ("", ".") or not sid or d.get("tool_name") != "Bash": return
+    ti, resp = d.get("tool_input") or {}, d.get("tool_response")
+    if not isinstance(ti, dict): return
+    if not any("--dry-run" not in m.group(1) for m in COMMIT.finditer(str(ti.get("command", "")))): return
+    out = resp.get("stdout", "") if isinstance(resp, dict) else resp if isinstance(resp, str) else ""
+    for c in MADE.findall(str(out))[:3]:
+        for r in sorted(repos()):
+            p = git(r, "log", "-1", "--format=x%P", c, "--")
+            if p.startswith("x") and len(p[1:].split()) <= 1:
+                touch_mark(sid + ".commit"); return
+
+
 def hook_tool(own):
     d = read_stdin()
+    try: note_commit(d, own)
+    except Exception: pass
     try:
         x = tool_events(d)
         if x: write(own_name(own), "main", x.pop("kind"), x.pop("text"), True, **x)
@@ -373,11 +440,75 @@ def last_state_line(own):
     except Exception: return ""
 
 
+def commit_block(own):
+    """the commit check (bin/stop-check's, in bash before story BR1a-2): the first of the folder's checkouts (STOP_REPOS)
+    whose HEAD commit is newer than STATE_MD blocks once per HEAD. Its marker is written before the block is shown; a
+    marker that cannot be read or written means no block (it would block every stop). The reason, or ""."""
+    rs = [r for r in os.environ.get("STOP_REPOS", "").splitlines() if r.strip()]
+    if not rs: return ""
+    try: m = int(os.stat(os.environ.get("STATE_MD", "")).st_mtime)
+    except (OSError, ValueError): return ""
+    for r in rs:
+        ct = git(r, "log", "-1", "--format=%ct")
+        if not ct.isdigit() or int(ct) <= m: continue
+        h = git(r, "rev-parse", "HEAD")
+        if not h: return ""
+        k = os.path.join(MARKS, re.sub(r"[^A-Za-z0-9]", "-", own or "."))
+        try:
+            if os.path.islink(MARKS): return ""
+            os.makedirs(MARKS, mode=0o700, exist_ok=True)
+            old = ""
+            try:
+                fd = os.open(k, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode): return ""
+                    old = os.read(fd, 256).decode("ascii", "replace").strip()
+                finally: os.close(fd)
+            except FileNotFoundError: pass
+            if old == h: return ""
+            fd = os.open(k, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode): return ""
+                os.write(fd, (h + "\n").encode())
+            finally: os.close(fd)
+        except OSError: return ""
+        return ("Commits were made in %s since STATE.md was updated. Update %s/STATE.md (Live/Open/Waiting on) and run "
+                "bin/journal %s \"...\" before finishing." % (r, own, own))
+    return ""
+
+
+def work_due(sid):
+    """the work-note ask is due for this session: it made a commit (<sid>.commit, a regular file), ran no --none, was not
+    asked yet and recorded no work note (no "<sid> <n>" line in learn/work-sessions.*). <sid>.asked is created (O_EXCL)
+    before the ask is shown, so it shows once. Anything unusable: not due."""
+    try:
+        if os.path.islink(MARKS) or not os.path.isdir(MARKS): return False
+        p = lambda k: os.path.join(MARKS, "%s.%s" % (sid, k))   # noqa: E731
+        if not stat.S_ISREG(os.lstat(p("commit")).st_mode): return False
+        if os.path.lexists(p("none")) or os.path.lexists(p("asked")): return False
+        for f in glob.glob(os.path.join(ST, "learn", "work-sessions.*")):
+            st = os.lstat(f)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 1 << 20: continue
+            with os.fdopen(os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
+                if any(ln.split(b" ", 1)[0] == sid.encode() for ln in fh.read(1 << 20).splitlines()): return False
+        os.close(os.open(p("asked"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600))
+        try: prune()
+        except OSError: pass
+        return True
+    except Exception: return False
+
+
 def hook_stop(own):
     d = read_stdin()
-    if os.environ.get("EV_NO_BLOCK") == "1": return 0     # the commit check already blocks this stop
     sid, root = sid_of(d), own in ("", ".")
     cont = isinstance(d, dict) and d.get("stop_hook_active") is True   # a stop-hook continuation: never block, no idle
+    if not cont:   # one block per stop: the commit check and the work-note ask share it; unread notes wait for the next
+        try: c = commit_block(own)
+        except Exception: c = ""
+        why = [r for r in (c, WORK_ASK if sid and not root and work_due(sid) else "") if r]
+        if why:
+            print(json.dumps({"decision": "block", "reason": " ".join(why)}, separators=(",", ":")))
+            return 3
     blocked = False
     if sid and not cont:
         evs, cur = unread(sid, own)

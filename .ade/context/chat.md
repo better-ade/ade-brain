@@ -139,7 +139,8 @@
   `ask:approve:<ref>` / `ask:deny:<ref>`. `AGENT_CHAT_BUTTONS` overrides (tests). Asks live in
   `<state dir>/chat/asks/<ref>` (the question) and `<ref>.answer` (`approved|denied <UTC>`); a ref is five letters
   a-z without l. `answer` takes `1|2|approve|deny|yes|no [ref]` or the callback data; a bare answer needs exactly one
-  pending ask; an answered ask never changes; each answer is one journal line `chat: <approved|denied> <ref>: <question>`.
+  pending ask; an answered ask never changes; each answer is one journal line `chat: <approved|denied> <ref>: <the
+  question's first line>`.
 
 ## Recovery (story R1)
 - `bin/chat say <text>`: one message to the paired owners. Exit 0 sent to all; 1 not sent to all, kept in
@@ -162,7 +163,9 @@
   `Bash(*bin/chat to *)` (and the `ade chat` forms): recording an answer and sending as main raise a permission prompt,
   which the plugin shows the paired owner as Allow / Deny. `asked`, `agents`, `status`, `forward` do not.
 - **Stdin only:** `to --sender <id> <agent>`, `ask` and `answer --sender <id>` read the owner's text from stdin (a
-  quoted heredoc); an argument or an empty stdin exits 2. Lines are joined with spaces. `ask` refuses a question that
+  quoted heredoc); an argument or an empty stdin exits 2. `to` and `answer` join lines with spaces; `ask` keeps the
+  question's lines (story BR1a-2: trailing spaces cut, leading blank lines dropped), and `answer` journals only the
+  question's first line (`bin/learn`'s Telegram confirm keeps the note's text out of it). `ask` refuses a question that
   matches the event log's secret patterns (`events.py secret`), and one that check does not pass cleanly (exit 1 with
   nothing on stderr; story SC1: a crash never reads as clean), and cuts a question over 3500 characters to 3499 plus
   "…", never the reply line `reply 1 <ref> to approve, 2 <ref> to deny`.
