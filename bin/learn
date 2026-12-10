@@ -10,7 +10,8 @@
 #       Every capture waits: it loads only once the person confirms it.
 #   bin/learn work "<note>" --source <commit:[<repo>@]<sha> | <path>:<line>> [--scope hub|<folder>]   (story BR1a-i)
 #       what the work taught, recorded by the agent with a checked source: memory/users/<user>/work/<YYYYMMDD>-<8 hex>.md,
-#       pending until the person confirms it. Never indexed or loaded yet. Outside the hub with no AGENT_FOLDER: exit 2.
+#       pending until the person confirms it. Never loaded; once confirmed, searchable (bin/brain, BR1a-ii).
+#       Outside the hub with no AGENT_FOLDER: exit 2.
 #   bin/learn confirm [<slug>|profile|work:<slug>]   the person, at their own terminal (never an agent session): each
 #       waiting entry in full, yes / no (deleted, "rejected <slug>" logged) / later. Confirmations live in
 #       $(state_dir)/learn/.

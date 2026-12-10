@@ -1,8 +1,9 @@
 # The brain's score (story BR2)
 
 `bin/brain eval` (in `bin/brain.py`, run through `bin/brain`). Read-only over `.local/brain.db` (opened with
-`mode=ro`); no network unless Ollama is configured, exactly as `bin/brain search`. It scores the same `search()` that
-`bin/brain search` prints. Tuning the ranking from the score is out of scope (a later story).
+`mode=ro`); no network unless Ollama is configured, exactly as `bin/brain search`. `bin/brain eval` scores the
+unfiltered ranking of `search()`: `bin/brain search` prints that ranking after its work-note filter (below), so a work
+note out of the search's scope still counts. Tuning the ranking from the score is out of scope (a later story).
 
 ## The question set: `memory/brain-eval.md`
 Hub content (committed with `memory`); never indexed by `bin/brain index`, or the questions would match themselves.
@@ -51,3 +52,32 @@ non-zero exit one `bg step failed: brain eval exit <n>` log line. As intended, t
 after-commit steps, outside the sync lock, so it is committed by the `bin/sync --auto` that follows (or by the next
 session's commit when auto sync is off). A hung Ollama costs one timeout per run, not one per question: eval shares one
 embedder, and its first failure turns the vector side off for the remaining questions.
+
+## Work notes (story BR1a-ii)
+A work note (`memory/users/<user>/work/<slug>.md`, story BR1a-i, `.ade/context/learn.md`) is searchable once the person
+confirms it. `bin/brain.py` imports the checks and the hash from `bin/learncheck.py`; it does not repeat them.
+- **Indexing (`sources()`, `cmd_index`).** A work note is indexed from its front matter only, and only when it is
+  confirmed and valid: a top-level `<YYYYMMDD>-<8 hex>[-n].md` in this person's own `work/` (no link on the way, a regular
+  file), that passes `parse_work` on read and whose `work_hash` is in the confirmed file. Any other file under a `work/`
+  folder (another name, `.txt`, a subfolder) is never a source. Its one section: line 1, heading `Work note (<scope>)`,
+  text `<note>` then `Source: <source>`. `cmd_index` checks the note again as it reads it.
+- **The confirmed file** is `$(state_dir)/learn/confirmed.<user>`, passed by `bin/brain` as `BRAIN_CONFIRMED`. If it is
+  not a readable regular file (missing, a link, a folder, a FIFO), no work note is indexed or shown. `brain.py` only
+  reads it: it never writes it and never takes `learn.lock`. Confirming adds a note on the next incremental index;
+  forgetting it or dropping its confirmation removes it on the next index. `status` counts the same set.
+- **Other people's files.** By the path as written and by realpath, another person's file under `memory/users/` is
+  dropped from every walk (the hub, `BRAIN_PATHS`, the checkouts), and from search results. A file two walks reach (same
+  realpath) is indexed once, under the first walk's path: the hub, then `BRAIN_PATHS` in order, then the checkouts.
+- **Query time (`cmd_search`).** `cmd_search` rebuilds a work-note row's heading and text from the file, never
+  `chunks.text`, and shows it only while its hash is in the confirmed file now; a row under a `work/` folder that is no
+  such note is dropped. Only rebuilt rows carry the marker `(work note, recorded <first>)`: first on the line in the text
+  output (`(work note, recorded <first>) <path>:1  Work note (<scope>)`, then `    <note> Source: <source>`), and as
+  `"marker"` in `--json`. A Markdown file elsewhere with a "Work note" heading has no marker, and a row whose path
+  starts with `(work note` (casefolded) is never shown.
+- **Scope (`BRAIN_HERE`).** `bin/brain` passes `BRAIN_HERE`: `AGENT_FOLDER`; else `root` when the working directory's
+  realpath is the hub root; else the hub folder it is in; else empty. `cmd_search` (not `search()`) returns a work note
+  scoped `hub` or `BRAIN_HERE`; at `root`, all; when empty, `hub` notes only. Other rows are not filtered. It asks
+  `search()` for more until n rows survive or the candidates (at most 50 keyword and 50 vector) run out. Scope is
+  relevance, not a security boundary: an agent can `cd` to the root.
+- **eval.** `bin/brain eval` scores the unfiltered ranking of `search()`: no work-note filter, no scope, no rebuild (a
+  miss's top 3 show the index's heading, `Work note (<scope>)`).
