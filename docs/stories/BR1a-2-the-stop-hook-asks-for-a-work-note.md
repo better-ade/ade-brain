@@ -169,3 +169,64 @@ The owner approved all three defaults on 2026-12-10 (picker: A).
    - Default: **the agent, right after recording.** The Stop reason tells it to; with no chat channel the ask fails
      harmlessly.
    - Alternative: only when the person asks for it ("send my work notes").
+
+## BR1a-2 verification (reviewer, 2026-12-11)
+Run by the reviewer (ade-reviewer subagent; the build was a subagent's). Risk is high: thorough review, one
+adversarial pass. No fix round was needed.
+
+**Gate, on 7e0970a** (rebased on BR1a-ii's 2dbb04f). `bash tests/run.sh` ran from a clean worktree (`git status` empty)
+under the suite lock and a process-count watchdog, which did not fire. Real tail: `ok test_stop_work.sh`,
+`ok test_sync.sh`, `ok test_update.sh`, `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`,
+`ok e2e_share.sh`, `exit 0`. Result: 69 ok, 0 FAIL, exit 0, 2650 s (23:17:38 to 00:01:48 PST).
+
+**Review.**
+- ACs 1 to 8 map to `stop_asks_once`, `stop_silent`, `stop_one_block`, `stop_deadline`, `work_none`,
+  `confirm_on_telegram`, `confirm_text_stays_out` and `br1a2_rules_present`, each asserting its AC.
+- No existing test was edited; `tests/test_learn_work.sh` is appended only.
+- The commit check's port to `bin/events.py` matches the old bash.
+- `bin/chat ask` keeping the question's lines is needed for the ask's first line, and is in scope (`chat.md`).
+- Departure: `templates/hub/CLAUDE.md:177` keeps "in their own terminal", because `tests/test_learn.sh:331` and
+  `tests/test_learn_work.sh:301` assert it word for word; the Work notes bullet names Telegram. Justified.
+- Mutants: 13 of 14 caught, by `stop_asks_once`, `stop_silent`, `stop_one_block`, `work_none` and
+  `confirm_on_telegram`. Caught mutants:
+  - no ask; the asked marker ignored; a merge or a two-parent commit counted
+  - `work-sessions` ignored; two blocks; an ask at the root; a block at a continuation
+  - `read_text` back in `bin/chat`; a deny read as yes; the relay's hash re-check dropped
+  - a ref used twice; `--none` writing a log line
+  - The survivor drops the per-call git timeout (`bin/events.py:316`). `stop_deadline`'s 0.5 s git stays under 2 s
+    without it, because the loop checks the deadline before each call. With a git that hangs 5 s per call, the real
+    code exits 0 in at most 1955 ms. A second layer, not a gap in the AC as written.
+
+**Adversarial pass (none material).** Reproduced in a temp hub, never the owner's.
+- Hang, double block, deadline:
+  - 8 concurrent stops of one session give 1 block.
+  - These all give exit 0 and no block: a read-only marker dir, an unwritable state dir, and markers that are links,
+    fifos or dirs.
+  - Worst cases, with another suite loading the machine:
+    - 1758 ms with a 0.5 s git, 3 stale repos, a held log lock and no stdin;
+    - 1955 ms with a 5 s git.
+- Injection:
+  - A repo path with `"` and `\`, and subjects or branches with shell metacharacters, leave the block JSON valid and
+    the reason fixed.
+  - The ask's first line holds only a checked slug and scope; the note and source are JSON-quoted.
+  - A note with U+2028 is refused when recorded.
+- A deny, or no answer, records nothing:
+  - After `2 <ref>`, `--ref` exits 1 and nothing is confirmed. A late `1` is refused by `bin/chat` (exit 2).
+  - With no answer, `--ref` exits 1 and the ref is kept.
+  - Another approved ref, even with a forged pending file, exits 1 (the question does not match).
+- No leak: the phrase is only in the note, `chat/asks/<ref>` and the sent message. The journal has the first line only.
+  Nothing is in `events.jsonl`, `log.md` or file names. Non-ASCII notes confirm, even under `LC_ALL=C`.
+- Builder's open items, none material:
+  - `git commit -q` prints no `[branch sha]` line, so it is not seen. This is a missed reminder, never a wrong ask. It
+    is stated in `docs/notes/BR1a-2.md:31` but not in `.ade/context/learn.md:236-241`.
+  - Session id rules differ: a `_` or a 65 to 80 character id passes the hook (`bin/events.py:366`) but not
+    `bin/learncheck.py:76`. It is asked once, then stays silent through the asked marker. Claude Code ids are UUIDs.
+  - Pending `learn/asks/<ref>` files are kept after a deny. They are small and hold no note text.
+  - The `session_id` equals `CLAUDE_CODE_SESSION_ID` assumption is a stated limit.
+  - The commit check no longer blocks at a continuation, or when its marker cannot be written. This follows
+    AC 3 and AC 4 and is in `events.md`.
+  - A string `"true"` for `stop_hook_active` still blocks; that is the earlier `is True` behaviour.
+  - `templates/folder-settings.json:35-36` lacks `Bash(*bin/chat answer*)` and `Bash(*ade chat answer*)`, which the
+    root has (`.claude/settings.json:15-16`). Focus sessions default to auto mode (`bin/work:106`), so a folder agent
+    could answer its own ask with no Allow prompt. This is covered by the stated limit on forging. Suggested follow-up:
+    add the ask rules to `folder-settings.json`.
