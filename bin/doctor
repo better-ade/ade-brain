@@ -99,6 +99,12 @@ ck="${HUB_CHECKIN_MINUTES:-30}"
 if ! [[ "$ck" =~ ^[0-9]{1,4}$ ]]; then line WARN "check-in" "HUB_CHECKIN_MINUTES='$ck' in hub.conf is not a number of minutes: 30 used"
 elif [ $(( 10#$ck )) = 0 ]; then line OK "check-in" "off (HUB_CHECKIN_MINUTES=0)"
 else line OK "check-in" "every $(( 10#$ck )) min (HUB_CHECKIN_MINUTES)"; fi
+# the code checkouts the folders' ACCESS.md Code tables name by path (local, so also offline); the fix is the clone command
+for f in $(folders); do
+  awk -F'|' '/^## /{c=($0=="## Code")} c && /^\|/{n=$2; k=$3; gsub(/^[ \t]+|[ \t]+$/,"",n); gsub(/^[ \t]+|[ \t]+$/,"",k); if(k ~ /^[\/~]/) print n "|" k}' "$H/$f/ACCESS.md" 2>/dev/null |
+    while IFS='|' read -r n k; do k="${k/#\~/$HOME}"
+      if [ -d "$k/.git" ] || [ -f "$k/.git" ]; then line OK "checkout" "$n"; else line MISSING "checkout" "$n: $k (bin/work $f ${n##*/} clones it)"; fi; done
+done
 # linked hubs (story HS3a-2): bin/sync --auto refreshes them, so with auto sync off nothing does
 [ "${HUB_AUTO_SYNC:-1}" = 0 ] && compgen -G "$H/hubs/*/LINK.md" >/dev/null \
   && line WARN "linked hubs" "links are not refreshed: auto sync is off (HUB_AUTO_SYNC=0); run bin/link --refresh by hand"

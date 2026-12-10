@@ -35,3 +35,8 @@ Risk: **low** (tests only). Review: the reviewer's gate. Verification: `bash tes
 ## Not in this story
 - Changing bin/work's check, or the folder name the tests use.
 - test_events `hook_deadline`, a timing test that can go over 2 s on a loaded machine (seen once, 2011 ms).
+
+## T2 verification (reviewer, 2026-12-10)
+- The first gate on 407b59d was cut off: its ps stand-in called grep through PATH, and test_keys.sh shims every command with one that runs `ps -o command= -p $PPID`, so the two looped and filled the process table. 5ce1d09 makes the stand-in run nothing through PATH and adds t2_no_path_tools.
+- Tests checked: t2_live_session_hidden, t2_pid_calls_pass_through, t2_no_path_tools (tests/test_helpers_ps.sh); AC3 is test_work.sh's unchanged `fake_ps` refusal test. The diff from 532ea7d stays within tests/ plus this story.
+- `bash tests/run.sh` on 5ce1d09, run under a process-count watchdog (it did not fire): exit 0, 67 ok, 0 FAIL, 2838 s.
