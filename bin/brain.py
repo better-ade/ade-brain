@@ -38,8 +38,8 @@ EVAL_FILE = os.path.join("memory", "brain-eval.md")   # bin/brain eval's questio
 EVAL_LOG = os.path.join(HUB, ".local", "brain-eval.log")   # one line per eval run; local, never committed
 URL = os.environ.get("BRAIN_OLLAMA_URL", "http://localhost:11434").rstrip("/")
 MODEL = os.environ.get("BRAIN_MODEL", "nomic-embed-text")
-SKIP_DIRS = {".git", ".claude", "_bmad", "_bmad-output", "repos", "node_modules", ".local", "templates", "personas",
-             "tests", "test", "launchd", "dist", "build", "runs", "vendor", "target"}
+SKIP_DIRS = {".git", ".claude", "_bmad", "_bmad-output", "repos", "node_modules", ".local", "hubs", "templates",
+             "personas", "tests", "test", "launchd", "dist", "build", "runs", "vendor", "target"}
 EXTS = (".md", ".txt")
 PROJECT_DIRS = (".ade/context", ".ade/knowledge")   # the only parts of a code checkout the brain reads (story C4)
 MAX_CHUNK = 2000

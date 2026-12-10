@@ -208,6 +208,10 @@ hs3a_their_code_never_runs() {
   out="$out$(HOME="$HH" bin/link --refresh </dev/null 2>&1)" || fail "refresh: $out"
   assert_eq "$(git --git-dir=.local/hubs/ana/repo.git rev-parse refs/linked/head)" "$(git --git-dir="$SRV" rev-parse HEAD)" "the refresh fetched"
   git --git-dir="$SRV" update-ref refs/heads/main "$h0"
+  # story HS3b: both bin/context forms, under the same HOME
+  out="$out$(HOME="$HH" bin/context 2>&1)" || fail "bin/context: $out"
+  r="$(HOME="$HH" bin/context hubs/ana 2>&1)" || fail "bin/context hubs/ana: $r"
+  printf '%s\n' "$r" | grep -qxF 'BEGIN QUOTED DATA (hubs/ana)' || fail "bin/context hubs/ana did not read: $r"; out="$out$r"
   [ -e "$MARK" ] && fail "code ran: $(cat "$MARK")"
   [ -e "$T1/their-mark" ] && fail "their code ran: $(cat "$T1/their-mark")"
   printf '%s' "$out" | grep -qF "$THEIRS" && fail "their CLAUDE.md text in the output"
