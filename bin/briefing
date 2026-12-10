@@ -7,6 +7,7 @@ if [ -n "$F" ]; then
   [[ "$F" =~ ^(projects|ops)/[a-z0-9-]+$ ]] && [ -f "$H/$F/STATE.md" ] || { echo "usage: bin/briefing [projects/<name>|ops/<name>]" >&2; exit 2; }
   J="$F"
 fi
+export AGENT_NO_LINKED=1   # story HS3b: an unattended run reads no linked hub (no pointer lines, no hubs/<name>)
 notify() { [ "${MONITOR_QUIET:-}" = 1 ] || desktop_notify "$(hub_name)" "$1"; }   # macOS only (bin/lib.sh)
 # what was learned since the last briefing and what waits for the person's confirmation (story L1), so they can say no.
 # Both are passed as quoted data (JSON strings between BEGIN/END lines, capped by bin/learn); the mark moves only when
