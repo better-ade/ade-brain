@@ -89,3 +89,36 @@ changes (`ade setup` offering this store).
 2. **Hub `--set`**: refuse, set in the app (default) or send a JSON template on stdin (needs `python3` or `jq`).
 3. **Agent sessions**: allowed as today, the app's prompt is the check (default) or refused for this store, like `ssh.*`.
 4. **Headless Linux**: out (default) or in, with the service-account token in a 0600 file and `op` run with it.
+
+## Verification
+Run by the reviewer (ade-reviewer subagent; the build was a subagent's), 2026-12-11, in the op1 worktree on a clean
+tree. Command: `bash tests/run.sh`. High risk: thorough review plus one adversarial pass, one fix round.
+- **Gate 1, on 97db093**: real tail `ok e2e_keys_link.sh`, `ok e2e_keys.sh`, `ok e2e_share.sh`, then `exit 0`; 68 ok,
+  0 FAIL.
+- **Tests**: ACs 1 to 10 are each a named check in `tests/test_secret_op.sh` that asserts the criterion; 17 code
+  mutations (reference, sentinel paths, raw list, exits, deadline, refusals, agent session, keys, doctor) were each caught.
+- **Adversarial pass** (a stand-in `op` only; the real `op` ran `--version` and `--help` only): no value in argv,
+  environment, files, logs or messages; names and services with injection characters refused; two material flaws:
+  - **M1** (closed in 79e1dc8): in an agent session, a dotted service (`AGENT_KEYCHAIN_SERVICE=hub.ssh`), a `HUB=`
+    redirect, or a case variant (`Ssh.prod`) read an `ade.<svc>.ssh.<name>` item. Now each exits 1 "is a server
+    password", with no `op` call.
+  - **M2** (closed in 79e1dc8): `bin/ssh-guard` was silent on `op read "op://..."` and on `ade.<svc>.ssh.<name>`. Now
+    `op://` asks ("a 1Password read outside bin/secret's rules"), and `.ssh.<name>` asks as a server-password read.
+  - The new tests (`agent_session`'s `sshref` cases, `ssh_asks_op` in `tests/test_ssh.sh`) fail on 97db093's code and
+    pass on 79e1dc8.
+- **False-prompt pass on the wider guard**: it now also asks on `compose.ssh.yml`, `docs/deploy.ssh.md`,
+  `build.ssh.example.com`, `module.ssh.public_ip`, `org.eclipse.jgit.transport.ssh.jsch`; asks, not refusals; not material.
+- **Gate 2, on 79e1dc8**: real tail `ok test_work.sh`, `ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`,
+  `ok e2e_share.sh`, then `exit 0`; 68 ok, 0 FAIL (`test_secret_op.sh` and `test_ssh.sh` ok).
+- **Scope**: within the story and its fix round; the contract is in `.ade/context/platform.md` and `access.md`.
+- **Not material, for the owner** (open after the one fix round):
+  - `bin/doctor` makes one `op` check plus one per provider key, each up to the deadline (about 90 s at 30 s when
+    locked), and still says "MISSING ... bin/secret --set" and "in the Keychain" on this store.
+  - `bin/keys receive` refuses late ("could not store") after the one-time link is used.
+  - `bin/chat` at login needs an approval at the Mac.
+  - On macOS with no GNU `timeout`, the fallback kills `op` and its direct children only: a grandchild that holds
+    stdout made a 1 s deadline take 25 s (still exit 5).
+  - The real `op` behaviour (exit codes when locked or missing, no values in `op item list`) is unconfirmed: the
+    owner's manual check above.
+
+Findings: none blocking. Done.
