@@ -1,6 +1,8 @@
 #!/bin/bash
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"; . bin/lib.sh
+# story W2: a repo missing from ACCESS.md is registered when it is in the hub's org; no tester's org reaches these tests
+unset AGENT_CODE_OWNER HUB_CODE_OWNER
 bin/new projects/demo >/dev/null
 R="$(mktemp -d)/demo-code"   # checkouts live outside the hub
 mkdir -p "$R" && git -C "$R" init -q
@@ -296,4 +298,147 @@ builder_default_opus() {
 for t in role_sets_provider_and_model role_follows_hub_conf role_excludes_model_and_provider unknown_role_refused \
   no_usable_candidate role_keeps_provider_gates sessions_show_role builder_default_opus role_one_m_context; do "$t"; done
 cp "$WT/secret.real" bin/secret
+
+# story W2: bin/work <folder> <repo> registers a repo of the hub's org (HUB_CODE_OWNER) through bin/new --repo, then
+# clones it as before; anything else is refused with nothing written. A fake gh logs its arguments; no network.
+w2_conf() { printf '%s\n' 'HUB_CODE_OWNER=myorg' 'HUB_REPOS="myorg/base"' > hub.conf; }
+w2_gh() { W2G="$(mktemp -d)"; W2C="$(mktemp -d)"   # the fake gh and AGENT_CODE_DIR, new for each test
+  printf '#!/bin/bash\necho "$*" >> "%s/gh.log"\n[ "$1 $2" = "repo clone" ] && mkdir -p "$4"\nexit 0\n' "$W2G" > "$W2G/gh"; chmod +x "$W2G/gh"; }
+w2_work() { PATH="$W2G:$PATH" AGENT_CODE_DIR="$W2C" WORK_DRY=1 bin/work "$@"; }
+# w2_snap <folder>: what a refused run must leave as it was (its ACCESS.md, hub.conf, the journal), and whether gh ran
+w2_snap() { { cat "$1/ACCESS.md" hub.conf journal/*.md; ls -a "$1" journal; } 2>&1 | cksum; [ -e "$W2G/gh.log" ] && echo "gh ran"; }
+w2_origin() { git init -q "$1" && { [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"; }; }
+w2_registers_org_repo() {
+  w2_conf; w2_gh; bin/new projects/w2a >/dev/null; local out
+  out=$(w2_work projects/w2a myorg/newrepo 2>"$W2C/err") || fail "w2_registers_org_repo: the run failed: $(cat "$W2C/err")"
+  grep -q '^| myorg/newrepo | ' projects/w2a/ACCESS.md || fail "w2_registers_org_repo: no Code row: $(cat projects/w2a/ACCESS.md)"
+  assert_eq "$(. ./hub.conf; echo "$HUB_REPOS")" "myorg/base myorg/newrepo" "w2_registers_org_repo: HUB_REPOS gains the repo"
+  assert_eq "$(cat "$W2G/gh.log")" "repo clone myorg/newrepo $W2C/newrepo" "w2_registers_org_repo: gh clones it"
+  assert_contains projects/w2a/ACCESS.md "| myorg/newrepo | $W2C/newrepo |" "w2_registers_org_repo: the checkout is recorded"
+  assert_eq "$(cat journal/*.md | grep -c '^work: registered myorg/newrepo$')" "1" "w2_registers_org_repo: one journal line"
+  assert_eq "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "1" "w2_registers_org_repo: stdout is the command alone"
+  echo "$out" | grep -q "^cd '$W2C/newrepo' && " || fail "w2_registers_org_repo: the session starts in the checkout: $out"
+  grep -q '^work: registered myorg/newrepo: .*ACCESS.md.*hub.conf' "$W2C/err" || fail "w2_registers_org_repo: the line on what changed: $(cat "$W2C/err")"
+  # a bare name is HUB_CODE_OWNER/name
+  out=$(w2_work projects/w2a newrepo2 2>"$W2C/err") || fail "w2_registers_org_repo: the bare name run failed: $(cat "$W2C/err")"
+  assert_eq "$(. ./hub.conf; echo "$HUB_REPOS")" "myorg/base myorg/newrepo myorg/newrepo2" "w2_registers_org_repo: a bare name joins HUB_REPOS as myorg/name"
+  assert_eq "$(tail -1 "$W2G/gh.log")" "repo clone myorg/newrepo2 $W2C/newrepo2" "w2_registers_org_repo: a bare name clones myorg/name"
+  assert_contains projects/w2a/ACCESS.md "| myorg/newrepo2 | $W2C/newrepo2 |" "w2_registers_org_repo: the bare name's checkout is recorded"
+  echo "$out" | grep -q "^cd '$W2C/newrepo2' && " || fail "w2_registers_org_repo: the bare name's session starts in its checkout: $out"
+  # the org matches in any case; a repo already there in another spelling (MyOrg/..., a bare row) is never added twice
+  out=$(w2_work projects/w2a MyOrg/NewRepo 2>"$W2C/err") || fail "w2_registers_org_repo: MyOrg/NewRepo: $(cat "$W2C/err")"
+  assert_eq "$(grep -ci '^| myorg/newrepo |' projects/w2a/ACCESS.md)" "1" "w2_registers_org_repo: one row for myorg/newrepo"
+  printf '| bare1 | %s | main | Owner | none |\n' "$W2C/newrepo" >> projects/w2a/ACCESS.md
+  out=$(w2_work projects/w2a myorg/bare1 2>"$W2C/err") || fail "w2_registers_org_repo: myorg/bare1: $(cat "$W2C/err")"
+  assert_eq "$(grep -c 'bare1' projects/w2a/ACCESS.md)" "1" "w2_registers_org_repo: no second row for bare1"
+  grep -q 'bare1' hub.conf journal/*.md && fail "w2_registers_org_repo: myorg/bare1 is the bare row bare1, not a new repo"
+  rm -f hub.conf
+}
+w2_new_folder() {
+  w2_conf; w2_gh; local out f
+  [ ! -e projects/w2fresh ] || fail "w2_new_folder: projects/w2fresh exists before the test"
+  out=$(w2_work projects/w2fresh myorg/r 2>"$W2C/err") || fail "w2_new_folder: the run failed: $(cat "$W2C/err")"
+  for f in projects/w2fresh/CLAUDE.md projects/w2fresh/ACCESS.md projects/w2fresh/STATE.md projects/w2fresh/memory/MEMORY.md \
+    projects/w2fresh/.claude/settings.json projects/w2fresh/.mcp.json .claude/agents/w2fresh.md; do [ -f "$f" ] || fail "w2_new_folder: bin/new did not make $f"; done
+  assert_contains projects/w2fresh/ACCESS.md "| myorg/r | $W2C/r |" "w2_new_folder: the repo is registered and its checkout recorded"
+  assert_eq "$(. ./hub.conf; echo "$HUB_REPOS")" "myorg/base myorg/r" "w2_new_folder: HUB_REPOS gains the repo"
+  echo "$out" | grep -q "^cd '$W2C/r' && " || fail "w2_new_folder: the session starts in the checkout: $out"
+  # a folder name bin/new refuses, or a missing folder with no repo, is refused and nothing is made
+  for f in projects/W2Bad projects/w2_bad other/w2x; do
+    out=$(w2_work "$f" myorg/r2 2>&1); assert_eq "$?" "2" "w2_new_folder: folder $f refused"; [ ! -e "$f" ] || fail "w2_new_folder: $f made"; done
+  out=$(w2_work projects/w2none 2>&1); assert_eq "$?" "2" "w2_new_folder: a missing folder with no repo"
+  [ ! -e projects/w2none ] && ! grep -q 'r2' hub.conf || fail "w2_new_folder: a refused folder wrote something"
+  rm -f hub.conf
+}
+w2_other_org_refused() {
+  w2_conf; w2_gh; bin/new projects/w2o >/dev/null; local out before w
+  before="$(w2_snap projects/w2o)"
+  out=$(w2_work projects/w2o other/r 2>&1); assert_eq "$?" "2" "w2_other_org_refused: another org"
+  echo "$out" | grep -qF "work: other/r is not in this hub's org (myorg); add it with bin/new projects/w2o --repo other/r" || fail "w2_other_org_refused: the hint: $out"
+  for w in myorg-evil/r myorgx/r xmyorg/r; do
+    out=$(w2_work projects/w2o "$w" 2>&1); assert_eq "$?" "2" "w2_other_org_refused: a look-alike owner $w"; done
+  assert_eq "$(w2_snap projects/w2o)" "$before" "w2_other_org_refused: ACCESS.md, hub.conf and the journal unchanged, gh never called"
+  out=$(w2_work projects/w2ghost other/r 2>&1); assert_eq "$?" "2" "w2_other_org_refused: another org for a missing folder"
+  [ ! -e projects/w2ghost ] || fail "w2_other_org_refused: a refused run made the folder"
+  # no HUB_CODE_OWNER: a repo missing from ACCESS.md is refused, with today's message and the same hint
+  printf '%s\n' 'HUB_REPOS="myorg/base"' > hub.conf; before="$(w2_snap projects/w2o)"
+  out=$(w2_work projects/w2o myorg/r 2>&1); assert_eq "$?" "2" "w2_other_org_refused: no HUB_CODE_OWNER"
+  echo "$out" | grep -qF "work: no repo 'myorg/r' in projects/w2o/ACCESS.md; add it with bin/new projects/w2o --repo myorg/r" || fail "w2_other_org_refused: no-owner hint: $out"
+  out=$(w2_work projects/w2o r 2>&1); assert_eq "$?" "2" "w2_other_org_refused: no HUB_CODE_OWNER, a bare name"
+  echo "$out" | grep -qF "work: no repo 'r' in projects/w2o/ACCESS.md; add it with bin/new projects/w2o --repo" || fail "w2_other_org_refused: bare no-owner hint: $out"
+  assert_eq "$(w2_snap projects/w2o)" "$before" "w2_other_org_refused: nothing written without HUB_CODE_OWNER, gh never called"
+  rm -f hub.conf
+}
+w2_bad_name_refused() {
+  w2_conf; w2_gh; bin/new projects/w2b >/dev/null; local out before w
+  before="$(w2_snap projects/w2b)"
+  for w in '../x' 'a/b/c' 'myorg/' 'my repo' 'myorg/a b' 'myorg/..' '../myorg' 'myorg/a..b' '/r'; do
+    out=$(w2_work projects/w2b "$w" 2>&1); assert_eq "$?" "2" "w2_bad_name_refused: [$w]"
+    echo "$out" | grep -q "bad repo name" || fail "w2_bad_name_refused: [$w] says why: $out"
+    out=$(w2_work projects/w2badnew "$w" 2>&1); assert_eq "$?" "2" "w2_bad_name_refused: [$w] for a missing folder"
+  done
+  assert_eq "$(w2_snap projects/w2b)" "$before" "w2_bad_name_refused: nothing written, gh never called"
+  [ ! -e projects/w2badnew ] || fail "w2_bad_name_refused: a bad name made the folder"
+  rm -f hub.conf
+}
+w2_existing_checkout_checked() {
+  w2_conf; w2_gh; local out before o i=0
+  # an origin that is that repo (https, git@github.com:, ssh://; any case; .git or not): recorded, never cloned
+  for o in https://github.com/myorg/r.git git@github.com:MYORG/R ssh://git@github.com/myorg/r https://github.com/MyOrg/r; do
+    i=$((i + 1)); W2C="$(mktemp -d)"; w2_origin "$W2C/r" "$o"; bin/new "projects/w2e$i" >/dev/null   # one checkout per folder
+    out=$(w2_work "projects/w2e$i" myorg/r 2>&1) || fail "w2_existing_checkout_checked: origin $o refused: $out"
+    assert_contains "projects/w2e$i/ACCESS.md" "| myorg/r | $W2C/r |" "w2_existing_checkout_checked: origin $o recorded"
+    echo "$out" | grep -q "^cd '$W2C/r' && " || fail "w2_existing_checkout_checked: origin $o: the session starts there: $out"
+  done
+  [ ! -e "$W2G/gh.log" ] || fail "w2_existing_checkout_checked: an existing checkout was cloned again"
+  # another repo, a look-alike host or owner, no origin, not a git checkout: refused (exit 2), nothing recorded
+  bin/new projects/w2ex >/dev/null; before="$(w2_snap projects/w2ex)"
+  for o in https://github.com/myorg/other.git https://github.com.evil/myorg/r.git git@github.com.evil:myorg/r.git \
+    https://evil.com/github.com/myorg/r https://github.com/myorg-evil/r https://github.com/myorg/r.git.evil https://github.com/xmyorg/r NONE PLAIN; do
+    rm -rf "$W2C/r"; case "$o" in NONE) w2_origin "$W2C/r" ;; PLAIN) mkdir -p "$W2C/r" ;; *) w2_origin "$W2C/r" "$o" ;; esac
+    out=$(w2_work projects/w2ex myorg/r 2>&1); assert_eq "$?" "2" "w2_existing_checkout_checked: origin $o"
+    echo "$out" | grep -qF "work: $W2C/r exists and is not myorg/r" || fail "w2_existing_checkout_checked: origin $o says why: $out"
+  done
+  assert_eq "$(w2_snap projects/w2ex)" "$before" "w2_existing_checkout_checked: a refused checkout writes nothing, gh never called"
+  # a repo already in ACCESS.md with an empty checkout cell: the same check before its checkout is recorded
+  bin/new projects/w2ey --repo myorg/s >/dev/null; w2_origin "$W2C/s" https://github.com/myorg/other; before="$(w2_snap projects/w2ey)"
+  out=$(w2_work projects/w2ey s 2>&1); assert_eq "$?" "2" "w2_existing_checkout_checked: a listed repo's checkout of another repo"
+  assert_eq "$(w2_snap projects/w2ey)" "$before" "w2_existing_checkout_checked: nothing recorded for a listed repo"
+  git -C "$W2C/s" remote set-url origin git@github.com:myorg/s.git
+  w2_work projects/w2ey s >/dev/null 2>&1 || fail "w2_existing_checkout_checked: a listed repo's own checkout"
+  assert_contains projects/w2ey/ACCESS.md "| myorg/s | $W2C/s |" "w2_existing_checkout_checked: a listed repo's own checkout recorded"
+  rm -f hub.conf
+}
+w2_unchanged_paths() {
+  w2_conf; w2_gh; local out before a f
+  # a repo already in ACCESS.md, and no repo: the folder's checkout, nothing written, no gh
+  for a in demo-code ""; do
+    before="$(w2_snap projects/demo)"
+    out=$(w2_work projects/demo $a 2>"$W2C/err") || fail "w2_unchanged_paths: [$a] failed: $(cat "$W2C/err")"
+    echo "$out" | grep -q "^cd '$R' && " || fail "w2_unchanged_paths: [$a] starts in the checkout: $out"
+    assert_eq "$(w2_snap projects/demo)" "$before" "w2_unchanged_paths: [$a] writes nothing"
+    grep -q 'registered' "$W2C/err" && fail "w2_unchanged_paths: [$a] registered something"
+  done
+  # a folder with no repo of its own (none, or a placeholder row): the hub folder
+  bin/new projects/w2plain >/dev/null
+  for f in projects/w2plain ops/watch; do
+    before="$(w2_snap "$f")"
+    out=$(w2_work "$f" 2>&1) || fail "w2_unchanged_paths: $f failed: $out"
+    echo "$out" | grep -q "^cd '$HUB/$f' && " || fail "w2_unchanged_paths: $f starts in the hub folder: $out"
+    assert_eq "$(w2_snap "$f")" "$before" "w2_unchanged_paths: $f writes nothing"
+  done
+  w2_work projects/w2nope >/dev/null 2>&1; assert_eq "$?" "2" "w2_unchanged_paths: an unknown folder with no repo"
+  [ ! -e projects/w2nope ] || fail "w2_unchanged_paths: an unknown folder was made"
+  rm -f hub.conf
+}
+w2_contract() {
+  local c="$REPO/.ade/context/access-code-rows.md" s p
+  s="$(awk '/^## /{on=($0 == "## bin/work registers (story W2)")} on' "$c")"
+  [ -n "$s" ] || fail "w2_contract: no '## bin/work registers (story W2)' section in $c"
+  for p in HUB_CODE_OWNER case-insensitive '^[A-Za-z0-9._-]+$' 'no `..`' "is not in this hub's org" "add it with bin/new" \
+    "exists and is not" origin 'git@github.com:' 'ssh://' 'bin/new <folder> --repo' 'one way to write a row' 'nothing written'; do
+    printf '%s\n' "$s" | grep -qF -- "$p" || fail "w2_contract: the section does not say [$p]"; done
+}
+for t in w2_registers_org_repo w2_new_folder w2_other_org_refused w2_bad_name_refused w2_existing_checkout_checked \
+  w2_unchanged_paths w2_contract; do "$t"; done
 echo ok

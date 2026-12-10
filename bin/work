@@ -1,6 +1,11 @@
 #!/bin/bash
 # bin/work [--role R | --provider P --model M] [--claude CMD] [--model M] [--effort E] [--prompt TEXT] [--continue | --resume ID] [--ticket REF] [--mode M] [--name N] [--no-remote] [--force] [--agent-model [name=]M] [--agent-effort [name=]E] <folder> [repo]: deep work in a new Terminal, inside the project's checkout, with the folder's hooks.
 # A folder with no repo (none, or a "(none ...)" row) works in the hub folder itself. Clones a missing checkout (owner/name as given, else HUB_CODE_OWNER/<name>) to ${AGENT_CODE_DIR:-$HOME/Project}/<name> and records the path in ACCESS.md.
+# A [repo] not in the folder's ACCESS.md (story W2, .ade/context/access-code-rows.md): owner/name or a bare name
+# (HUB_CODE_OWNER/name), each A-Za-z0-9._- with no ..; registered with bin/new <folder> --repo owner/name (it makes a
+# missing projects/<n> or ops/<n>, adds the Code row and appends to HUB_REPOS) and one journal line, only when its owner is
+# HUB_CODE_OWNER (any case), then cloned as above. Another org, no HUB_CODE_OWNER or a bad name: exit 2, nothing written.
+# A checkout folder already there is recorded only when its origin is that GitHub repo (https, git@github.com:, ssh://), else exit 2.
 # --claude picks the Claude install (default: claude_cmd in lib.sh); a bare name runs what the caller's PATH finds, and the
 # session keeps the caller's CLAUDE_CONFIG_DIR (or none), so it runs as the same install and account. --model / --effort (anywhere in the arguments) pass through to claude for this session.
 # --prompt TEXT is the session's first message (passed last, after --, quoted for the launcher). --continue passes
@@ -139,7 +144,9 @@ elif [ "$PROV" != anthropic ]; then
   REMOTE=0
 fi
 F="${POS[0]:-}"; F="${F%/}"; WANT="${POS[1]:-}"   # projects/x/ (tab completion) = projects/x
-[ -n "$F" ] && [ -d "$H/$F" ] && [ -f "$H/$F/ACCESS.md" ] || { echo "$USAGE" >&2; exit 2; }
+# a folder that does not exist yet, named with a repo, is made by bin/new when that repo is registered (story W2, below)
+NEWF=0; [ -n "$WANT" ] && [[ "$F" =~ ^(projects|ops)/[a-z0-9-]+$ ]] && [ "$F" != ops/access ] && [ ! -e "$H/$F" ] && [ ! -L "$H/$F" ] && NEWF=1
+[ "$NEWF" = 1 ] || { [ -n "$F" ] && [ -d "$H/$F" ] && [ -f "$H/$F/ACCESS.md" ]; } || { echo "$USAGE" >&2; exit 2; }
 # one session per folder: refuse when a claude process already runs with --remote-control <name> (whole word; a grep or
 # editor that mentions it is not a session; the program must be claude*, as an exec'ing wrapper leaves it; a session
 # started with --no-remote has no name and is not seen). Full command lines (-ww): plain `ps aux` cuts long ones (a folder with many
@@ -187,16 +194,50 @@ fi
 A="$H/$F/ACCESS.md"
 # Code table rows (or rows appended later with an absolute checkout) as "<repo>|<checkout>" (first = default); a "(...)"
 # repo is a placeholder unless its checkout is a path ("(no remote)", as ade project add writes a repo with no remote)
-rows=$(awk -F'|' '/^## /{c=($0=="## Code")} /^\|/{n=$2; k=$3; gsub(/^[ \t]+|[ \t]+$/,"",n); gsub(/^[ \t]+|[ \t]+$/,"",k);
-  if((c || k ~ /^[\/~]/) && n!="" && n!="Repo" && n !~ /^-+$/ && (n !~ /^\(/ || k ~ /^[\/~]/)) print n "|" k}' "$A")   # "(none ...)" = no repo
+code_rows() { [ -f "$A" ] || return 0; awk -F'|' '/^## /{c=($0=="## Code")} /^\|/{n=$2; k=$3; gsub(/^[ \t]+|[ \t]+$/,"",n); gsub(/^[ \t]+|[ \t]+$/,"",k);
+  if((c || k ~ /^[\/~]/) && n!="" && n!="Repo" && n !~ /^-+$/ && (n !~ /^\(/ || k ~ /^[\/~]/)) print n "|" k}' "$A"; }   # "(none ...)" = no repo
+rows=$(code_rows)
+# a repo may be named owner/name in ACCESS.md; WANT matches the full name or the name alone
+row=""; [ -z "$rows" ] || row=$(echo "$rows" | { if [ -n "$WANT" ]; then awk -F'|' -v w="$WANT" '{n=$1; sub(/.*\//,"",n)} $1==w || n==w {print; exit}'; else head -1; fi; })
+lc() { LC_ALL=C tr 'A-Z' 'a-z'; }
+# origin_is <dir> <owner/name>: dir is a git checkout whose origin is that GitHub repo, https://github.com/,
+# git@github.com: or ssh://git@github.com/, any case, with or without .git: a whole-URL match, so no look-alike host or owner
+origin_is() { local u s p; [ -d "$1" ] && [ -e "$1/.git" ] || return 1
+  u="$(git -C "$1" remote get-url origin 2>/dev/null | lc)"; s="$(printf '%s' "$2" | lc)"
+  for p in https://github.com/ git@github.com: ssh://git@github.com/; do [ "$u" = "$p$s" ] || [ "$u" = "$p$s.git" ] && return 0; done; return 1; }
+if [ -n "$WANT" ] && [ -z "$row" ]; then
+  # story W2 (.ade/context/access-code-rows.md): a repo not in ACCESS.md is registered when it is in the hub's org.
+  # owner/name, or a bare name = code_owner/name; the org = code_owner (HUB_CODE_OWNER), in any case. Everything is
+  # checked before anything is written or gh runs: a refusal (exit 2) leaves ACCESS.md, hub.conf and the journal as they were.
+  CO="$(code_owner)"; case "$WANT" in */*) RO="${WANT%%/*}"; RN="${WANT#*/}" ;; *) RO="$CO"; RN="$WANT" ;; esac
+  name_ok() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] && [[ "$1" != *..* ]] && [ "$1" != . ]; }
+  name_ok "$RN" && { name_ok "$RO" || { [ -z "$RO" ] && [[ "$WANT" != */* ]]; }; } ||
+    { echo "work: bad repo name '$WANT' (owner/name or name, each of A-Za-z0-9._- only, no ..)" >&2; exit 2; }
+  SLUG="$RO/$RN"; HINT="add it with bin/new $F --repo ${RO:-<owner>}/$RN"
+  [ -n "$CO" ] || { echo "work: no repo '$WANT' in $F/ACCESS.md; $HINT" >&2; exit 2; }
+  [ "$(printf '%s' "$RO" | lc)" = "$(printf '%s' "$CO" | lc)" ] || { echo "work: $SLUG is not in this hub's org ($CO); $HINT" >&2; exit 2; }
+  # the same repo in another spelling (any case, or a bare name row) is already there: that row, never a second one
+  row=$(echo "$rows" | awk -F'|' -v s="$(printf '%s' "$SLUG" | lc)" -v o="$CO" '$1 != "" {r=$1; if (r !~ /\//) r=o "/" r; if (tolower(r) == s) {print; exit}}')
+  if [ -z "$row" ]; then
+    # an existing checkout folder must already be this repo (checked again below, before its path is recorded)
+    d="${AGENT_CODE_DIR:-$HOME/Project}/$RN"
+    { [ ! -e "$d" ] && [ ! -L "$d" ]; } || origin_is "$d" "$SLUG" || { echo "work: $d exists and is not $SLUG" >&2; exit 2; }
+    what="$F/ACCESS.md"; [ "$NEWF" = 0 ] || what="the new folder $F (bin/new) and its ACCESS.md"
+    hc=0; [ -f "$H/hub.conf" ] && case " ${HUB_REPOS:-} " in *" $SLUG "*) ;; *) hc=1 ;; esac
+    # the one way to write a Code row (bin/new --repo: it makes a missing folder, adds the row and appends to HUB_REPOS);
+    # run from the hub, so owner/name is never read as a directory under the caller's working directory
+    (cd "$H" && "$H/bin/new" "$F" --repo "$SLUG" >/dev/null) || { echo "work: bin/new could not register $SLUG in $F" >&2; exit 2; }
+    "$H/bin/journal" "$F" "work: registered $SLUG"
+    if [ "$hc" = 1 ]; then echo "work: registered $SLUG: $what and hub.conf (HUB_REPOS) changed; bin/sync commits ACCESS.md, commit hub.conf yourself (bin/sync leaves it out)" >&2
+    else echo "work: registered $SLUG: $what changed; bin/sync commits it" >&2; fi
+    rows=$(code_rows); row=$(echo "$rows" | awk -F'|' -v s="$SLUG" '$1 == s {print; exit}')
+    [ -n "$row" ] || { echo "work: bin/new did not add $SLUG to $F/ACCESS.md" >&2; exit 2; }
+  fi
+fi
 if [ -z "$rows" ]; then
   # a folder with no code repo of its own works in the hub folder itself
-  [ -z "$WANT" ] || { echo "work: no repo '$WANT' in $F/ACCESS.md" >&2; exit 2; }
   dir="$H/$F"
 else
-  # a repo may be named owner/name in ACCESS.md; WANT matches the full name or the name alone
-  row=$(echo "$rows" | { if [ -n "$WANT" ]; then awk -F'|' -v w="$WANT" '{n=$1; sub(/.*\//,"",n)} $1==w || n==w {print; exit}'; else head -1; fi; })
-  [ -n "$row" ] || { echo "work: no repo '$WANT' in $F/ACCESS.md" >&2; exit 2; }
   repo="${row%%|*}"; name="${repo##*/}"; dir="${row#*|}"; dir="${dir/#\~/$HOME}"
   own=$(grep -F "| $repo |" "$A" | grep -o 'checkout owned by [^ |]*' | head -1)
   if [ -z "${dir// /}" ] && [ -n "$own" ]; then echo "work: $repo: $own; run bin/work ${own#checkout owned by }" >&2; exit 2; fi
@@ -205,6 +246,8 @@ else
     dir="${AGENT_CODE_DIR:-$HOME/Project}/$name"; slug="$repo"; if [ "$slug" = "$name" ]; then [ -n "$(code_owner)" ] || { echo "work: $repo has no owner (write owner/name in ACCESS.md or set HUB_CODE_OWNER)" >&2; exit 2; }; slug="$(code_owner)/$name"; fi
     if [ ! -d "$dir" ]; then
       mkdir -p "$(dirname "$dir")"; gh repo clone "$slug" "$dir" >&2 || { echo "work: clone of $repo failed" >&2; exit 2; }
+    else   # story W2: a folder already there is recorded only when it is this repo's checkout
+      origin_is "$dir" "$slug" || { echo "work: $dir exists and is not $slug" >&2; exit 2; }
     fi
     # record the checkout path in this repo's row, ~/... under $HOME (story I1; BSD-safe: rewrite via a temp file)
     awk -F'|' -v OFS='|' -v r="$repo" -v d="$(tilde_path "$dir")" '/^## /{c=($0=="## Code")} /^\|/{n=$2; gsub(/^[ \t]+|[ \t]+$/,"",n); if((c || $3 ~ /\/|~/) && n==r){$3=" " d " "}} {print}' "$A" > "$A.tmp" && mv "$A.tmp" "$A"
