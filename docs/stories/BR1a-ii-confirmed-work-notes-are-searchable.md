@@ -79,3 +79,77 @@ The reviewer's adversarial pass found two material flaws; this is the one fix ro
 
 ## Out of scope
 - The Stop-hook prompt (BR1a-2), sharing notes with the team, and ranking from use (BR3).
+
+## BR1a-ii verification (reviewer, 2026-12-10)
+Run by the reviewer (ade-reviewer subagent; the build was a subagent's). Risk is high, so the gate added a thorough
+review and one adversarial pass, and the story had one fix round.
+
+**Gate 2, on c9da622.** `bash tests/run.sh`: exit 0, 68 ok. The adversarial pass found two material flaws, so the
+story was not Done:
+- Finding 1: the hub's path in another spelling let in another person's files, a pending note and a second copy.
+- Finding 2: a forged marker line.
+
+**Gate 3, on 59e5e32 (after the fix round), on T2 5ce1d09.** `bash tests/run.sh` ran from a clean worktree
+(`git status` empty) under a process-count watchdog, which did not fire. Real tail: `ok test_work.sh`,
+`ok e2e_adopt.sh`, `ok e2e_keys_link.sh`, `ok e2e_keys.sh`, `ok e2e_share.sh`, `exit 0`. Result: 68 ok, 0 FAIL, exit 0,
+2548 s (19:14:51 to 19:57:19 PST).
+- Python 3.9.6 and macOS `/bin/bash` 3.2.57 both pass `test_brain_work.sh`, `test_brain.sh`, `test_brain_eval.sh` and
+  `test_learn_work.sh`.
+- ACs 1 to 6 map to `br1_index_confirmed_only`, `br1_only_real_notes`, `br1_query_rebuild`, `br1_folder_scoped`,
+  `br1_eval` and `br1_contract_present`. The fix round adds six checks: `variant_brain_paths`, `variant_checkout`,
+  `variant_link`, `variant_hub_root`, `variant_below_hub` and `marker_lines`.
+  - With c9da622's `brain.py`, five of the six fail. `variant_below_hub` passes there because the old compare
+    casefolds; it fails once that casefold is removed.
+  - All six pass on 59e5e32.
+- Mutants: 28 of 38 are caught. The ten that survive are second layers: `noislink`, `nolinkedwork`, `no_spelling`,
+  `nocasefold_spelling`, `dedup_realpath`, `own_no_samedir`, `own_by_samedir_only`, `work_no_samedir`,
+  `work_no_casefold` and `eval_no_one_line`. Each was tried by hand: identity, dedup or `note_of` still blocks the input.
+  Two are real but untested guards:
+  - The `r[0] == USER` guard: when the person's own folder is a link to another person's and `BRAIN_PATHS` names that
+    person's folder, the mutant indexes their file and the real code does not.
+  - `one_line` in `eval`'s miss lines.
+
+**How the findings closed (reproduced on 59e5e32; each still reproduces on c9da622).**
+- Finding 1 (`a1`, `a1b`, A2b, A7):
+  - `BRAIN_PATHS` set to `hub/memory`, `HUB/memory`, `/Private/...`, `HUB/.../other-person` or `.../owner-one/work`
+    indexes only the confirmed note, once. No other person's row is indexed or found by search.
+  - A shell in `<parent>/HUB` with `HUB` unset leaks nothing.
+  - A committed relative link climbing back in through `../../HUB` leaks nothing.
+  - `ACCESS.md` checkouts at `HUB/...`, `Memory/Users/Other-Person`, `projects/../memory/users/...` or the person's own
+    `work/` leak nothing.
+- Finding 2 (`a4`): no text line starts with the marker (3 did on c9da622). Newline, CR and line separator are escaped
+  (`docs/a\n(work note...`). Paths shaped like the marker (CR, fullwidth, leading space, upper case) are not shown.
+  `--json` has no marker key on them.
+
+**Adversarial pass on the fix (none material).**
+- These are closed:
+  - the `/System/Volumes/Data` firmlink
+  - a symlinked parent (`<L>/up/HUB`)
+  - NFD and NFD plus case spellings of a `café` parent (as `BRAIN_PATHS`, as cwd with `HUB` set, and as a committed
+    link)
+  - the users folder swapped between walk and stat (it would need a double race by a deliberate actor)
+  - a 30 000-file hub: `sources()` takes 3.0 to 3.2 s on 59e5e32 against 4.3 to 4.6 s on c9da622
+- Transient stat failure (a shim makes `os.stat` of `<hub>/memory/users` fail once):
+  - At index time it fails open: another person's files are indexed when `BRAIN_PATHS` uses a variant spelling.
+  - The query-time filter still drops them from search and `--json`, unless that stat fails at query time too. The
+    next clean index removes them.
+  - A failed stat of the person's own folder drops their own notes (fail closed).
+
+**Residuals (not blocking; candidates for a follow-up story).**
+1. Marker lookalikes reach the text output: a Cyrillic `о` ("(wоrk note, ..."), the ornament parentheses `❨❩`, and
+   leading or inner U+2800, U+3164, U+115F or U+FFA0. Only hub-relative names at the hub root control the start of a
+   line, and writing there is the deliberate forging this story leaves out of scope. `--json` carries no marker key
+   for them, and a work note is guidance, never authority.
+   - Structural fix: a fixed prefix on non-note rows, or agents reading `--json`'s `marker`.
+2. The transient stat fail-open above.
+   - Fix: when a stat of `<hub>/memory/users` fails but the path exists, abort the index or treat every file under it
+     as another person's.
+3. A hardlink in `docs/` to a note:
+   - It is indexed under the `docs/` path, without the marker.
+   - Dedup by inode now picks the `docs/` copy over the hub's.
+   - Hardlinks are out of scope in the contract.
+4. A stale index row for a file deleted under a variant path: it passes the query-time filter until the next index.
+5. A person's folder on disk in another case than `hub_user` (`Owner-One`) drops their own notes, as before.
+6. The two untested guards above (`r[0] == USER`, `eval`'s `one_line`).
+
+Findings: none blocking. Done.
