@@ -294,8 +294,104 @@ hs3b_rules_reach_checkouts() {   # AC10
   return 0
 }
 
+# --- the adversarial pass on HS3b (F1 to F3): every object a read inflates is checked by its header first (type and
+# size), so a tag is never peeled and nothing big is inflated; session start is bounded in time.
+# unpacks <repo.git> <oid> <trace>: how often a GIT_TRACE_PACK_ACCESS trace shows <oid> inflated (a header read is no
+# pack access)
+unpacks() { local i p o; [ -f "$3" ] || { echo 0; return; }
+  for i in "$1"/objects/pack/pack-*.idx; do o="$(git show-index < "$i" | awk -v x="$2" '$2 == x {print $1}')"
+    [ -n "$o" ] || continue; p="${i##*/}"; grep -c -- "/${p%.idx}\.pack $o\$" "$3"; return; done; echo "not in a pack"; }
+# their_big <dir> <bytes> [tree]: their newest commit now one with a message of <bytes> (on their tree, or <tree>)
+their_big() { ( set -e; cd "$1/src"; t="${3:-}"; [ -n "$t" ] || t="$(git rev-parse 'HEAD^{tree}')"
+  c="$({ echo big; head -c "$2" /dev/zero | tr '\0' A; echo; } | git commit-tree "$t" -p HEAD)"
+  git push -qf "$1/srv.git" "$c:refs/heads/main" ) || fail "their big commit"; }
+# bigtrees (in their_commit): their folders projects/big1, a STATE.md after 10000 other entries (a tree over 256 KB),
+# and projects/fit, after 5000 (under it)
+bigtrees() { local e s; e="$(git hash-object -w --stdin </dev/null)"
+  for s in "big1 10000 BIGTREE-STATE-0d3" "fit 5000 FITTREE-STATE-5e2"; do set -- $s
+    git read-tree --prefix="projects/$1/" "$(python3 -I -c 'import sys, binascii
+n, e, s = int(sys.argv[1]), binascii.unhexlify(sys.argv[2]), binascii.unhexlify(sys.argv[3]); o = sys.stdout.buffer
+for i in range(n): o.write(b"100644 A%07d\0" % i + e)
+o.write(b"100644 STATE.md\0" + s)' "$2" "$e" "$(printf '## Live\n- %s\n' "$3" | git hash-object -w --stdin)" | git hash-object -t tree -w --stdin)"
+  done; }
+
+hs3b_tag_is_not_a_file() {   # F2: an entry of mode 100644 that holds a tag is not a file; the tag is never peeled
+  lhub; E="$(mktemp -d)"; their_src "$E" || fail "fixture"
+  their_commit "$E" 'tagged() { printf "object %s\ntype blob\ntag t\ntagger o <o@o> 1700000000 +0000\n\nx\n" "$1" | git hash-object -t tag -w --stdin; }
+    big=$({ printf "## Live\n- TAGGED-BIG-7c4\n"; head -c 307200 /dev/zero | tr "\0" x; echo; } | git hash-object -w --stdin)
+    small=$(printf "## Live\n- TAGGED-SMALL-2b9\n" | git hash-object -w --stdin)
+    bigj=$({ head -c 307200 /dev/zero | tr "\0" y; printf "\n## 23:00 UTC · hub\nTAGGED-JOURNAL-e51\n"; } | git hash-object -w --stdin)
+    git update-index --add --cacheinfo "100644,$(tagged "$big"),projects/tagged/STATE.md"
+    git update-index --add --cacheinfo "100644,$(tagged "$small"),projects/tagsmall/STATE.md"
+    git update-index --add --cacheinfo "100644,$(tagged "$bigj"),journal/2020-01-07.md"
+    for o in "$big" "$small" "$bigj"; do git update-index --add --cacheinfo "100644,$o,keep/$o"; done'
+  link ana "file://$E/srv.git" --owner Ana; R=.local/hubs/ana/repo.git
+  assert_eq "$(git --git-dir=$R cat-file -t "$(git --git-dir=$R rev-parse refs/linked/head:projects/tagged/STATE.md)")" tag "fixture: a tag"
+  GIT_NO_LAZY_FETCH=1 git --git-dir=$R cat-file blob refs/linked/head:projects/tagged/STATE.md | grep -q TAGGED-BIG-7c4 \
+    || fail "control: cat-file blob does not peel the tag to the big blob"
+  out="$(bin/context)"
+  echo "$out" | grep -qxF -- "- hubs/ana (Ana): 3 entries, as of $TODAY; bin/context hubs/ana to read" || fail "a tagged journal counted: [$out]"
+  out="$(bin/context hubs/ana)" || fail "read"
+  for w in TAGGED-BIG-7c4 TAGGED-SMALL-2b9 TAGGED-JOURNAL-e51; do echo "$out" | grep -qF "$w" && fail "[$w] was read through a tag"; done
+  for f in tagged tagsmall; do echo "$out" | grep -A1 -xF "  | ### projects/$f" | tail -1 | grep -qxF "  |   (no STATE.md read)" \
+    || fail "projects/$f: [$out]"; done
+  echo "$out" | grep -qF "  |   - app live line" && echo "$out" | grep -qF "  | journal entry one" || fail "the rest not read: [$out]"
+  return 0
+}
+
+hs3b_big_commit_is_skipped() {   # F1: a newest commit over 1 MB is skipped by its header, never inflated; one under it, once
+  lhub; E="$(mktemp -d)"; their_src "$E" || fail "fixture"; their_big "$E" 2097152
+  link ana "file://$E/srv.git" --owner Ana; R=.local/hubs/ana/repo.git; C="$(git --git-dir=$R rev-parse refs/linked/head)"
+  [ "$(git --git-dir=$R cat-file -s "$C")" -gt 1048576 ] || fail "fixture: the commit is not over 1 MB"
+  why="their newest commit is over 1 MB or not a commit"
+  out="$(GIT_TRACE_PACK_ACCESS="$HOME/pa1" bin/context)"
+  echo "$out" | grep -qxF -- "- hubs/ana (Ana): not read ($why), as of $TODAY" || fail "the pointer: [$out]"
+  out="$(GIT_TRACE_PACK_ACCESS="$HOME/pa2" bin/context hubs/ana 2>"$HOME/err")"; assert_eq "$?" 1 "the read: exit"
+  [ -z "$out" ] || fail "a skipped hub printed: [$out]"
+  grep -qxF "context: hubs/ana: not read ($why)" "$HOME/err" || fail "the read's reason: [$(cat "$HOME/err")]"
+  assert_eq "$(unpacks $R "$C" "$HOME/pa1")" 0 "a commit over 1 MB inflated at session start, times"
+  assert_eq "$(unpacks $R "$C" "$HOME/pa2")" 0 "a commit over 1 MB inflated by the read, times"
+  their_big "$E" 524288; bin/link --refresh </dev/null >/dev/null; C="$(git --git-dir=$R rev-parse refs/linked/head)"
+  out="$(GIT_TRACE_PACK_ACCESS="$HOME/pa3" bin/context)"
+  echo "$out" | grep -qxF -- "- hubs/ana (Ana): 3 entries, as of $TODAY; bin/context hubs/ana to read" || fail "under 1 MB: [$out]"
+  GIT_TRACE_PACK_ACCESS="$HOME/pa4" bin/context hubs/ana | grep -qF "  |   - app live line" || fail "under 1 MB: not read"
+  assert_eq "$(unpacks $R "$C" "$HOME/pa3")" 1 "a commit under 1 MB inflated at session start, times"
+  assert_eq "$(unpacks $R "$C" "$HOME/pa4")" 1 "a commit under 1 MB inflated by the read, times"
+  # their top folder over 256 KB: 9000 more entries at the root
+  t="$(cd "$E/src" && { git ls-tree HEAD; e="$(git hash-object -w --stdin </dev/null)"
+    for i in $(seq 1 9000); do printf '100644 blob %s\tA%07d\n' "$e" "$i"; done; } | git mktree)" || fail "fixture: the big top folder"
+  their_big "$E" 10 "$t"; bin/link --refresh </dev/null >/dev/null
+  why="their top folder is over 256 KB or not a folder"
+  bin/context | grep -qxF -- "- hubs/ana (Ana): not read ($why), as of $TODAY" || fail "a big top folder: [$(bin/context | grep hubs/)]"
+  bin/context hubs/ana 2>&1 >/dev/null | grep -qxF "context: hubs/ana: not read ($why)" || fail "a big top folder read"
+  return 0
+}
+
+hs3b_big_tree_is_not_read() {   # F3: a folder over 256 KB is not read; one under it is, its STATE.md found by name
+  lhub; E="$(mktemp -d)"; their_src "$E" || fail "fixture"; their_commit "$E" bigtrees
+  link ana "file://$E/srv.git"; R=.local/hubs/ana/repo.git
+  [ "$(git --git-dir=$R cat-file -s refs/linked/head:projects/big1)" -gt 262144 ] || fail "fixture: big1 is not over 256 KB"
+  out="$(bin/context hubs/ana)" || fail "read"
+  echo "$out" | grep -qF BIGTREE-STATE-0d3 && fail "a STATE.md in a folder over 256 KB was read"
+  echo "$out" | grep -A1 -xF "  | ### projects/big1" | tail -1 | grep -qxF "  |   (no STATE.md read)" || fail "projects/big1: [$out]"
+  echo "$out" | grep -qF "  |   - FITTREE-STATE-5e2" || fail "a folder under 256 KB was not read: [$out]"
+  return 0
+}
+
+hs3b_start_is_bounded_in_time() {   # session start waits at most AGENT_LINK_POINTER_SECS (5) for each linked hub
+  lhub; link ana "$URL" --owner Ana; FG="$HOME/slowgit"; mkdir -p "$FG"   # a git that is slow on a link's ls-tree
+  printf '#!/bin/sh\ncase "$*" in *.local/hubs/*ls-tree*) sleep 8 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$FG/git"
+  chmod +x "$FG/git"
+  SECONDS=0; out="$(PATH="$FG:$PATH" AGENT_LINK_POINTER_SECS=1 bin/context)"; s=$SECONDS
+  echo "$out" | grep -qxF -- "- hubs/ana (Ana): not read (reading it took over 1 s), as of $TODAY" || fail "the pointer: [$out]"
+  [ "$s" -le 5 ] || fail "session start took $s s with a bound of 1 s"
+  bin/context | grep -qxF -- "- hubs/ana (Ana): 3 entries, as of $TODAY; bin/context hubs/ana to read" || fail "the default bound"
+  return 0
+}
+
 for t in ${HS3B_TESTS:-hs3b_start_is_one_line_per_hub hs3b_read_is_quoted hs3b_read_is_capped hs3b_only_regular_files \
-    hs3b_not_a_folder hs3b_provider_rule hs3b_age_and_skip_shown hs3b_rules_reach_checkouts}; do
+    hs3b_not_a_folder hs3b_provider_rule hs3b_age_and_skip_shown hs3b_rules_reach_checkouts \
+    hs3b_tag_is_not_a_file hs3b_big_commit_is_skipped hs3b_big_tree_is_not_read hs3b_start_is_bounded_in_time}; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok
