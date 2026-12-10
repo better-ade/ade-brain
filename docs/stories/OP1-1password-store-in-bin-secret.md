@@ -46,6 +46,9 @@ has its own small `op` store; it does not delegate to ade-secrets (open question
   `hub_policy_vars` list it). No value moves; `bin/doctor` names the entries left in the old store; `bin/doctor` checks the
   1password store with `op vault list` under the deadline (a WARN when locked, never a value).
 - `templates/hub/ACCESS.md:25-27` keeps its `op` note and says `HUB_SECRET_STORE=1password` is the hub's own way.
+- **Fix round (review M1, M2):** `bin/ssh-guard` and `.ade/context/access.md` join the change, because OP1's item title
+  `ade.<service>.ssh.<name>` opened the gap: the guard skipped `ssh.` after a `.` and let `op://` reads pass, and
+  `bin/secret` read such an item in an agent session through a service ending in `.ssh` or a name in another case.
 
 ## Acceptance criteria (each named by its test, in `tests/test_secret_op.sh`; a stand-in `op` on PATH, never the real one)
 1. **store_accepted**: `1password` is a valid `HUB_SECRET_STORE`; the invalid-store message lists it; keychain, pass and

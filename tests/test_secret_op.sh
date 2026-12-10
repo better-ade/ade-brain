@@ -66,6 +66,9 @@ clean() { local w="$1" f; shift; for f in "$@"; do
   if [ "$f" = - ]; then f="$S/clean.in"; cat > "$f"; fi
   grep -qF -e "$VAL" -e "$VAL2" -e "$NOISE" -- "$f" && fail "$w: a sentinel in $f: $(cat "$f")"; done; rm -f "$S/clean.in"; return 0; }
 lib() { bash -c ". bin/lib.sh; $1"; }
+# sshref <rc> <what>: bin/secret refused a server password in an agent session (exit 1, says why, called no op, no value)
+sshref() { assert_eq "$1" 1 "$2: refused in an agent session"; assert_contains "$S/err" "server password" "$2: says why"
+  no_op_call "$2"; clean "$2" "$S/out" "$S/err"; }
 assert_eq "$(command -v op)" "$S/bin/op" "the stand-in is the only op on PATH"
 assert_eq "$(PATH="$NOOP" /bin/bash -c 'command -v op')" "" "no op on the test's PATH without the stand-in"
 
@@ -205,6 +208,14 @@ agent_session() {   # AC8
   CLAUDE_CODE_SESSION_ID=t bin/secret ssh.box > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "ssh.* is refused in an agent session"
   assert_contains "$S/err" "server password" "says why"; no_op_call "ssh.* in an agent session"; clean "ssh.*" "$S/out" "$S/err"
   rm -f "$O/items/Private/ade.hub.ssh.box"
+  # the same item by another spelling (fix round M1): a service ending in .ssh (from the environment, or from a hub.conf
+  # through HUB=) or the name in another case is still a server password; none reaches op
+  item Private ade.hub.ssh.prod "$VAL2"; mkdir -p "$S/hub2"
+  printf 'HUB_SECRET_STORE=1password\nHUB_OP_VAULT=Private\nHUB_KEYCHAIN_SERVICE=hub.ssh\n' > "$S/hub2/hub.conf"
+  reset_op; CLAUDE_CODE_SESSION_ID=t AGENT_KEYCHAIN_SERVICE=hub.ssh bin/secret prod > "$S/out" 2> "$S/err"; sshref $? "a service ending in .ssh"
+  reset_op; CLAUDE_CODE_SESSION_ID=t HUB="$S/hub2" bin/secret prod > "$S/out" 2> "$S/err"; sshref $? "HUB= with a service ending in .ssh"
+  for n in Ssh.prod SSH.prod; do reset_op; CLAUDE_CODE_SESSION_ID=t bin/secret "$n" > "$S/out" 2> "$S/err"; sshref $? "$n"; done
+  rm -f "$O/items/Private/ade.hub.ssh.prod" "$S/hub2/hub.conf"
   reset_op; printf 20 > "$O/sleep.read"; t0=$SECONDS; CLAUDE_CODE_SESSION_ID=t HUB_OP_TIMEOUT=1 bin/secret api-token > "$S/out" 2> "$S/err"; rc=$?
   assert_eq "$rc" 5 "the deadline holds in an agent session"; [ $((SECONDS - t0)) -le 10 ] || fail "stopped in time in an agent session"
   clean "agent session deadline" "$S/out" "$S/err"; reset_op

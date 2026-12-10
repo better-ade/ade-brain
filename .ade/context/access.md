@@ -75,8 +75,9 @@ the hub's secret store says how; neither ever passes through the agent.
 - Asks before: any raw `ssh scp sftp sshpass rsync slogin autossh mosh ssh-copy-id sshfs ssh-keyscan ssh-keygen`, in
   any letter case (quotes and backslashes removed, `$(…)` and backticks split, `env`/`command`/`bash -c`/paths
   included); `proxycommand`, `sshcommand`, `git_ssh`, `ssh_askpass`, `localcommand`, `askpass`,
-  `known_hosts`, `secret_get`, `ade/secrets` or `find-generic-password` anywhere; `ops/access` after normalising the
-  path (`ops//access`, `ops/./access`, `x/../`), and `access` with a `cd`; `ssh.<name>` anywhere except in exactly
+  `known_hosts`, `secret_get`, `ade/secrets`, `find-generic-password` or `op://` (a raw 1Password read, story OP1)
+  anywhere; `ops/access` after normalising the path (`ops//access`, `ops/./access`, `x/../`), and `access` with a `cd`;
+  `ssh.<name>` anywhere, after a `.` too (the 1Password item `ade.<service>.ssh.<name>`, so `op item get` asks), except in exactly
   `bin/secret --set|--has ssh.<name>` as the shell splits it (a comment, `env -i` or `env -u` in front, or any other
   command asks); a `bin/ssh` that is not this hub's (resolved against the input `cwd`; a relative one after `cd`); a
   `bin/ssh` that is not the first word of a simple command, or that follows a command other than `cd` or another

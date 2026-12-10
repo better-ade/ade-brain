@@ -53,8 +53,10 @@ The same hub runs on macOS and on Linux (Ubuntu, a VPS). Every macOS-only call i
   a failed `op` call 5 "1Password is locked or not signed in: unlock the app, approve the prompt, run again"; past the
   deadline 5 "1Password did not answer in N s"; vault not listed 1 "no vault named V"; after a failed `op read`, the
   item list decides: missing 1 "<name> not stored (add ade.<service>.<name> in 1Password)", listed 1 "could not read
-  <name> from 1Password (...)". `bin/secret <name>` still refuses `ssh.*` in an agent session; anything else is read
-  there, and the 1Password approval prompt on the person's screen is the check.
+  <name> from 1Password (...)". `bin/secret <name>` still refuses `ssh.*` (any letter case) in an agent session, and on
+  this store any name whose item title, lowercased, is `ade.*.ssh.*` (a service may end in `.ssh`), before any `op` call;
+  anything else is read there, and the 1Password approval prompt on the person's screen is the check. `bin/ssh-guard`
+  asks before any `op://` and any `ssh.<name>` after a `.` (`.ade/context/access.md`).
 - `bin/doctor`: `OK secrets 1Password, vault V (op vault list answered ...)`; `WARN` when `op` is missing, locked, not
   signed in, silent past the deadline or the vault is not listed; `MISSING` when `HUB_OP_VAULT` is unset or not plain.
 - `op` facts, confirmed 2026-12-10 against op 2.41.1 from its `--version` and `--help` only (no account call): `op read
