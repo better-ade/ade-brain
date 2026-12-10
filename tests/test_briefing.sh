@@ -18,4 +18,26 @@ L="$(mktemp -d)"; AGENT_LAUNCHAGENTS="$L" SCHEDULE_DRY=1 bin/schedule install >/
 assert_contains "$L/ai.agent-hub.hub.briefing.plist" "$HUB/bin/briefing" "plist runs this hub's briefing"
 plist_ok "$L/ai.agent-hub.hub.briefing.plist" || fail "plist is not valid"
 bin/schedule bogus >/dev/null 2>&1; assert_eq "$?" "2" "bad subcommand exits 2"
+# story HS3b, hs3b_briefing_leaves_linked_out: bin/briefing sets AGENT_NO_LINKED=1; with it set bin/context prints no
+# pointer line and bin/context hubs/ana refuses (the fake claude runs both, as the briefing's agent would)
+hs3b_briefing_leaves_linked_out() {
+  unset $(bash -c ". bin/lib.sh; agent_session_vars"); export AGENT_LINK_FILE_OK=1 HOME="$(mktemp -d)"   # --yes: a person's
+  local t; t="$(mktemp -d)"
+  ( set -e; git init -q "$t/src"; cd "$t/src"; git config user.name o; git config user.email o@o; mkdir -p projects/app
+    printf '## Live\n- their live line\n' > projects/app/STATE.md; git add -A; git commit -qm one
+    git init -q --bare "$t/srv.git"; git push -q "$t/srv.git" HEAD:refs/heads/main ) || fail "their hub"
+  bin/link ana "file://$t/srv.git" --yes </dev/null >/dev/null 2>&1 || fail "link"
+  bin/context | grep -q '^- hubs/ana ' || fail "control: no pointer line outside the briefing"
+  bin/context hubs/ana | grep -qF '  |   - their live line' || fail "control: hubs/ana not read outside the briefing"
+  printf '#!/bin/bash\necho "${AGENT_NO_LINKED:-unset}" > "%s/nl"; bin/context > "%s/ctx" 2>&1; bin/context hubs/ana > "%s/read" 2>&1; echo $? > "%s/rc"\necho "1) fine"\n' \
+    "$S" "$S" "$S" "$S" > "$S/linkclaude"; chmod +x "$S/linkclaude"
+  AGENT_CLAUDE="$S/linkclaude" bin/briefing || fail "briefing"
+  assert_eq "$(cat "$S/nl")" 1 "AGENT_NO_LINKED in the briefing's run"
+  grep -qE '^- hubs/|^## (Members|Hubs this one joined|Other links)$' "$S/ctx" && fail "pointer lines in the briefing: $(cat "$S/ctx")"
+  assert_eq "$(cat "$S/rc")" 1 "bin/context hubs/ana in the briefing: exit"
+  grep -q 'AGENT_NO_LINKED' "$S/read" || fail "the refusal: $(cat "$S/read")"
+  grep -q 'their live line' "$S/read" && fail "their text in the briefing"
+  return 0
+}
+( hs3b_briefing_leaves_linked_out ) || exit 1
 echo ok

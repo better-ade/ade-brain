@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/context [folder]: the main agent's summary of every folder, or one folder's state and journal.
+# bin/context [folder | hubs/<name>]: every folder's summary, one folder's state and journal, or a linked hub (quoted).
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
 entries() {  # [folder filter] -> journal entries, oldest first, from the newest 3 journal files
   local files; files=$(ls "$H"/journal/20*.md 2>/dev/null | tail -3)
@@ -27,6 +27,7 @@ rules() {  # the hub root CLAUDE.md's rule sections: a session in a checkout out
 # what this person taught the hub (story L1): their profile and the rules for this folder and role, in a fixed line budget
 learned() { local b; [ -x "$H/bin/learn" ] || return 0; b="$("$H/bin/learn" context "$@" 2>/dev/null)"; [ -z "$b" ] || printf '%s\n\n' "$b"; }
 if [ -n "${1:-}" ]; then
+  case "$1" in hubs/*) show_linked "${1#hubs/}"; exit $?;; esac   # story HS3b: a linked hub, quoted; no session entry
   [ "${2:-}" = "--rules" ] && { session_mark "$1" ready; rules; echo; ade_session_line; echo; learned "$1"; }   # ready: the session started (bin/sessions; bin/work's stuck-start report)
   echo "# Context: $1"; if [ -f "$H/$1/STATE.md" ]; then cat "$H/$1/STATE.md"; else echo "(no STATE.md)"; fi
   echo; echo "## Recent journal ($1)"; entries "$1" | fold_repeats | lastn 5
@@ -44,4 +45,5 @@ for f in $(folders); do
 done
 echo; echo "## Recent journal"; entries | fold_repeats | lastn 8 | cut -c1-200
 b="$(learned)"; [ -z "$b" ] || { echo; printf '%s\n' "$b"; }
+pointers   # story HS3b: one line per linked hub, none of its text, after the person's own lines; none with AGENT_NO_LINKED=1
 exit 0
