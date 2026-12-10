@@ -253,7 +253,7 @@ case "${1:-}" in
       else run sudo systemctl enable --now docker || echo "server: could not enable the docker service (sudo systemctl enable --now docker)" >&2; fi
     fi
     echo "== hub"
-    CD="${AGENT_CODE_DIR:-$HOME/Project}"
+    CD="$(code_dir)"
     if [ -d "$CD" ]; then echo "code folder: $CD"; else run mkdir -p "$CD" || exit 1; fi
     # the jobs: installed when any it installs is absent (bin/schedule status lists only those; bin/schedule install
     # refreshes them after a hub update); read-only, so the dry run checks it too. Read to its end, then matched: a

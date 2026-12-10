@@ -557,6 +557,55 @@ sync-lock race and N9 (review-mode listing) go to HS3a-2.
 10. `test_context.sh hs3b_rules_reach_checkouts`: `bin/context <folder> --rules` (what a code checkout loads) holds both
     new rules, and `bin/context hubs/ana --rules` writes no session entry (`bin/sessions` lists none for `hubs/ana`).
 
+### HS3b verification (reviewer, 2026-12-10)
+- The first gate was on f122e85. `bash tests/run.sh` was green, but the adversarial pass found 3 material flaws, so it
+  was not Done:
+  - F1: a commit bomb inflated at session start and on the read.
+  - F2: a tag counted as a file.
+  - F3: a huge folder tree was scanned in bash.
+- One fix round: 22e7f6c. It adds the tests `hs3b_tag_is_not_a_file`, `hs3b_big_commit_is_skipped`,
+  `hs3b_big_tree_is_not_read` and `hs3b_start_is_bounded_in_time`.
+- Re-gate: `bash tests/run.sh` on 22e7f6c, run by the reviewer in a clean detached worktree on macOS (`/bin/bash`
+  3.2). It ended rc=0 after 2549 s, with 66 ok and 0 FAIL. The last lines:
+  ```
+  ok    test_update.sh
+  ok    test_work.sh
+  ok    e2e_adopt.sh
+  ok    e2e_keys_link.sh
+  ok    e2e_keys.sh
+  ok    e2e_share.sh
+  ```
+- The reproductions, run on f122e85 and then on 22e7f6c:
+
+  | Flaw | Reproduction | f122e85 | 22e7f6c |
+  |---|---|---|---|
+  | F1 | 256 MB commit, 30 journal links: session start | 5.01 s, 32 git calls | 0.86 s, 2 git calls, "not read (their newest commit is over 1 MB or not a commit)" |
+  | F1 | the same: the read | 5.04 s, exit 0 | 0.12 s, exit 1 |
+  | F2 | 50 MB tagged blob | "200001 entries", the tagged text read, 6.06 s | "1 entry", none read, 0.49 s |
+  | F3 | tree of 20000 entries: the read | 25.30 s | 0.55 s |
+
+  F1, F2 and F3 are FIXED.
+- Each new test fails when its guard is reverted, so it catches the flaw:
+
+  | Guard reverted | Test | Failure |
+  |---|---|---|
+  | type check in `link_obj` | `hs3b_tag_is_not_a_file` | "[TAGGED-BIG-7c4] was read through a tag" |
+  | `rev-parse` with `^{commit}` | `hs3b_big_commit_is_skipped` | "a commit over 1 MB inflated at session start" |
+  | folder header check | `hs3b_big_tree_is_not_read` | "a STATE.md in a folder over 256 KB was read" |
+  | `run_timeout` | `hs3b_start_is_bounded_in_time` | the pointer was read in full |
+
+- The adversarial pass on 22e7f6c found no material flaw. These go to the owner as minor residuals:
+  - Delta bases (lib.sh:1345-1371). A server that ignores the filter can store small files as deltas of one big blob.
+    With a 256 MB base:
+    - HS3a's fetch inflated it once (index-pack, 0.82 s).
+    - Session start inflated it 3 times (2.08 s, under the 5 s bound).
+    - `bin/context hubs/<name>` inflated it 91 times (14.2 s).
+    - No file over its cap was read and no AC is broken. Peak memory is what the fetch already needs. The read has no
+      time bound.
+  - On macOS, the fallback timeout (lib.sh:105-113, used at 1446) leaves one stalled grandchild per link running after
+    session start returns. Over 40 runs with a stalled git at 4 points, every start took at most 2.16 s and printed the
+    "took over 1 s" line.
+
 ## HS3c: inviting and joining (tests/test_invite.sh, test_join.sh, test_doctor.sh; a fake `gh` and chat)
 1. `test_invite.sh hs3c_invite_org`:
    - `bin/invite Ana` asks first. A no or no answer makes no `gh` call.
