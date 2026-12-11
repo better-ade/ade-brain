@@ -24,3 +24,19 @@ Risk: **low** (tests only). Review: the reviewer's gate. Verification: `bash tes
 
 ## Not in this story
 - Changing bin/link's refresh lock.
+
+## T3 verification (reviewer, 2026-12-11)
+
+Tests checked:
+- Criterion 1, `hs3a2_lock` passes with assertions unchanged: the exits `0 0` and "ana fetched" / "bo fetched" equal 1 are the same `assert_eq` lines. The diff now holds the first refresh inside its first fetch (`$C/hold`) until the second has run, so the two always overlap. The builder showed that removing bin/link's refresh lock makes it fail (got [2] want [1]), so it still catches a missing lock.
+- Criterion 2, the rest of test_link.sh: `counting_git` waits only while `$C/hold` exists, and only `hs3a2_lock` creates it; test_link.sh ran ok in the full gate.
+
+Scope: `git show 2c1d53a` touches only tests/test_link.sh (counting_git, hs3a2_lock) and this story. bin/link and every other bin script are unchanged.
+
+Gate: ran on T3 merged with T2 (local, never pushed: 2c1d53a + origin/t2-tests-ignore-live-sessions, commit 01e2a4c in the gate worktree). T2 hides the owner's live `claude --remote-control demo` session from the tests; without it test_ade_open, test_engines, test_providers and test_work fail on any main-based branch on this machine.
+
+    $ bash tests/run.sh      (in ai-agent-hub-template-t3gate)
+    exit=0   67 ok, 0 FAIL   2760 s (45:59.90 total)
+    ok    test_work.sh ... ok    e2e_share.sh (last line: e2e_share.sh ok)
+
+Result: green. No material finding.
