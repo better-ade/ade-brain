@@ -56,6 +56,17 @@ keys_now() { if [ "${AGENT_PLATFORM_TEST:-}" = 1 ] && [[ "${AGENT_KEYS_NOW:-}" =
 age_dir() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/ade/age"; }
 # shown: text from a block (someone else's), printable characters only and short
 shown() { printf '%s' "$1" | LC_ALL=C tr -cd '[:print:]' | cut -c1-80; }
+# age_key_ok <s>: an age key share seals to (story KP1): X25519 (age1 and 58 bech32 characters) or post-quantum (age1pq1
+# and bech32 characters, 1959 in all: the length apart, as a regex count stops at 255). Any other age1<name>1… is a plugin
+# recipient, refused: age would run age-plugin-<name> from PATH. The bech32 letters are spelled out (a UTF-8 locale's
+# ranges can take é), so the length counts ASCII characters
+age_key_ok() { local b='[qpzry9x8gf2tvdw0s3jn54khce6mua7l]' x pq; x="^age1${b}{58}\$"; pq="^age1pq1${b}+\$"
+  [[ "$1" =~ $x ]] || { [[ "$1" =~ $pq ]] && [ "${#1}" -eq 1959 ]; }; }
+# age_pq_ok: this age seals to an age1pq1… key itself (1.3 and later); an older one reads it as a plugin recipient and would
+# run age-plugin-pq from PATH. Else says so and fails
+age_pq_ok() { local v; v="$(age --version 2>/dev/null < /dev/null)"
+  [[ "$v" =~ ^v?([0-9]{1,4})\.([0-9]{1,4}) ]] && (( 10#${BASH_REMATCH[1]} > 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} >= 3) )) && return 0
+  echo "keys: a post-quantum age1pq1… key needs age 1.3 or later (this age: $(shown "${v:-unknown}")); nothing sealed" >&2; return 1; }
 # gh_user_ok <name>: a GitHub user name (it goes into a URL and an allowed_signers principal)
 gh_user_ok() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] && [ "${#1}" -le 39 ]; }
 # github_keys <user>: the public keys GitHub publishes for <user>, https only, at most 1 MiB. In tests
@@ -97,7 +108,7 @@ s = json.load(sys.stdin)["record"]["secret"]; print(s.get("identifier") or s.get
   printf '%s/secret/%s\n' "$1" "$id"; }
 share() {
   local link=0 base="" url ttl
-  local to="" names="" all=0 days=7 kind n s i=0 list="" count=0 keys k ans armor now exp sigkey="" sigarg=0 unsigned=0 signer="" sfp="" p sig="" pk ok; local R=()
+  local to="" tos="" names="" all=0 days=7 kind n s i=0 list="" count=0 keys k ans armor now exp sigkey="" sigarg=0 unsigned=0 signer="" sfp="" p sig="" pk ok; local R=()
   while [ $# -gt 0 ]; do case "$1" in
       --all) all=1 ;;
       -i) [ -n "${2:-}" ] || bad; sigkey="$2"; sigarg=1; shift ;;
@@ -112,11 +123,14 @@ share() {
   # --link: the service is checked before anything else, so a bad HUB_ONETIME_URL sends nothing
   if [ "$link" = 1 ]; then base="$(onetime_base)" || exit 2; fi
   # the recipient: an age1… key or a GitHub user name; never a file or a path (a recipients file is never taken)
-  # an age1 key is an X25519 key only (bech32, 58 characters after age1): a plugin recipient (age1<name>1…) is refused
-  if [[ "$to" =~ ^age1[02-9ac-hj-np-z]{58}$ ]]; then kind=age
+  # an age1 key is X25519 or post-quantum (age_key_ok): a plugin recipient (age1<name>1…) is refused
+  if age_key_ok "$to"; then kind=age
   elif gh_user_ok "$to" && [ ! -e "$to" ]; then kind=github
   else echo "keys: the recipient is a GitHub user name or an age1… key (bin/keys receive --new), never a file or a path; nothing sealed" >&2; exit 2; fi
+  # the recipient as shown: a post-quantum key (1959 characters) is cut
+  tos="$(shown "$to")"; [ "${#to}" -le 80 ] || tos="${tos}…"
   need_age; keychain
+  if [ "$kind" = age ] && [ "${to#age1pq1}" != "$to" ]; then age_pq_ok || exit 1; fi
   # the signing key (story I5): -i (a private key, or a .pub whose key is in ssh-agent), else ~/.ssh/id_ed25519;
   # --unsigned: none (format v1)
   [ "$unsigned" = 0 ] || [ "$sigarg" = 0 ] || { echo "keys: -i signs; --unsigned does not: pass one of them" >&2; exit 2; }
@@ -153,7 +167,7 @@ share() {
   done
   set +f
   [ "$count" -gt 0 ] || { [ "$all" = 1 ] && { echo "keys: nothing stored to share" >&2; exit 1; }; echo "keys: name the keys to share (a tool or a secret name), or --all" >&2; exit 2; }
-  if [ "$kind" = age ]; then R=(-r "$to"); echo "keys: sealing to the age key $to" >&2
+  if [ "$kind" = age ]; then R=(-r "$to"); echo "keys: sealing to the age key $tos" >&2
   else
     keys="$(github_keys "$to")" || { echo "keys: could not read $to's public keys from GitHub; nothing sealed" >&2; exit 1; }
     keys="$(printf '%s\n' "$keys" | tr -d '\r' | grep -E '^(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]+=*( .*)?$')"
@@ -170,7 +184,7 @@ share() {
   fi
   [ -z "$sigkey" ] || echo "keys: signing as $signer with $sfp ($sigkey)" >&2
   [ "$link" = 0 ] || echo "keys: --link: the sealed block goes to ${base#https://} as a one-time link, expiring in $(( days < 7 ? days : 7 )) day(s)" >&2
-  printf 'keys: seal%s for %s, expiring in %s day(s)? [y/N] ' "$list" "$to" "$days" >&2
+  printf 'keys: seal%s for %s, expiring in %s day(s)? [y/N] ' "$list" "$tos" "$days" >&2
   read -r ans || ans=""; [ -t 0 ] || echo >&2   # an answer from a pipe echoes no newline
   case "$ans" in y|Y|yes|Yes|YES) ;; *) echo "keys: nothing sealed" >&2; exit 1 ;; esac
   now="$(keys_now)"; exp=$((now + days * 86400))
@@ -197,13 +211,13 @@ share() {
   if [ "$link" = 1 ]; then ttl=$(( (days < 7 ? days : 7) * 86400 ))
     if url="$(onetime_share "$base" "$armor" "$ttl")"; then printf '%s\n' "$url"
       [ "$days" -le 7 ] || echo "keys: the link stops at 7 days (the service's limit for an anonymous secret); the block inside is good until $(utc_iso "$exp")" >&2
-      echo "keys: sealed $count key(s) for $to, until $(utc_iso "$exp"), as a one-time link (it opens once). Send the link above any way; only $to can open what it holds, with bin/keys receive <link>." >&2
+      echo "keys: sealed $count key(s) for $tos, until $(utc_iso "$exp"), as a one-time link (it opens once). Send the link above any way; only $tos can open what it holds, with bin/keys receive <link>." >&2
       return 0; fi
     printf '%s\n' "$armor"
-    echo "keys: the one-time link failed; the block above is sealed for $to until $(utc_iso "$exp"): send it any way, and $to opens it with bin/keys receive." >&2
+    echo "keys: the one-time link failed; the block above is sealed for $tos until $(utc_iso "$exp"): send it any way, and $tos opens it with bin/keys receive." >&2
     exit 1; fi
   printf '%s\n' "$armor"
-  echo "keys: sealed $count key(s) for $to, until $(utc_iso "$exp"). Send the block above any way; only $to can open it, with bin/keys receive." >&2
+  echo "keys: sealed $count key(s) for $tos, until $(utc_iso "$exp"). Send the block above any way; only $tos can open it, with bin/keys receive." >&2
 }
 # ask: a yes from stdin when the block came from a file, else from the terminal; no answer keeps the old value
 ask() { local a=""
@@ -239,7 +253,7 @@ verify_block() {
 # to_is_me <to>: one of the receiver's identities (ids: -i <file> pairs) is <to>: an age1… key that age-keygen -y gives
 # for an identity, or a GitHub user who publishes the public key of an ssh identity; refuses when those keys cannot be read
 to_is_me() { local to="$1" i f pk pubs="" k
-  if [[ "$to" =~ ^age1[02-9ac-hj-np-z]{58}$ ]]; then
+  if age_key_ok "$to"; then
     for ((i = 1; i < ${#ids[@]}; i += 2)); do [ "$(age-keygen -y "${ids[$i]}" 2>/dev/null < /dev/null)" != "$to" ] || return 0; done; return 1; fi
   gh_user_ok "$to" || return 1
   pubs="$(github_keys "$to")" || refuse "could not read $to's public keys from GitHub to check the block is for you"
