@@ -8,7 +8,9 @@ Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`), `tests/e2e_keys.sh` (AC9;
 
 ## Commands
 - `bin/keys share <github-user | age1…> [<tool|secret name> …] [--all] [--days N] [-i <ssh key>] [--as <github-user>] [--unsigned]`
-  - Recipient: an X25519 `age1…` key (`^age1[02-9ac-hj-np-z]{58}$`; a plugin recipient `age1<name>1…` is refused) or a GitHub user name (`^[A-Za-z0-9][A-Za-z0-9-]*$`,
+  - Recipient: an `age1…` key (`age_key_ok`, story KP1: X25519, `age1` and 58 bech32 characters; or post-quantum, `age1pq1`
+    and bech32 characters, 1959 in all, sealed only when `age --version` is 1.3 or later, else exit 1; a plugin recipient
+    `age1<name>1…` is refused) or a GitHub user name (`^[A-Za-z0-9][A-Za-z0-9-]*$`,
     at most 39, not a file or folder in the current folder). Anything else (a path, `./k`, `projects/x/key.pub`) exits 2, nothing
     sealed. A recipients file is never taken.
   - GitHub keys (`github_keys`): `https://github.com/<user>.keys` (`curl --proto '=https,file' --proto-redir '=https'

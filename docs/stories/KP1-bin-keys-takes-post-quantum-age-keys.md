@@ -41,10 +41,15 @@ Each runs where `age-keygen -pq` works (age 1.3 and later). Elsewhere it prints 
    (`age-keygen` without `-pq` on 1.3, or `receive --new` where it makes one).
 4. **kp1_receive_new_any_age:** `receive --new`, then `share` to the key it printed, then `receive`, works whichever
    kind of key `age-keygen` makes (the existing ac3 flow). On CI macOS (age 1.4) this is the post-quantum path.
+5. **kp1_old_age_refused** (added in the build, 2026-12-11): with an age older than 1.3, `share` to an `age1pq1…` key
+   exits 1, nothing sealed, and age is never asked to seal. An older age reads `age1pq1…` as a plugin recipient named
+   `pq` and would run `age-plugin-pq` from PATH, so bin/keys refuses first.
 
 ## Not in this story
 - Pinning age to a version, or forcing `receive --new` to make an X25519 key.
 - age 1.4's warning on SSH (non post-quantum) recipients. Sharing to a GitHub user's SSH keys stays as it is; moving
   off it is a later question for the owner.
-- A sender whose age is older than 1.3 (Ubuntu's apt age is 1.1) cannot seal to an `age1pq1…` key. age's own error
-  stands, and nothing is sealed.
+- Sealing to an `age1pq1…` key with an age older than 1.3 (Ubuntu's apt age is 1.1): bin/keys refuses it (AC5); it does
+  not install or upgrade age.
+- The size of a `--link` secret: a block sealed to a post-quantum key is about 5 KB, not 0.5 KB. Whether the one-time
+  service takes that for an anonymous secret is not tested here (no real call).
