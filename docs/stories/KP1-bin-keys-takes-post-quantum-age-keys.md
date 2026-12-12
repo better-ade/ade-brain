@@ -53,3 +53,77 @@ Each runs where `age-keygen -pq` works (age 1.3 and later). Elsewhere it prints 
   not install or upgrade age.
 - The size of a `--link` secret: a block sealed to a post-quantum key is about 5 KB, not 0.5 KB. Whether the one-time
   service takes that for an anonymous secret is not tested here (no real call).
+
+## KP1 verification (reviewer, 2026-12-11)
+- First gate on 8099229: `bash tests/run.sh` exited 0, 67 ok, 0 FAIL, 2817 s. The thorough review and the adversarial
+  pass then found one material flaw, so it was not Done:
+  - F1 (material): no test covered a plugin recipient with an X25519 key's length (58 characters after `age1`). If the
+    X25519 regex in bin/keys:63 were loosened, age would run `age-plugin-foo` from PATH and every test would still pass.
+  - F2 (low): the KP1 skip passed on an age of 1.3 or later whose `age-keygen` made no post-quantum key.
+  - F4 (low): the contract did not list `kp1_*` or name `age_key_ok` on the receiver line.
+  - F3 (owner's call, not this story): share shows only the first 80 characters of a post-quantum key. That is the
+    ML-KEM part; the X25519 part and the checksum are at the end.
+- One fix round, 567ff42 (tests and contract only; bin/keys unchanged):
+  - F1: `ac3_receive_new` shares to `age1foo1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qahraas9`. It expects exit 2
+    and age never run. It sits in ac3, so it runs on Linux too.
+  - F2: `kp1()` fails when `age --version` is 1.3 or later, and skips otherwise.
+  - F4: the contract's Tests and Receiver lines.
+- Re-gate: `bash tests/run.sh` on c552c46 (567ff42 merged with T2 d266bdf), run by the reviewer in a clean detached
+  worktree on macOS (`/bin/bash` 3.2, age 1.3.2). It ended exit 0 after 2672 s, with 67 ok and 0 FAIL. The last lines:
+  ```
+  ok    test_work.sh
+  ok    e2e_adopt.sh
+  ok    e2e_keys_link.sh
+  ok    e2e_keys.sh
+  ok    e2e_share.sh
+  ```
+  The gate ran with T2 (tests ignore live sessions, PR not yet merged): on this machine the owner's live
+  `claude --remote-control demo` session fails 4 suites on any branch based on main. T2 changes no KP1 file.
+- CI on 567ff42 (PR #147): `ci / verify pass 38m22s` and `ci-linux / verify pass 29m16s`. The macOS runner image
+  (20261130) poured age 1.3.2 and Linux has apt age 1.2.1, so no run used a real age 1.4.0. The 1.4 default key is
+  covered only through `kp1_receive_new_any_age` with `-pq`. Check main's first macOS run after the merge for
+  `Bottle age (1.4.0)`.
+- Mutations, each a scratch copy of 567ff42 running the whole tests/test_keys_share.sh:
+
+  | Mutation of bin/keys | Result |
+  |---|---|
+  | none | ok, no skip |
+  | F1: `x="^age1${b}{58}\$"` to `[a-z0-9]{58}` (on 8099229: ok, the gap) | FAIL "a plugin recipient of an X25519 key's length is refused: got [1] want [2]" (bash 5 and 3.2) |
+  | no 1959 length check | FAIL `kp1_malformed_refused` |
+  | X25519 only | FAIL `kp1_pq_key_taken` |
+  | `to_is_me` with the old regex | FAIL "the post-quantum identity opens it" |
+  | no age version check; threshold 1.1 | FAIL `kp1_old_age_refused` |
+  | the whole key shown | FAIL "share showed the whole 1959-character key" |
+  | any alphanumeric; upper case allowed in the post-quantum class | FAIL (ac3 F1 test; `kp1_malformed_refused`) |
+
+- F2, with an `age-keygen` that refuses `-pq` and a stated `age --version`:
+  - v1.3.2 and v1.4.0: FAIL "age … is 1.3 or later, yet age-keygen made no post-quantum key".
+  - v1.2.0, 1.1.1 and `(devel)`: one skip line naming the version, then ok.
+- Adversarial pass on 8099229, using a scratch hub, real age 1.3.2 and plugin shims on PATH. No plugin ran, and these
+  were refused with exit 2 before age ran:
+  - a key one character short or one long;
+  - upper or mixed case;
+  - leading or trailing whitespace, or a newline inside the key;
+  - Cyrillic, full-width and zero-width look-alikes, and high bytes, under every locale and both bashes;
+  - `age1foo1…` at 62 and at 1959 characters, `age1pq11…` and `age1tagpq1…`.
+
+  Other cases:
+  - A bad checksum exited 1 when age refused it.
+  - An old-age shim (v1.1.1 or `(devel)`) exited 1 after only `--version`.
+  - A crafted `to:` line in a block signed by the attacker was refused as "not you", unless it was the receiver's own
+    key.
+  - 30 crafted `--version` strings parsed the same on bash 3.2 and 5.
+- Tests per AC:
+  - AC1: `kp1_pq_key_taken`.
+  - AC2: `kp1_malformed_refused`, plus the ac3 F1 test.
+  - AC3: `kp1_x25519_unchanged`.
+  - AC4: `kp1_receive_new_any_age`.
+  - AC5: `kp1_old_age_refused`.
+
+  Each fails under its mutation above. The diff touches bin/keys, tests/test_keys_share.sh,
+  .ade/context/keys-share.md and this story only, so it stays within the story.
+- Left to the owner, none material:
+  - F3, the 80-character cut.
+  - On a bad checksum, age's own error prints the whole key.
+  - `(devel)` builds of age, and Linux senders on apt age 1.1 or 1.2, cannot seal to a post-quantum key. They get exit 1
+    and a message that needs age 1.3.
