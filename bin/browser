@@ -20,7 +20,7 @@
 # Exit: 0 done, 1 failed or not ready, 2 usage, unknown folder, profile mode off.
 set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
-USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | status"
+USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | install | status"
 folder() { [[ "${1:-}" =~ ^(projects|ops)/[a-z0-9][a-z0-9-]*$ ]] && [ -f "$H/$1/ACCESS.md" ] || { echo "browser: no folder '${1:-}'" >&2; exit 2; }; }
 view_port() { local p="${HUB_BROWSER_VIEW_PORT:-6080}"; [[ "$p" =~ ^[0-9]{4,5}$ ]] || { echo "browser: HUB_BROWSER_VIEW_PORT must be a port number" >&2; exit 2; }; echo "$p"; }
 # out_dir <folder>: <hub>/<folder>/reports/browser. No step below the folder may be a link (checked before anything is
@@ -53,8 +53,9 @@ mcp_args() { local o p; o="$(out_dir "$1")" || exit 1; ARGS=(--browser chromium 
   else ARGS+=(--isolated); fi
   ARGS+=(--output-dir "$o"); }
 case "${1:-}" in
+  install) [ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }; browser_ensure && echo "browser: Chromium is installed" ;;
   run) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
-    hub_node_path; exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
+    browser_ensure || exit 1; hub_node_path; exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
   mcp) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
     python3 -c 'import json, sys; print(json.dumps({"args": sys.argv[1:]}))' "${ARGS[@]}" ;;
   login) [ $# -eq 3 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; U="$3"
@@ -63,6 +64,12 @@ case "${1:-}" in
     MIN="${HUB_BROWSER_VIEW_MINUTES:-10}"; [[ "$MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] && SECS="$(awk -v m="$MIN" 'BEGIN {printf "%d", m * 60}')" && [ "$SECS" -gt 0 ] ||
       { echo "browser: HUB_BROWSER_VIEW_MINUTES must be a number of minutes" >&2; exit 2; }
     C="$(browser_chromium)" || { echo "browser: Chromium is not installed (bin/server install)" >&2; exit 1; }
+    if [ "$(platform)" = macos ]; then   # a real window on this Mac: the owner signs in there and closes it
+      P="$(browser_profile_dir "$2")" || exit 1; in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }
+      "$C" --user-data-dir="$P" --disk-cache-dir="$P/cache" --no-first-run --no-default-browser-check --new-window "$U" >/dev/null 2>&1 & CP=$!
+      echo "browser: sign in in the Chromium window, then close it (it closes itself after $MIN minutes)"
+      for i in $(seq 1 "$SECS"); do kill -0 "$CP" 2>/dev/null || break; sleep 1; done
+      kill "$CP" 2>/dev/null; wait "$CP" 2>/dev/null; echo "browser: $2's profile is saved"; exit 0; fi
     for t in Xvfb x11vnc websockify; do command -v "$t" >/dev/null 2>&1 || { echo "browser: $t is not installed (bin/server install)" >&2; exit 1; }; done
     P="$(browser_profile_dir "$2")" || exit 1; WP="$(view_port)"
     in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }
@@ -108,6 +115,6 @@ open(sys.argv[1], "wb").write(struct.pack(">H", 0xFFFF) + f(b"") + f(b"") + f(b"
     in_use "$d" && { echo "browser: $2's profile is open in Chromium; close it (or stop the agent's browser) first" >&2; exit 1; }
     rm -rf "$d" && echo "browser: forgot $2's profile (and its cache)" ;;
   status) [ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }
-    if C="$(browser_chromium)"; then echo "ready  chromium $C"; else echo "missing  chromium (bin/server install)"; exit 1; fi ;;
+    if C="$(browser_chromium)"; then echo "ready  chromium $C"; else echo "missing  chromium (bin/browser install)"; exit 1; fi ;;
   *) echo "$USAGE" >&2; exit 2 ;;
 esac

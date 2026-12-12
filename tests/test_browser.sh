@@ -6,7 +6,7 @@
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state"
-export HOME="$S/home" AGENT_STATE="$S/state" S; unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES
+export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_PLATFORM=linux; unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES
 trap 'for p in $(cat "$S"/*.pid 2>/dev/null); do kill "$p" 2>/dev/null; done; rm -rf "$S" "$(dirname "$HUB")" "$CLAUDE_HOME" "$(dirname "$AGENT_SYNC_LOG")" "$(dirname "$AGENT_SYNC_LOCK")"' EXIT
 bin/new projects/acme >/dev/null; bin/new projects/beta >/dev/null; bin/new projects/ops-x >/dev/null; bin/new ops/x >/dev/null
 # each fake records its argv, env and pid, then stays up until killed; $S/<name>-dies makes it exit at once.
@@ -31,7 +31,7 @@ printf '%s\n' "\$@" > "\$S/websockify.argv"; echo \$\$ > "\$S/websockify.pid"; [
 for a; do case "\$a" in 127.0.0.1:*) port="\${a#127.0.0.1:}"; break ;; esac; done
 exec python3 -c '$LISTEN' "\$port"
 STUB
-printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "$S/npx.argv"; printf "%%s\\n" "$PATH" > "$S/npx.path"\n' > "$S/bin/npx"   # PATH: story V7
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "$S/npx.argv"; printf "%%s\\n" "$PATH" > "$S/npx.path"; printf "%%s\\n" "$*" >> "$S/npx.calls"\n' > "$S/bin/npx"   # PATH: story V7
 CH="$HOME/.cache/ms-playwright/chromium-1234/chrome-linux/chrome"
 # Chromium: holds SingletonLock (<host>-<pid>) in its profile while up, and writes its disk cache where it is told
 make_chromium() { mkdir -p "$(dirname "$CH")"; cat > "$CH" <<'STUB'
@@ -214,6 +214,34 @@ browser_run_node_first() {   # V7 AC6: on Linux, run execs npx with ~/.local/nod
   rm -rf "$HOME/.local/node"
 }
 
-ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
+browser_macos_and_autoinstall() {   # macOS finds Playwright's Chromium; run and install always make sure it is there
+  conf '# none'; rm -rf "$HOME/.cache" "$HOME/Library"; rm -f "$S/npx.calls"
+  local M="$HOME/Library/Caches/ms-playwright/chromium-1252/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+  AGENT_PLATFORM=macos bin/browser status > "$S/out" 2>&1; assert_eq "$?" 1 "macOS: no Chromium yet"
+  mkdir -p "$(dirname "$M")"; printf '#!/bin/bash\n' > "$M"; chmod +x "$M"
+  AGENT_PLATFORM=macos bin/browser status > "$S/out" 2>&1; assert_eq "$?" 0 "macOS: Chromium found in ~/Library/Caches"
+  grep -qx "ready  chromium $M" "$S/out" || fail "macOS status: $(cat "$S/out")"
+  AGENT_PLATFORM=macos bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  grep -q install-browser "$S/npx.calls" && fail "Chromium is there: no install: $(cat "$S/npx.calls")"
+  rm -rf "$HOME/Library" "$S/npx.calls"
+  AGENT_PLATFORM=macos bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  assert_eq "$(sed -n 1p "$S/npx.calls")" "-y @playwright/mcp@0.0.84 install-browser chromium" "run installs a missing Chromium first"
+  sed -n 2p "$S/npx.calls" | grep -q -- '--browser chromium' || fail "then starts the MCP: $(cat "$S/npx.calls")"
+  rm -f "$S/npx.calls"; AGENT_PLATFORM=macos bin/browser install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  assert_eq "$(cat "$S/npx.calls")" "-y @playwright/mcp@0.0.84 install-browser chromium" "bin/browser install"
+  bin/browser bogus 2> "$S/err"; assert_eq "$?" 2 "unknown command still usage"
+}
+browser_macos_login_window() {   # macOS: login opens a real Chromium window on the folder's profile; no Xvfb, VNC or view
+  make_chromium; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=1'; rm -rf "$HOME/Library"; rm -f "$S"/*.argv "$S"/*.pid "$S/close-browser" "$S/rc"
+  local M="$HOME/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+  mkdir -p "$(dirname "$M")"; cp "$CH" "$M"
+  { sleep 2; touch "$S/close-browser"; } & local w=$!
+  AGENT_PLATFORM=macos HUB_BROWSER_VIEW_MINUTES=1 bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "macOS login: $(cat "$S/err")"; wait "$w"
+  grep -qx -- "--user-data-dir=$P_ACME" "$S/chrome.argv" && grep -qx "https://tool.example/login" "$S/chrome.argv" || fail "Chromium on the folder's profile: $(cat "$S/chrome.argv")"
+  [ -e "$S/Xvfb.argv" ] || [ -e "$S/x11vnc.argv" ] || [ -e "$S/websockify.argv" ] && fail "no Xvfb, x11vnc or websockify on macOS"
+  grep -q "^DISPLAY=" "$S/chrome.env" && fail "no private display"
+  rm -f "$S/close-browser"; conf '# none'; AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login 2> "$S/err"; assert_eq "$?" 2 "profile mode off: still refused"
+}
+ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok
