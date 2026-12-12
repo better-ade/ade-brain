@@ -127,8 +127,9 @@ share() {
   if age_key_ok "$to"; then kind=age
   elif gh_user_ok "$to" && [ ! -e "$to" ]; then kind=github
   else echo "keys: the recipient is a GitHub user name or an age1… key (bin/keys receive --new), never a file or a path; nothing sealed" >&2; exit 2; fi
-  # the recipient as shown: a post-quantum key (1959 characters) is cut
-  tos="$(shown "$to")"; [ "${#to}" -le 80 ] || tos="${tos}…"
+  # the recipient as shown: up to 80 characters whole; longer (a post-quantum key, 1959) as its first 40, "…", its last 24,
+  # so the end, where the X25519 part and the checksum are, is seen too (story KP2)
+  tos="$(shown "$to")"; [ "${#to}" -le 80 ] || tos="$(shown "${to:0:40}")…$(shown "${to: -24}")"
   need_age; keychain
   if [ "$kind" = age ] && [ "${to#age1pq1}" != "$to" ]; then age_pq_ok || exit 1; fi
   # the signing key (story I5): -i (a private key, or a .pub whose key is in ssh-agent), else ~/.ssh/id_ed25519;
