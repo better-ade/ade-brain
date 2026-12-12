@@ -104,6 +104,9 @@ ac3_receive_new() {
   # an age1 key is X25519 or post-quantum (story KP1): a plugin recipient (age1<plugin>1…) is refused
   echo y | as "$HA" bin/keys share "age1yubikey1q$(printf 'q%.0s' $(seq 1 57))" deepseek > "$T/o3e" 2> "$T/e3e"; assert_eq "$?" 2 "a plugin age1 recipient is refused"
   assert_eq "$(cat "$T/o3e")" "" "nothing sealed for a plugin recipient"
+  # the same at an X25519 key's length (58 after age1), valid bech32: age would run age-plugin-foo from PATH (story KP1)
+  : > "$LOG"; echo y | as "$HA" bin/keys share age1foo1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qahraas9 deepseek > "$T/o3f" 2> "$T/e3f"
+  assert_eq "$?" 2 "a plugin recipient of an X25519 key's length is refused"; [ ! -s "$LOG" ] || fail "age ran for a plugin recipient: $(cat "$LOG")"
 }
 ac4_refusals() {
   as "$HD" bin/keys receive --new > "$T/o4a" 2> "$T/e4a"
@@ -373,7 +376,11 @@ kp1_receive_new_any_age() {
   assert_eq "$(as "$HN" bin/secret kimi-api-key)" "$V3" "the value arrived (receive --new, post-quantum)"
 }
 kp1() { HP="$(person)"; KPD="$HP/.config/ade/age"; ( umask 077; mkdir -p "$KPD" )
-  kp1_keygen "$KPD/key.txt" || { echo "skip: KP1 post-quantum tests: this age-keygen makes no post-quantum key ($(age --version 2>&1 | head -1); age 1.3 and later do)"; return 0; }
+  # a skip only where age is older than 1.3: an age of 1.3 or later whose age-keygen made no post-quantum key fails
+  if ! kp1_keygen "$KPD/key.txt"; then local v; v="$("$REAL_AGE" --version 2>/dev/null < /dev/null)"
+    [[ "$v" =~ ^v?([0-9]{1,4})\.([0-9]{1,4}) ]] && (( 10#${BASH_REMATCH[1]} > 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} >= 3) )) &&
+      fail "age $v is 1.3 or later, yet age-keygen made no post-quantum key"
+    echo "skip: KP1 post-quantum tests: this age-keygen makes no post-quantum key (${v:-unknown}; age 1.3 and later do)"; return 0; fi
   PQ="$("$REAL_KG" -y "$KPD/key.txt")"
   kp1_pq_key_taken; kp1_malformed_refused; kp1_old_age_refused; kp1_x25519_unchanged; kp1_receive_new_any_age; }
 ac6_hygiene() {

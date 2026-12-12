@@ -3,8 +3,8 @@
 `bin/keys share` seals keys from this hub's secret store (`bin/lib.sh` `secret_*`, `.ade/context/platform.md`) with
 `age` to one person; `bin/keys receive` opens the block into the recipient's own store. No server of ours; with
 `--link` (story I6) the sealed block travels as a one-time secret on a Onetime Secret instance (see "One-time link").
-Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`), `tests/e2e_keys.sh` (AC9; I5 AC7), `tests/test_keys_link.sh`
-(I6 AC1-5), `tests/e2e_keys_link.sh` (I6 AC6).
+Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`; KP1: `kp1_*`), `tests/e2e_keys.sh` (AC9; I5 AC7),
+`tests/test_keys_link.sh` (I6 AC1-5), `tests/e2e_keys_link.sh` (I6 AC6).
 
 ## Commands
 - `bin/keys share <github-user | age1…> [<tool|secret name> …] [--all] [--days N] [-i <ssh key>] [--as <github-user>] [--unsigned]`
@@ -51,9 +51,9 @@ Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`), `tests/e2e_keys.sh` (AC9;
     keys are written, to a private `mktemp -d` folder removed at once, and by a trap on exit, HUP, INT and TERM.
   - Bytes (any block): a NUL byte is refused; a v2 block holding an empty line is refused (share writes neither, and the
     line split would drop them), so the lines shown are the lines signed.
-  - Receiver (v2, after the signature): the signed `to:` must be you: an `age1…` key equal to `age-keygen -y` of one of
-    the identities, or a GitHub user whose `github_keys` include the public key of one of the ssh identities (its `.pub`,
-    else `ssh-keygen -y`; keys unreadable: refused). Otherwise refused (`sealed to <to>, not you (forwarded?)`) unless
+  - Receiver (v2, after the signature): the signed `to:` must be you: an `age1…` key (`age_key_ok`) equal to
+    `age-keygen -y` of one of the identities, or a GitHub user whose `github_keys` include the public key of one of the
+    ssh identities (its `.pub`, else `ssh-keygen -y`; keys unreadable: refused). Otherwise refused (`sealed to <to>, not you (forwarded?)`) unless
     `--any-to`, which shows `warning: sent to <to>, not you (--any-to)` in the summary.
   - `--from <github-user>`: refused unless the block is v2 and its signer is that user (case-insensitive), checked
     before the signature; an unsigned block is refused too.
