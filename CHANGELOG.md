@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.0
+
+A hub can read other hubs, and an update that needs a yes can get it from Telegram (HS3a, HS3b, U8). Also key sharing
+with the newest age, and sessions, briefings and checks that follow each folder's checkouts.
+
+- **Link another hub, read-only (HS3a, HS3a-2):** `bin/link` links a hub you can read, and `bin/sync --auto` keeps it
+  fresh within a time budget. A hub still has one writer (ADR 0011). `bin/doctor` names a link that could not be
+  refreshed, and why.
+- **Read a linked hub safely (HS3b):** `bin/context hubs/<name>` is the only way its text reaches an agent: quoted,
+  capped, and from the commit that was fetched. Session start shows one line per link; the briefing and the brain read
+  none.
+- **Say yes to an update from Telegram (U8):** a release that changes hooks, permission rules or folder settings asks
+  in the chat when it is locked to you. Your `1 <ref>` and Allow apply that release and that plan only, after the same
+  checks. A clash still needs a terminal.
+- **Keys from age 1.4 (KP1):** `bin/keys share` and `receive` take the post-quantum keys that `age-keygen` now makes by
+  default. Sealing to one needs age 1.3 or later.
+- **Folders that use another folder's repos:** `bin/work` starts in the folder with the owners' checkouts added.
+  `bin/briefing <folder>` gives a short briefing for one folder, `bin/doctor` reports missing checkouts, and
+  `HUB_CODE_DIR` in `hub.conf` says where new ones are cloned.
+
 ## 1.3.0
 
 The agents record what the work taught, a brainstorm ends in a picker, and a hub server's node comes from nodejs.org
