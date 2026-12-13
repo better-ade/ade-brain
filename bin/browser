@@ -63,13 +63,15 @@ case "${1:-}" in
     browser_profile_on "$2" || { echo "browser: profile mode is off for $2 (isolated, no logins); turn it on with $(browser_profile_var "$2")=1 in hub.conf" >&2; exit 2; }
     MIN="${HUB_BROWSER_VIEW_MINUTES:-10}"; [[ "$MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] && SECS="$(awk -v m="$MIN" 'BEGIN {printf "%d", m * 60}')" && [ "$SECS" -gt 0 ] ||
       { echo "browser: HUB_BROWSER_VIEW_MINUTES must be a number of minutes" >&2; exit 2; }
-    C="$(browser_chromium)" || { echo "browser: Chromium is not installed (bin/server install)" >&2; exit 1; }
+    BY="bin/server install"; [ "$(platform)" = macos ] && { BY="bin/browser install"; browser_ensure || exit 1; }
+    C="$(browser_chromium)" || { echo "browser: Chromium is not installed ($BY)" >&2; exit 1; }
     if [ "$(platform)" = macos ]; then   # a real window on this Mac: the owner signs in there and closes it
       P="$(browser_profile_dir "$2")" || exit 1; in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }
       "$C" --user-data-dir="$P" --disk-cache-dir="$P/cache" --no-first-run --no-default-browser-check --new-window "$U" >/dev/null 2>&1 & CP=$!
+      trap 'kill "$CP" 2>/dev/null' EXIT   # a stopped login never leaves its window holding the profile
       echo "browser: sign in in the Chromium window, then close it (it closes itself after $MIN minutes)"
       for i in $(seq 1 "$SECS"); do kill -0 "$CP" 2>/dev/null || break; sleep 1; done
-      kill "$CP" 2>/dev/null; wait "$CP" 2>/dev/null; echo "browser: $2's profile is saved"; exit 0; fi
+      kill "$CP" 2>/dev/null; wait "$CP" 2>/dev/null; trap - EXIT; echo "browser: $2's profile is saved"; exit 0; fi
     for t in Xvfb x11vnc websockify; do command -v "$t" >/dev/null 2>&1 || { echo "browser: $t is not installed (bin/server install)" >&2; exit 1; }; done
     P="$(browser_profile_dir "$2")" || exit 1; WP="$(view_port)"
     in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }

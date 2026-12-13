@@ -240,6 +240,18 @@ browser_macos_login_window() {   # macOS: login opens a real Chromium window on 
   grep -qx -- "--user-data-dir=$P_ACME" "$S/chrome.argv" && grep -qx "https://tool.example/login" "$S/chrome.argv" || fail "Chromium on the folder's profile: $(cat "$S/chrome.argv")"
   [ -e "$S/Xvfb.argv" ] || [ -e "$S/x11vnc.argv" ] || [ -e "$S/websockify.argv" ] && fail "no Xvfb, x11vnc or websockify on macOS"
   grep -q "^DISPLAY=" "$S/chrome.env" && fail "no private display"
+  # a killed login takes its Chromium with it, so the profile is free again
+  rm -f "$S/close-browser" "$S"/*.pid "$S/chrome.argv"
+  AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err" & local l=$! c="" i
+  for i in $(seq 1 40); do [ -s "$S/chrome.argv" ] && c="$(pgrep -P "$l" -f "user-data-dir=$P_ACME")" && [ -n "$c" ] && break; sleep 0.25; done
+  [ -n "$c" ] || fail "the login did not start Chromium: $(cat "$S/err")"
+  kill -TERM "$l"; wait "$l" 2>/dev/null; for i in $(seq 1 20); do kill -0 "$c" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$c" 2>/dev/null && { kill "$c"; fail "a killed login left Chromium open on the profile"; }
+  # no Chromium yet: login installs it first, and says so when that fails
+  rm -rf "$HOME/Library" "$S/npx.calls"
+  AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "macOS login: the install brought no Chromium"
+  assert_eq "$(cat "$S/npx.calls" 2>/dev/null)" "-y @playwright/mcp@0.0.84 install-browser chromium" "macOS login installs a missing Chromium"
+  grep -q "bin/server install" "$S/err" && fail "bin/server install is Ubuntu's advice, not a Mac's: $(cat "$S/err")"
   rm -f "$S/close-browser"; conf '# none'; AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login 2> "$S/err"; assert_eq "$?" 2 "profile mode off: still refused"
 }
 ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
