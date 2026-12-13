@@ -27,8 +27,9 @@ How a hub takes ade-brain's releases. Code: `bin/update`, `bin/update.py`; tests
   ignorable characters) or a symlink whose target leaves the hub is refused: exit 2, nothing written. The hub's own
   `bin/update.py check` checks the releases and the plan before the release's code runs and after it plans.
 - State (`$(state_dir)/update/`): `latest` (`<UTC date> <version>`, the notice's daily cache), `told.hook`,
-  `told.briefing` (the date told), `told.ask`, `told.wait` (the release told), `nightly` (the local date
-  `bin/sync --auto` last ran `--nightly`).
+  `told.briefing` (the date told), `told.ask`, `told.wait`, `told.no`, `told.red` (the release told), `nightly` (the
+  local date `bin/sync --auto` last ran `--nightly`), `ask` (`<ref> <release commit> <plan hash>`, story U8),
+  `ran-ask` (the answered ref `bin/sync --auto` last ran for).
 
 ## hub.conf
 `HUB_UPDATE=auto|ask|off` (default `auto`; any other value counts as `ask`). auto: the nightly run applies a release
@@ -49,8 +50,12 @@ hook. The release changing a hook (or value) the owner changed too is a conflict
 A clash, a red gate, any `settings` change (hooks, permission rules), a change to `templates/folder-settings.json`, a
 change to the persona agent's front matter (`permissionMode`, `hooks`, `tools`, `disallowedTools`, `model`,
 `mcpServers`; `update.py` writes the reason to `<out>/yes`), a change under `.githooks/`, a change to
-`templates/owned-paths`, a major release. A new `hub.conf` key alone needs none. `--nightly` tells once (journal +
-`bin/notify main`) and exits 3.
+`templates/owned-paths`, a major release. A new `hub.conf` key alone needs none. `--nightly` exits 3. With the chat locked
+to the owner and no clash it asks once per plan (`bin/chat ask`, story U8: the reasons, the settings lines, the file counts;
+at most 3400 characters). The owner's `1 <ref>` counts after their Allow on `bin/chat answer`. The next
+`bin/sync --auto` runs `--nightly` again, which applies that release commit and plan only, through the full gate.
+A no, or a red check after a yes, is told once. Otherwise (a clash, no chat locked to the owner, a longer question, or a
+`bin/chat ask` that fails) it tells once (journal + `bin/notify main`) to run `bin/update` in a terminal.
 
 ## Which update.py
 The plan shown and the apply both run the release's own `bin/update.py` (read from the release commit), so a release
@@ -91,7 +96,8 @@ worktree; `HUB=<hub> <release checkout>/bin/update` (U2) runs the new gate.
   tests/run.sh`. No journal line.
 - `bin/update --nightly`: unattended. Applies, pushes when the branch has an upstream (a push rejected because the
   remote moved on: the local commit is dropped and the remote's pulled; any other failed push: the commit stays, the
-  journal line says `not pushed yet (...)`), journals `template update: ade-brain A -> B applied ...` and notifies main.
+  journal line says `not pushed yet (...)`), journals `template update: ade-brain A -> B applied ...` (with `(your
+  yes on Telegram, <ref>)` when an ask was answered) and notifies main.
 - The sync lock: taken to fetch, plan and build the worktree; `--full` and `--nightly` let it go while the whole suite
   runs in the worktree and take it again to commit, fast-forward and push, after checking the branch has not moved
   (moved: exit 1, nothing changed). `bin/sync --auto` lets its own lock go around `bin/update --nightly`.

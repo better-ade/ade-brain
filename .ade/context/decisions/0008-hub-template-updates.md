@@ -42,8 +42,11 @@
      `bin/sync` as today.
   7. **Never without a yes** (even with `HUB_UPDATE=auto`): a conflict, a red gate, a change to hooks or permission
      rules (settings kind) or `.githooks/`, a change to `templates/owned-paths` itself, or a major release. These are
-     announced and wait for `bin/update` in a terminal. `in_agent_session` (bin/lib.sh) refuses `bin/update` in an
-     agent session; a scheduled job may run only `bin/update --nightly`, which applies only what this rule allows.
+     announced and wait for `bin/update` in a terminal, or, except a conflict or a red gate, for the owner's yes to the
+     update's `bin/chat ask` on a chat locked to the owner (story U8). That yes counts only after the owner's Allow on
+     `bin/chat answer`, and covers only the release commit and plan asked about; the next `bin/sync --auto` applies it
+     through the same gate. `in_agent_session` (bin/lib.sh) refuses `bin/update` in an agent session; a scheduled job may
+     run only `bin/update --nightly`, which applies only what this rule allows.
   8. **Hubs from before U1** have no `.ade/template.json`: the base is the release tag whose copied files match the
      hub's most (ties: the newer tag), recorded on the first update.
   9. **ade-cli** keeps `ade update` as it is (the hub's own upstream) and adds `ade hub update [--all]`, which runs

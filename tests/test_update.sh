@@ -421,16 +421,21 @@ d["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "\"$CLAUDE_
 PY
 hello "$FS"; release "$FS" 1.1.0
 FM="$(brain m)"; hello "$FM"; release "$FM" 2.0.0
+# (story U8: no chat paired in these hubs, so nothing reaches the bot token: a bin/secret stub records any call)
 for c in "$FC:clash" "$FR:red" "$FS:hooks or permission" "$FM:major"; do
   B="${c%%:*}"; why="${c#*:}"; Hx="$(hub "w$RANDOM")"; export AGENT_STATE="$TT/st-$RANDOM"
   [ "$why" = clash ] && { sed '1s/$/ (owner title)/' "$Hx/CLAUDE.md" > "$TT/c.tmp" && mv "$TT/c.tmp" "$Hx/CLAUDE.md"; owner_commit "$Hx"; }
+  printf '#!/bin/bash\necho "$*" >> "%s"\nexit 1\n' "$TT/secret.calls" > "$Hx/bin/secret"; owner_commit "$Hx" "a bin/secret stub"
   h0="$(git -C "$Hx" rev-parse HEAD)"
   out="$(AGENT_TEMPLATE_REPO="$B" "$Hx/bin/update" --nightly 2>&1 </dev/null)"; rc=$?
   assert_eq "$rc" 3 "upd_auto ($why): waits for a yes: $out"; clean_after "$Hx" "$h0" "upd_auto ($why)"
   grep -q "waits for your yes.*$why" "$Hx"/journal/*.md || fail "upd_auto ($why): owner not told: $(cat "$Hx"/journal/*.md | tail -3)"
   AGENT_TEMPLATE_REPO="$B" "$Hx/bin/update" --nightly >/dev/null 2>&1 </dev/null
   assert_eq "$(cat "$Hx"/journal/*.md | grep -c 'waits for your yes')" 1 "upd_auto ($why): told more than once"
+  grep -q "run bin/update in a terminal" "$Hx"/journal/*.md || fail "upd_auto ($why): not told to use a terminal"
+  [ -e "$AGENT_STATE/update/ask" ] && fail "upd_auto ($why): an ask was recorded with no chat paired"
 done
+[ -e "$TT/secret.calls" ] && fail "upd_ask_terminal_only: bin/secret was called with no chat paired: $(cat "$TT/secret.calls")"
 # ask only tells; off does nothing
 H6="$(hub h6)"; export AGENT_STATE="$TT/st-h6"; echo "HUB_UPDATE=ask" >> "$H6/hub.conf"; owner_commit "$H6"; h0="$(git -C "$H6" rev-parse HEAD)"
 AGENT_TEMPLATE_REPO="$FA" "$H6/bin/update" --nightly >/dev/null 2>&1 </dev/null; assert_eq "$?" 0 "upd_auto (ask)"
@@ -438,6 +443,188 @@ clean_after "$H6" "$h0" "upd_auto (ask)"; grep -q "1.1.0 is out.*HUB_UPDATE=ask"
 H7="$(hub h7)"; export AGENT_STATE="$TT/st-h7"; echo "HUB_UPDATE=off" >> "$H7/hub.conf"; owner_commit "$H7"; h0="$(git -C "$H7" rev-parse HEAD)"
 out="$(AGENT_TEMPLATE_REPO="$FA" "$H7/bin/update" --nightly 2>&1 </dev/null)"; assert_eq "$?:$out" "0:" "upd_auto (off)"
 clean_after "$H7" "$h0" "upd_auto (off)"
+
+# --- story U8: the owner's yes from Telegram. Each hub's chat is paired through its own access file (allowlist, one
+# owner: locked to the owner) and messages go to a fake channel (AGENT_CHAT_SEND) that records each payload, one per
+# line. The test answers an ask by writing chat/asks/<ref>.answer, the file bin/chat answer writes. No bot token, no
+# Keychain.
+FCH="$TT/fake-channel"; mkdir -p "$FCH"
+cat > "$FCH/send" <<'STUB'
+#!/bin/bash
+p="$(cat)"; [ -z "${FAKE_SEND_FAIL:-}" ] || exit 1
+printf '%s\n' "$p" >> "$FAKE_SENT"
+STUB
+chmod +x "$FCH/send"; export AGENT_CHAT_SEND="$FCH/send"
+# chat_on <name> [policy]: this hub's own state dir (exported), its chat paired with that policy (allowlist: locked to you)
+chat_on() { export AGENT_STATE="$TT/st-$1" FAKE_SENT="$TT/sent-$1"; : > "$FAKE_SENT"
+  local c="$AGENT_STATE/channels/telegram"; mkdir -p "$c" && chmod 700 "$AGENT_STATE" "$AGENT_STATE/channels" "$c"
+  printf '{"dmPolicy": "%s", "allowFrom": ["99887766"], "groups": {}}\n' "${2:-allowlist}" > "$c/access.json"; chmod 600 "$c/access.json"; }
+ask_ref() { cut -d' ' -f1 "$AGENT_STATE/update/ask" 2>/dev/null; }
+answer() { echo "$1 2026-12-06T08:00:00Z" > "$AGENT_STATE/chat/asks/$2.answer"; }
+sent() { grep -c . "$FAKE_SENT"; }
+told() { cat "$1"/journal/*.md 2>/dev/null | grep -cF -- "$2"; }
+nightly() { AGENT_TEMPLATE_REPO="$2" "$1/bin/update" --nightly 2>&1 </dev/null; }
+autosync() { PATH="$GL:$PATH" AGENT_TEMPLATE_REPO="$2" AGENT_SYNC_LOG="$3" "$1/bin/sync" --auto </dev/null; }
+runs() { grep -c "template update: bin/update --nightly exit" "$1" 2>/dev/null; }
+release_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$1/.ade/template.json"; }
+# hooks_brain <name> [hello test body]: a release 1.1.0 that adds a Stop hook and bin/hello with its test (2 files added)
+hooks_brain() { local b; b="$(brain "$1")" || return 1
+  python3 - "$b/.claude/settings.json" <<'PY' || return 1
+import json, sys; p = sys.argv[1]; d = json.load(open(p))
+d["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hello"}); open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+  hello "$b" "${2:-echo ok}"; release "$b" 1.1.0; echo "$b"; }
+
+# upd_ask_sent: the hooks release, nightly: exit 3, nothing changed, exactly one ask holding the reasons, the settings
+# line and the file counts; journaled; a second nightly run sends no second ask
+HA="$(hub ua)"; remote "$HA" rua; chat_on ua; h0="$(git -C "$HA" rev-parse HEAD)"
+out="$(nightly "$HA" "$FS")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_sent: $out"; clean_after "$HA" "$h0" "upd_ask_sent"
+assert_eq "$(sent)" 1 "upd_ask_sent: asks sent"
+for s in "ade-brain 1.1.0 needs your yes: a change to hooks or permission rules." ".claude/settings.json: + hooks.Stop" "/bin/hello;" \
+  "Files: 2 added" "reply 1 "; do grep -qF -- "$s" "$FAKE_SENT" || fail "upd_ask_sent: the ask lacks [$s]: $(cat "$FAKE_SENT")"; done
+RA="$(ask_ref)"; [[ "$RA" =~ ^[a-z]{5}$ ]] || fail "upd_ask_sent: no ask recorded: $(cat "$AGENT_STATE/update/ask" 2>&1)"
+assert_eq "$(cut -d' ' -f2 "$AGENT_STATE/update/ask")" "$(git -C "$FS" rev-parse 'v1.1.0^{commit}')" "upd_ask_sent: the release commit"
+grep -q "reply 1 $RA to approve" "$FAKE_SENT" || fail "upd_ask_sent: the ask names another ref than $RA: $(cat "$FAKE_SENT")"
+assert_eq "$(told "$HA" "asked on Telegram ($RA)")" 1 "upd_ask_sent: journal"
+assert_eq "$(told "$HA" "run bin/update in a terminal")" 0 "upd_ask_sent: told to use a terminal although asked"
+out="$(nightly "$HA" "$FS")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_sent (again): $out"; clean_after "$HA" "$h0" "upd_ask_sent (again)"
+assert_eq "$(sent)" 1 "upd_ask_sent: a second nightly run sent a second ask"; assert_eq "$(ask_ref)" "$RA" "upd_ask_sent: the ask changed"
+
+# upd_ask_yes: today's sync already ran (the ask still pending: nothing new); the owner says yes; the next sync the same
+# day applies it through the full gate, pushes and says so; the ask is gone; a further sync runs no update
+LA="$TT/sync-ua.log"; : > "$UPD_LOG"
+autosync "$HA" "$FS" "$LA" || fail "upd_ask_yes: the day's sync: $(tail -5 "$LA")"
+assert_eq "$(runs "$LA")" 1 "upd_ask_yes: the day's sync ran no update"; assert_eq "$(sent)" 1 "upd_ask_yes: the day's sync asked again"
+[ -e "$HA/bin/hello" ] && fail "upd_ask_yes: applied before the yes"
+answer approved "$RA"
+autosync "$HA" "$FS" "$LA" || fail "upd_ask_yes: sync: $(tail -5 "$LA")"
+[ -x "$HA/bin/hello" ] || fail "upd_ask_yes: not applied: $(tail -20 "$LA")"
+assert_eq "$(release_of "$HA")" 1.1.0 "upd_ask_yes: .ade/template.json"
+grep -qx "test_hello" "$UPD_LOG" || fail "upd_ask_yes: the full suite did not run"
+assert_eq "$(git -C "$HA" rev-parse HEAD)" "$(git --git-dir="$TT/rua.git" rev-parse main)" "upd_ask_yes: not pushed"
+grep -q "template update: ade-brain 1.0.0 -> 1.1.0 applied (your yes on Telegram, $RA)" "$HA"/journal/*.md ||
+  fail "upd_ask_yes: the journal does not say whose yes: $(grep 'template update' "$HA"/journal/*.md)"
+[ -e "$AGENT_STATE/update/ask" ] && fail "upd_ask_yes: the ask is still recorded"
+assert_eq "$(sent)" 1 "upd_ask_yes: a new ask was sent"
+n="$(runs "$LA")"; s0="$(git -C "$HA" rev-parse HEAD)"; autosync "$HA" "$FS" "$LA"
+assert_eq "$(runs "$LA")" "$n" "upd_ask_yes: a further sync ran an update"; assert_eq "$(git -C "$HA" rev-parse HEAD)" "$s0" "upd_ask_yes: a further sync changed something"
+
+# upd_ask_no: the owner says no: the sync's extra run changes nothing, "you said no" is told once, no new ask goes out
+HN0="$(hub un)"; remote "$HN0" run0; chat_on un; LN="$TT/sync-un.log"
+autosync "$HN0" "$FS" "$LN" || fail "upd_ask_no: the day's sync: $(tail -5 "$LN")"
+RN="$(ask_ref)"; [[ "$RN" =~ ^[a-z]{5}$ ]] && [ "$(sent)" = 1 ] || fail "upd_ask_no: not asked: $(tail -10 "$LN")"
+answer denied "$RN"; h0="$(git -C "$HN0" rev-parse HEAD)"
+autosync "$HN0" "$FS" "$LN" || fail "upd_ask_no: sync: $(tail -5 "$LN")"
+assert_eq "$(runs "$LN")" 2 "upd_ask_no: the answer did not run the update once more"
+[ -e "$HN0/bin/hello" ] && fail "upd_ask_no: applied after a no"; assert_eq "$(release_of "$HN0")" 1.0.0 "upd_ask_no: .ade/template.json"
+assert_eq "$(told "$HN0" "you said no on Telegram ($RN); nothing changed")" 1 "upd_ask_no: the no not told"
+h0="$(git -C "$HN0" rev-parse HEAD)"; out="$(nightly "$HN0" "$FS")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_no (again): $out"; clean_after "$HN0" "$h0" "upd_ask_no (again)"
+assert_eq "$(told "$HN0" "you said no on Telegram")" 1 "upd_ask_no: the no told more than once"
+assert_eq "$(sent)" 1 "upd_ask_no: a new ask went out after a no"; assert_eq "$(ask_ref)" "$RN" "upd_ask_no: the ask changed"
+autosync "$HN0" "$FS" "$LN"; assert_eq "$(runs "$LN")" 2 "upd_ask_no: an answered ask ran the update more than once"
+
+# upd_ask_gone: the ask is gone from bin/chat (asked says unknown): the next run asks again, once, and records the new ref
+rm -f "$AGENT_STATE/chat/asks/$RN" "$AGENT_STATE/chat/asks/$RN.answer"; h0="$(git -C "$HN0" rev-parse HEAD)"
+out="$(nightly "$HN0" "$FS")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_gone: $out"; clean_after "$HN0" "$h0" "upd_ask_gone"
+assert_eq "$(sent)" 2 "upd_ask_gone: asks sent"; RN2="$(ask_ref)"
+[[ "$RN2" =~ ^[a-z]{5}$ ]] && [ "$RN2" != "$RN" ] || fail "upd_ask_gone: no new ask recorded ($RN2)"
+grep -q "reply 1 $RN2 to approve" "$FAKE_SENT" || fail "upd_ask_gone: the new ask is not $RN2"
+# a second no, for the re-asked plan of the same release, is told too (once)
+answer denied "$RN2"; autosync "$HN0" "$FS" "$LN"
+assert_eq "$(runs "$LN")" 3 "upd_ask_gone: the second answer did not run the update once more"
+assert_eq "$(told "$HN0" "you said no on Telegram ($RN2); nothing changed")" 1 "upd_ask_gone: the second no not told"
+assert_eq "$(told "$HN0" "you said no on Telegram")" 2 "upd_ask_gone: the no lines"
+[ -e "$HN0/bin/hello" ] && fail "upd_ask_gone: applied after a no"
+
+# upd_ask_bound: a yes covers that release commit and plan only. The tag moves to a commit with one more change: nothing
+# is applied, and one new ask goes out for the new plan
+FB2="$(hooks_brain bound)" || fail "upd_ask_bound: fixture"
+HB2="$(hub ub)"; remote "$HB2" rub; chat_on ub; h0="$(git -C "$HB2" rev-parse HEAD)"
+out="$(nightly "$HB2" "$FB2")"; assert_eq "$?" 3 "upd_ask_bound: $out"; RB="$(ask_ref)"
+[[ "$RB" =~ ^[a-z]{5}$ ]] || fail "upd_ask_bound: not asked: $out"; answer approved "$RB"
+echo "# one more change" >> "$FB2/bin/lib.sh"; git -C "$FB2" add -A && git "${ID[@]}" -C "$FB2" commit -qm "one more" &&
+  git -C "$FB2" tag -f v1.1.0 >/dev/null || fail "upd_ask_bound: the tag move"
+out="$(nightly "$HB2" "$FB2")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_bound: a moved release: $out"; clean_after "$HB2" "$h0" "upd_ask_bound"
+[ -e "$HB2/bin/hello" ] && fail "upd_ask_bound: applied a yes given for another commit"
+assert_eq "$(sent)" 2 "upd_ask_bound: asks sent"; RB2="$(ask_ref)"
+[[ "$RB2" =~ ^[a-z]{5}$ ]] && [ "$RB2" != "$RB" ] || fail "upd_ask_bound: no new ask recorded ($RB2)"
+assert_eq "$(cut -d' ' -f2 "$AGENT_STATE/update/ask")" "$(git -C "$FB2" rev-parse 'v1.1.0^{commit}')" "upd_ask_bound: the new ask's commit"
+assert_eq "$(told "$HB2" "applied")" 0 "upd_ask_bound: told applied"
+
+# upd_ask_stale: only the old ref is approved after the re-ask: the day's sync runs once (the new ask still pending),
+# a further sync runs no update, and nothing is applied
+answer approved "$RB"; LB="$TT/sync-ub.log"
+autosync "$HB2" "$FB2" "$LB"; autosync "$HB2" "$FB2" "$LB"
+assert_eq "$(runs "$LB")" 1 "upd_ask_stale: the old ref's yes ran an update"
+[ -e "$HB2/bin/hello" ] && fail "upd_ask_stale: applied on the old ref's yes"
+assert_eq "$(release_of "$HB2")" 1.0.0 "upd_ask_stale: .ade/template.json"
+assert_eq "$(sent)" 2 "upd_ask_stale: asks sent"; assert_eq "$(ask_ref)" "$RB2" "upd_ask_stale: the ask changed"
+
+# upd_ask_plan_bound: a yes covers the plan asked about. The same release, but the owner adds their own bin/hello (a
+# clash): nothing applied, no new ask, told to use a terminal
+HP="$(hub up)"; remote "$HP" rup; chat_on up
+out="$(nightly "$HP" "$FS")"; assert_eq "$?" 3 "upd_ask_plan_bound: $out"; RP="$(ask_ref)"
+[[ "$RP" =~ ^[a-z]{5}$ ]] || fail "upd_ask_plan_bound: not asked: $out"; answer approved "$RP"
+printf '#!/bin/bash\necho "the owner'"'"'s own hello"\n' > "$HP/bin/hello"; chmod +x "$HP/bin/hello"; owner_commit "$HP" "my hello" && git -C "$HP" push -q --no-verify 2>/dev/null || fail "upd_ask_plan_bound: the owner's commit"
+h0="$(git -C "$HP" rev-parse HEAD)"; out="$(nightly "$HP" "$FS")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_plan_bound: $out"; clean_after "$HP" "$h0" "upd_ask_plan_bound"
+grep -q "owner's own hello" "$HP/bin/hello" || fail "upd_ask_plan_bound: the owner's bin/hello changed"
+assert_eq "$(release_of "$HP")" 1.0.0 "upd_ask_plan_bound: .ade/template.json"
+assert_eq "$(sent)" 1 "upd_ask_plan_bound: a new ask went out for a clash"
+assert_eq "$(told "$HP" "run bin/update in a terminal")" 1 "upd_ask_plan_bound: not told to use a terminal"
+assert_eq "$(told "$HP" "applied")" 0 "upd_ask_plan_bound: told applied"
+
+# upd_ask_red: the hooks release plus a failing test, answered yes: nothing changed, "met a red check" told once
+FRD="$(hooks_brain askred 'echo "hello is broken"; exit 1')" || fail "upd_ask_red: fixture"
+HR2="$(hub ur)"; remote "$HR2" rur; chat_on ur; h0="$(git -C "$HR2" rev-parse HEAD)"
+out="$(nightly "$HR2" "$FRD")"; assert_eq "$?" 3 "upd_ask_red: $out"; RR="$(ask_ref)"
+[[ "$RR" =~ ^[a-z]{5}$ ]] || fail "upd_ask_red: not asked: $out"; answer approved "$RR"
+LR="$TT/sync-ur.log"; autosync "$HR2" "$FRD" "$LR"; autosync "$HR2" "$FRD" "$LR"
+assert_eq "$(runs "$LR")" 1 "upd_ask_red: the answered ask did not run exactly once"
+grep -q "The checks are red, so nothing was changed" "$LR" || fail "upd_ask_red (sync): the gate did not run red: $(tail -20 "$LR")"
+[ -e "$HR2/bin/hello" ] && fail "upd_ask_red: applied"; assert_eq "$(release_of "$HR2")" 1.0.0 "upd_ask_red: .ade/template.json"
+h0="$(git -C "$HR2" rev-parse HEAD)"; out="$(nightly "$HR2" "$FRD")"; rc=$?
+assert_eq "$rc" 3 "upd_ask_red (again): $out"; clean_after "$HR2" "$h0" "upd_ask_red (again)"
+echo "$out" | grep -q "The checks are red, so nothing was changed" || fail "upd_ask_red (again): the gate did not run red: $out"
+assert_eq "$(told "$HR2" "your yes on Telegram met a red check (bash tests/run.sh); nothing changed")" 1 "upd_ask_red: the red check told"
+assert_eq "$(sent)" 1 "upd_ask_red: a new ask went out"
+
+# upd_ask_terminal_only: a clash, a chat paired but not locked, a fake channel that fails and a question over 3400
+# characters each record no ask and are told "run bin/update in a terminal", as before
+FBIG="$(brain big)"; python3 - "$FBIG/.claude/settings.json" <<'PY'
+import json, sys; p = sys.argv[1]; d = json.load(open(p))
+d["permissions"]["ask"] += ["Bash(*bin/new-thing-%03d-with-a-long-name-for-the-ask*)" % i for i in range(60)]
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+release "$FBIG" 1.1.0
+for c in "$FC:clash:allowlist" "$FS:not locked:pairing" "$FS:channel fails:allowlist" "$FBIG:too long:allowlist"; do
+  B="${c%%:*}"; why="${c#*:}"; pol="${why#*:}"; why="${why%%:*}"; n="t$RANDOM"
+  Hx="$(hub "$n")"; chat_on "$n" "$pol"
+  [ "$why" = clash ] && { sed '1s/$/ (owner title)/' "$Hx/CLAUDE.md" > "$TT/c.tmp" && mv "$TT/c.tmp" "$Hx/CLAUDE.md"; owner_commit "$Hx"; }
+  h0="$(git -C "$Hx" rev-parse HEAD)"; f=""; [ "$why" = "channel fails" ] && f=1
+  out="$(FAKE_SEND_FAIL="$f" nightly "$Hx" "$B")"; rc=$?
+  assert_eq "$rc" 3 "upd_ask_terminal_only ($why): $out"; clean_after "$Hx" "$h0" "upd_ask_terminal_only ($why)"
+  [ -e "$AGENT_STATE/update/ask" ] && fail "upd_ask_terminal_only ($why): an ask was recorded"
+  assert_eq "$(sent)" 0 "upd_ask_terminal_only ($why): something was sent"
+  assert_eq "$(told "$Hx" "run bin/update in a terminal")" 1 "upd_ask_terminal_only ($why): not told to use a terminal"
+  assert_eq "$(told "$Hx" "asked on Telegram")" 0 "upd_ask_terminal_only ($why): journaled as asked"
+done
+
+# upd_ask_agent: with a yes recorded, bin/update and bin/update --nightly are still refused in an agent session
+HG2="$(hub ug)"; remote "$HG2" rug; chat_on ug; h0="$(git -C "$HG2" rev-parse HEAD)"
+out="$(nightly "$HG2" "$FS")"; RG="$(ask_ref)"; [[ "$RG" =~ ^[a-z]{5}$ ]] || fail "upd_ask_agent: not asked: $out"
+answer approved "$RG"
+for m in "" --nightly; do out="$(CLAUDECODE=1 AGENT_TEMPLATE_REPO="$FS" "$HG2/bin/update" $m 2>&1 </dev/null)"; rc=$?
+  assert_eq "$rc" 2 "upd_ask_agent ($m): $out"; echo "$out" | grep -q "agent session" || fail "upd_ask_agent ($m): $out"
+  clean_after "$HG2" "$h0" "upd_ask_agent ($m)"; done
+[ -e "$HG2/bin/hello" ] && fail "upd_ask_agent: applied in an agent session"
+unset AGENT_CHAT_SEND FAKE_SENT
+# upd_ask_suites: this file and tests/test_sync.sh pass (tests/run.sh)
 # --- the fix round's regressions (an adversarial pass on the first build)
 # upd_settings_owner_removals (nightly): a release that does not touch settings.json leaves the owner's exactly as it is;
 # what the owner removed stays removed and the update needs no yes
