@@ -495,6 +495,9 @@ Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, s
 - **Production change skeletons** in `templates/scripts/`: `staged-change.sh` (check | go | undo, preconditions, a
   backup before any write, auto-undo when the health check fails) and `prodtest.sh` (a read-only PASS/FAIL/WARN test).
   The patterns behind them: `docs/shipping-changes-safely.md`.
+- **Sync health monitor:** `templates/scripts/sync-health.sh` (copy into a folder's `monitors.d/`) alerts when the last 2+
+  `bin/sync --auto` runs failed (count, first failure time, and the file and rule gitleaks blocked, never the value) or when
+  no run has succeeded for over 2 h. Quiet when healthy.
 - **BMAD v6** skills in `.claude/skills/` for PRDs, specs, stories, builds and reviews, under the ADE rules (`.ade/rules.md`).
   Token defaults (`_bmad/custom/`, synced from ade-method by `bin/method sync`): code is built on the owner's builder
   model (default Opus 5.5); review scales with risk (low none, medium the quick review, high the thorough review on the

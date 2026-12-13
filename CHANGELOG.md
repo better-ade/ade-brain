@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Sync health monitor:** `templates/scripts/sync-health.sh` alerts on 2+ failed auto-sync runs or no good run for 2 h; `bin/sync --auto` now logs `blocked by gitleaks: <file>:<line> rule <id>` (redacted) when a commit is refused.
+
 ## 1.3.0
 
 The agents record what the work taught, a brainstorm ends in a picker, and a hub server's node comes from nodejs.org

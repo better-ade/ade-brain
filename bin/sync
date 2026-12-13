@@ -84,6 +84,12 @@ fi
 if [ "${#FILES[@]}" -gt 0 ]; then
   # --only: commit just the hub files; other staged entries stay staged. The pre-commit hook (repos/, size, gitleaks) runs.
   if ! git commit -qm "sync $(utc_today) $(utc_now)" -- "${FILES[@]}"; then
+    if [ "$MODE" = "--auto" ] && command -v gitleaks >/dev/null && command -v jq >/dev/null; then
+      # name the blocking file and rule (never the value: --redact, and only File/Line/RuleID are read) so a monitor can show it
+      GLR="$(mktemp 2>/dev/null)" && { gitleaks protect --staged --no-banner --no-color --log-level error --redact -f json -r "$GLR" >/dev/null 2>&1
+        hit="$(jq -r '[.[]? | "\(.File):\(.StartLine) rule \(.RuleID)"] | unique | .[0:5] | join(", ")' "$GLR" 2>/dev/null)"
+        [ -n "$hit" ] && log "blocked by gitleaks: $hit"; rm -f "$GLR"; }
+    fi
     [ "$MODE" = "--auto" ] && { git reset -q -- "${FILES[@]}" 2>/dev/null; log "failed: commit refused (pre-commit hook, or the index was busy), ${#FILES[@]} file(s) left uncommitted"; }
     exit 1
   fi
