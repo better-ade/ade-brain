@@ -1,6 +1,7 @@
 # V5: `bin/browser` says "server only", and `status` does not call a Mac "missing"
 
-Status: **Draft** (owner approved the idea, 2026-11-30). Risk: **low** (wording and one exit code in a status line).
+Status: **Dropped 2026-12-13** (owner: "Ok"). PR #150 makes `bin/browser` work on a Mac, so "server only" would be wrong.
+Before that: Draft (owner approved the idea, 2026-11-30). Risk: **low** (wording and one exit code in a status line).
 Verification: `bash tests/run.sh` (docs/architecture.md). Paths may move under `hub/` after H1/H2.
 
 ## Today
