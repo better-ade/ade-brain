@@ -56,6 +56,7 @@
     "deny": [
       "Read(~/.config/ade/browser/**)",
       "Edit(~/.config/ade/browser/**)",
+      "Edit(~/.agent-hub/**/chat/asks/**)",
       "Read(//**/.local/hubs/**)",
       "Edit(//**/.local/hubs/**)",
       "Write(//**/.local/hubs/**)"

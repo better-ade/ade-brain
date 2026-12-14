@@ -169,8 +169,12 @@
   which the plugin shows the paired owner as Allow / Deny. `asked`, `agents`, `status`, `forward` do not.
 - **An answer is guarded in every session** (story CH4): the hub root's settings and every focus folder's
   (`templates/folder-settings.json`) hold `Bash(*/chat *answer*)`, `Bash(*ade chat*answer*)`, `Bash(*chat/asks*)`,
-  `Edit(~/.agent-hub/**/chat/asks/**)` and `Write(~/.agent-hub/**/chat/asks/**)`. They cover `bin/chat answer` however
-  it is spaced or quoted, and the answer file. `--sender` is the caller's word, so it guards nothing by itself.
+  `Edit(~/.agent-hub/**/chat/asks/**)` and `Write(~/.agent-hub/**/chat/asks/**)` in `permissions.ask`. They cover
+  `bin/chat answer` by its path, however it is spaced or quoted, and a command or tool that names the asks folder.
+  `--sender` is the caller's word, so it guards nothing by itself.
+  - A redirect into an answer file (`echo approved > .../asks/x.answer`) matches no ask rule: Claude Code does not
+    match one against a redirect's target. Both files also deny `Edit(~/.agent-hub/**/chat/asks/**)`, which blocks it.
+    So an agent's Edit and Write tools are refused there too, not asked about; `bin/chat answer` still asks.
   - A folder made before this: `bin/doctor` names the missing rules, `bin/new --settings <folder>` adds them.
   - They match a command's text, so any `bin/chat` command with "answer" after the verb asks too (`bin/chat say "the
     answer is ..."`). A command built from variables, or a script that writes the file, is not caught: an agent runs as

@@ -914,18 +914,21 @@ status_never_shows_token() { local s out part
 
 # story CH4: recording a yes asks first in every session, the hub root's and a focus folder's, however it is written; so
 # does writing the answer file. Each sample is tried against the five CH4 rules alone, so no older rule makes it pass.
+# A redirect (echo approved > .../asks/x.answer) is not a sample: Claude Code does not match a Bash(...) rule against a
+# redirect's target, so only the deny rule stops it. This checks the rule is there; the story records the live check.
 answer_guarded() {
   local f r; for f in .claude/settings.json templates/folder-settings.json; do
     python3 -I - "$f" <<'PY' || fail "$f: permissions.ask does not guard a chat answer"
 import fnmatch, json, sys
 rules = ["Bash(*/chat *answer*)", "Bash(*ade chat*answer*)", "Bash(*chat/asks*)",
          "Edit(~/.agent-hub/**/chat/asks/**)", "Write(~/.agent-hub/**/chat/asks/**)"]
-with open(sys.argv[1]) as fh: ask = json.load(fh)["permissions"]["ask"]
-for r in rules: assert ask.count(r) == 1, (r, ask.count(r))
+with open(sys.argv[1]) as fh: perms = json.load(fh)["permissions"]
+for r in rules: assert perms["ask"].count(r) == 1, (r, perms["ask"].count(r))
+assert perms["deny"].count("Edit(~/.agent-hub/**/chat/asks/**)") == 1, "the deny rule that stops a redirect"
 hit = lambda c: any(fnmatch.fnmatchcase(c, r[5:-1]) for r in rules if r.startswith("Bash("))
 for c in ["bin/chat answer --sender 1 <<'EOF'\n1 abcde\nEOF", "cd bin && ./chat answer --sender 1", "../../bin/chat  answer --sender 1",
           "/x/hub/bin/chat 'answer' --sender 1", "ade chat answer --sender 1", "ade chat  answer --sender 1",
-          "echo approved > ~/.agent-hub/h/chat/asks/abcde.answer", "cd ~/.agent-hub/h/chat/asks && cp /tmp/y abcde.answer"]:
+          "echo approved | tee ~/.agent-hub/h/chat/asks/abcde.answer", "cd ~/.agent-hub/h/chat/asks && cp /tmp/y abcde.answer"]:
     assert hit(c), c
 for c in ["bin/chat asked abcde", "bin/chat status", "bin/chat forward", "bin/chat agents", "bin/chat say hello", "git status"]:
     assert not hit(c), c
@@ -944,11 +947,26 @@ PY
     grep -qF -- "$r" <<<"$o" || fail "answer_guarded: doctor does not name $r for an old folder [$o]"; done
   inD bin/new --settings projects/ch4 >/dev/null || fail "answer_guarded: bin/new --settings"
   o="$(warned)"; ! grep -q 'chat' <<<"$o" || fail "answer_guarded: doctor still warns after --settings [$o]"
+  # the five ask rules without the deny rule: one ask rule has the same text, so doctor must read the deny list itself
+  python3 -I - "$d/$S" <<'PY' || fail "answer_guarded: the fixture without the deny rule"
+import json, sys
+with open(sys.argv[1]) as fh: s = json.load(fh)
+s["permissions"]["deny"].remove("Edit(~/.agent-hub/**/chat/asks/**)")
+with open(sys.argv[1], "w") as fh: json.dump(s, fh, indent=2)
+PY
+  o="$(warned)"; grep -qF 'no deny Edit(~/.agent-hub/**/chat/asks/**) from the template' <<<"$o" || fail "answer_guarded: doctor does not name the missing deny rule [$o]"
+  ! grep -qF 'no ask' <<<"$o" || fail "answer_guarded: doctor names an ask rule the folder has [$o]"
+  inD bin/new --settings projects/ch4 >/dev/null || fail "answer_guarded: bin/new --settings for the deny rule"
+  o="$(warned)"; ! grep -q 'chat' <<<"$o" || fail "answer_guarded: doctor still warns about the deny rule [$o]"
   rm -rf "${d%/hub}"
 }
 answer_rules_documented() {
-  local r; for r in 'Bash(*/chat *answer*)' 'Bash(*ade chat*answer*)' 'Bash(*chat/asks*)' 'built from variables'; do
-    grep -qF -- "$r" .ade/context/chat.md || fail "chat.md does not say: $r"; done
+  local r t; t="$(awk '/^- \*\*An answer is guarded in every session/{p=1;print;next} p&&/^(- |#)/{exit} p' .ade/context/chat.md | tr -s ' \n' ' ')"
+  [ -n "$t" ] || fail "chat.md: no paragraph on how an answer is guarded"
+  for r in 'Bash(*/chat *answer*)' 'Bash(*ade chat*answer*)' 'Bash(*chat/asks*)' 'Write(~/.agent-hub/**/chat/asks/**)' \
+    'deny `Edit(~/.agent-hub/**/chat/asks/**)`' 'redirect' 'A folder made before this' 'bin/new --settings <folder>' \
+    'built from variables' 'script that writes the file'; do
+    grep -qF -- "$r" <<<"$t" || fail "chat.md does not say: $r"; done
 }
 CHECKS="start_launches_channel_session token_short_lived_file missing_token_refuses skip_permissions_refused \
   single_instance stop_and_status start_lock_and_access mode_follows_lock no_terminal_session_ends same_folder_name schedule_installs_chat_job claude_md_forwarded_content_rule channels_from_conf state_per_orchestrator \
