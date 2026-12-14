@@ -38,6 +38,9 @@ printf '%s skipped: git is busy\n' "$(ago 10)" > "$L"; run; assert_contains "$T/
 # consecutive-failure alert wins over stale (one ALERT)
 printf '%s synced: x\n%s failed: %s\n%s failed: %s\n' "$(ago 300)" "$(ago 200)" "$F" "$(ago 100)" "$F" > "$L"; run
 [ "$(grep -c '^ALERT' "$T/out")" = 1 ] && assert_contains "$T/out" "failed 2 runs in a row" "specific alert wins" || fail "double alert"
+# a push after a rebase is a good run too
+printf '%s failed: %s\n%s synced after rebase: abc x\n%s failed: %s\n' "$(ago 90)" "$F" "$(ago 60)" "$(ago 30)" "$F" > "$L"; run
+grep -q '^ALERT' "$T/out" && fail "alert after a run synced by a rebase: $(cat "$T/out")"; assert_contains "$T/out" "sync ok (1 failed" "synced after rebase counts as good"
 # missing log: no alert
 rm -f "$L"; run; grep -q '^ALERT' "$T/out" && fail "alert with no log"; assert_contains "$T/out" "sync log not found" "missing log"
 # bin/sync --auto: a gitleaks-blocked commit logs file + rule, never the value
@@ -51,4 +54,10 @@ if command -v gitleaks >/dev/null && command -v jq >/dev/null; then
   assert_contains "$AGENT_SYNC_LOG" "failed: commit refused" "failure still logged"
   rm memory/leak.txt; echo ok >> memory/MEMORY.md; bin/sync --auto; grep -q "blocked by gitleaks" <(tail -1 "$AGENT_SYNC_LOG") && fail "stale block on clean run"
 fi
-echo "PASS sync-health"
+# in a hub's monitors.d, with two hubs on the machine: this hub's own log, not the newest one
+make_hub; mkdir -p "$HUB/projects/acme/monitors.d" "$T/home/.agent-hub/hub/logs" "$T/home/.agent-hub/other/logs"; cp "$M" "$HUB/projects/acme/monitors.d/"
+printf 'HUB_NAME=hub\n' > "$HUB/hub.conf"; printf '%s synced: x\n' "$(ago 300)" > "$T/home/.agent-hub/hub/logs/sync.log"
+touch -t 202601010000 "$T/home/.agent-hub/hub/logs/sync.log"; printf '%s synced: x\n' "$(ago 5)" > "$T/home/.agent-hub/other/logs/sync.log"
+env -u AGENT_SYNC_LOG -u AGENT_STATE -u HUB HOME="$T/home" "$HUB/projects/acme/monitors.d/sync-health.sh" > "$T/out" 2>&1
+assert_contains "$T/out" "ALERT hub auto-sync: no successful run since 20" "another hub's fresh log hides this hub's stale sync"
+echo ok
