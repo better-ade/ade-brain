@@ -487,3 +487,72 @@ minimax`); the provider section names OpenRouter and Ollama.
 ## Notes
 - Cost: about 4 agent runs (build, gate, a thorough review, an adversarial pass), at most one fix round.
 - Queued after SP4. The `provider_conf_models_refusal` diff is a sketch; the behaviour in AC2 and AC5 is the contract.
+
+## Verification
+Reviewer (a subagent that did not build it), on 8ff4290 in a clean detached worktree. One full run, green the first time.
+```
+bash tests/run.sh   # 2026-12-14 23:12 to 2026-12-15 00:09: exit 0, 72 ok, 0 FAIL, 3407 s
+```
+- **Where it ran:** macOS, with bash 5.3 first on the `PATH`. `tests/test_providers.sh` was also run whole on bash 3.2.57 at
+  8ff4290: exit 0. All 118 scripts in `bin/` and `tests/` parse on 3.2.
+- **Merge:** merging 8ff4290 into main (b76ff75) gives exactly 8ff4290's tree. 8ff4290 itself only brings in SP4's record.
+- **Tests**, at least one per criterion (in tests/test_providers.sh unless another file is named):
+
+| Criterion | Test |
+|---|---|
+| 1 | `sp5_rows` |
+| 2 | `any_model_pattern`, `any_model_agents` |
+| 3 | `openrouter_dry_run` |
+| 4 | `ollama_fixed_key`, `no_key_no_word_refused` |
+| 5 | `model_unset_refused` |
+| 6 | `sp5_gates` |
+| 7 | `sp5_keys_doctor`; `sp5_keys` (test_keys.sh) |
+| 8 | `openrouter_redaction` (test_agent.sh) |
+| 9 | `sp5_documented` |
+| 10 | `cloud_ids_refused`, `checkout_subagent_model_refused`, `checkout_agent_files_checked`, `agent_run_on_ollama` |
+| 11 | `loopback_never_proxied`, `agent_run_on_ollama` |
+| 12 | `root_settings_checked` |
+| 13 | `main_checkout_models_checked` |
+| 14 | `added_repo_agents_checked` |
+| 15 | `ordinary_checkouts_allowed` |
+
+- **Breaking the code on purpose:** the tests caught 30 of 32 breaks at 2cd15c8, 13 of 13 at e9f848b, and 25 of 26 test runs
+  over 21 breaks at e5bc4a5. The last miss was the "not seen" list check, which could not fail; at 8ff4290 it catches all 21
+  (7 items, 3 documents). The first two misses are open point 5.
+- **Review** (high risk):
+  1. First pass, 2cd15c8, thorough and adversarial: two material findings. A proxy could receive an ollama session's prompts,
+     and a checkout could name a cloud model for sub-agents.
+  2. The fix round, e9f848b: the proxy is closed. The cloud model was closed in the checkout itself, but not in an added repo
+     or in a worktree's main checkout. An older gap also came up: a credential in the repository root's local settings was not
+     seen from a subfolder, for any provider.
+  3. The second round, approved by the owner, e5bc4a5: all three are closed. Of 429 checks run on the three versions, none went
+     from refused to allowed. One material finding, in a test file: tests/test_providers.sh did not parse on bash 3.2, which
+     macOS CI uses. It had been there since 2cd15c8, and the first two passes missed it.
+  4. The third round, approved by the owner, 29939c2 (made by the coordinator; tests and docs only): closed, nothing material
+     left. The advice in engines.md was tried on a moved and on a pruned worktree, and it is right.
+- **Ordinary checkouts:** at e5bc4a5 (`bin/` has not changed since), 1,610 real checkout folders on one Mac were checked
+  read-only for deepseek, openrouter and ollama. 33 are newly refused. All 33 are worktrees that git itself can no longer open.
+- **Not tested:** nothing was run against the real OpenRouter or Ollama, so both rows stay off. Which files Claude Code loads,
+  and that it honours `NO_PROXY`, comes from its documentation, not from a live session. Also not tested: the real Keychain
+  (fakes only), Linux, a repository root owned by another user, and CI on this branch.
+
+## Open points (2026-12-15, from the review; none material, none fixed here)
+1. Unusual git layouts where the hub does not see the main checkout or the real root, so a bad file there is allowed. What
+   Claude Code loads in them is not known. Only the last one is in engines.md:
+   - `.git` is a link to the worktree's git folder;
+   - the main checkout's `.git` is a link to a folder with another name, seen from a linked worktree;
+   - a linked worktree of a submodule, with the file in the submodule's own checkout;
+   - an empty `.git` folder in a subfolder, which ends the search early;
+   - a linked worktree of a repository made with `--separate-git-dir`.
+2. Two YAML forms of an agent's model get past the cloud check: `&a model: x:cloud` and `!!str model: x:cloud`. Whether Claude
+   Code reads them as a model is not known.
+3. A false refusal on ollama: a multi-line description that holds a line such as `  model: fast and cheap` is refused as "a form
+   the hub cannot read".
+4. The refusal for a `.git` link that leads nowhere does not say how to mend it; only engines.md does. To add a pruned worktree
+   again at the same path, move the old folder away first: git refuses a folder that exists.
+5. Two guards have no test that fails without them: `LC_ALL=C` in `provider_model_ok`, and the small-model branch in
+   `provider_conf_model` (`bin/work` and `bin/agent` read that setting themselves first). Tried again at 8ff4290, on macOS.
+6. Setting and forgetting the tool's key next to a key of your own with the tool's name is tested with `minimax`, not with
+   `openrouter`. The code is the same for both.
+7. A proxy set in a machine's managed settings ranks above the hub's settings, so criterion 11 does not cover it.
+8. "A file changed after the launch" is in engines.md's list of what is not seen, but not in the README's or ADR 0002's.
