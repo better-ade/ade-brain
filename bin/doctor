@@ -21,15 +21,19 @@ elif printf '%s' "$de" | grep -qi 'permission denied'; then g="$(docker_group_li
 else line WARN docker "the engine is not running (docker info failed): $(docker_start_line)"; fi
 line OK "claude install" "$(claude_cmd) ($(claude_home))"
 # the secret store (story V1, HUB_SECRET_STORE): the Keychain, pass (tried without a terminal, as scheduled jobs and
-# delegated runs use it), or the weaker file store; names only, never a value
+# delegated runs use it), 1Password (story OP1: op vault list under the deadline, a WARN when op is missing, locked or
+# silent) or the weaker file store; names only, never a value
 w="$(secret_store_refusal)"
-if [ -n "$w" ]; then line MISSING "secrets" "$w"
+if [ -n "$w" ] && [ "$(secret_store)" = 1password ] && ! command -v op >/dev/null 2>&1; then line WARN "secrets" "$w"
+elif [ -n "$w" ]; then line MISSING "secrets" "$w"
 else case "$(secret_store)" in
   keychain) line OK "secrets" "the macOS Keychain (service $(keychain_service))" ;;
   pass) n1="$(secret_names | head -1)"
     if [ -z "$n1" ]; then line OK "secrets" "pass ($(pass_dir), service $(keychain_service)); nothing stored yet"
     elif env -u GPG_TTY pass show "ade/$(keychain_service)/$n1" </dev/null >/dev/null 2>&1; then line OK "secrets" "pass ($(pass_dir), service $(keychain_service)), readable without a terminal"
     else line WARN "secrets" "pass cannot decrypt without a terminal (gpg-agent asks for a passphrase): scheduled jobs and bin/agent will fail; cache the key in gpg-agent or use HUB_SECRET_STORE=file"; fi ;;
+  1password) if e="$(op_check 2>&1)"; then line OK "secrets" "1Password, vault $HUB_OP_VAULT (op vault list answered; items ade.$(keychain_service).<name>, field password)"
+    else line WARN "secrets" "${e#secret: }"; fi ;;
   *) line WARN "secrets" "file store $(secret_file_root): the weaker store (plain owner-only 0600 files); HUB_SECRET_STORE=pass for an encrypted one" ;;
 esac; fi
 # entries left in the file store after a switch to another store (by name)

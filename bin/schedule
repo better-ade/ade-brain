@@ -104,11 +104,14 @@ job_start() { local j="$1" a v; set -- env -i "PATH=$JOB_PATH"; a="$(job_arg "$j
   set -- "$@" /bin/bash "$H/bin/$j"; [ -z "$a" ] || set -- "$@" "$a"
   set -m; ( cd "$H" && exec "$@" ) </dev/null >>"$LOGS/$j.log" 2>&1 & eval "P_$j=$!"; set +m
   [ "$j" != chat ] || { echo "$P_chat" > "$CHILD"; } 2>/dev/null; }
+# said <message>: a line of the runner's. In a subshell: bash 3.2 keeps a line it could not write (its reader is gone) and
+# puts it in front of what the next $(...) prints, so the runner would misread its own lock and end
+said() { ( echo "schedule: $*" >&2 ); }
 # job_reap: the children that ended; a failure is only said
 job_reap() { local j p r run; run=" $(jobs -rp | tr '\n' ' ')"
   for j in $ALL; do p="$(job_pid "$j")"; [ -n "$p" ] || continue; case "$run" in *" $p "*) continue ;; esac
     wait "$p"; r=$?; eval "P_$j="; [ "$j" != chat ] || { CWAIT=30; rm -f "$CHILD"; }
-    [ "$r" = 0 ] || echo "schedule: $j ended with exit $r ($LOGS/$j.log)" >&2; done; }
+    [ "$r" = 0 ] || said "$j ended with exit $r ($LOGS/$j.log)"; done; }
 # job_ids <job>: what its signals go to. A job: its process group, and those that its processes lead (timeout makes its
 # own). chat: its own pid, as bin/chat stop does, not its group: the watcher that deletes the channel's .env (the bot token)
 # is in it and must outlive the session; and the session itself where util-linux script holds it (session.pid, bin/chat).
@@ -133,9 +136,9 @@ chat_left() { P_chat="$(cat "$CHILD" 2>/dev/null)"; case "$P_chat" in ''|*[!0-9]
 # is kept. Both come before a start, and a job that fails either waits: it would start unlogged, or again on every turn.
 # Said once, until it works again.
 job_ready() { if { mkdir -p "$LOGS" && chmod 700 "$LOGS" && : >> "$LOGS/$1.log"; } 2>/dev/null; then NOLOG=""; return 0; fi
-  [ -n "$NOLOG" ] || echo "schedule: cannot write in $LOGS: jobs wait until it can be written" >&2; NOLOG=1; return 1; }
+  [ -n "$NOLOG" ] || said "cannot write in $LOGS: jobs wait until it can be written"; NOLOG=1; return 1; }
 job_mark() { if ( umask 077; echo "$2" > "$LAST-$1.new" && mv -f "$LAST-$1.new" "$LAST-$1" ) 2>/dev/null; then NOMARK=""; return 0; fi
-  [ -n "$NOMARK" ] || echo "schedule: cannot write in ${LAST%/*}: jobs wait until it can be written" >&2; NOMARK=1; return 1; }
+  [ -n "$NOMARK" ] || said "cannot write in ${LAST%/*}: jobs wait until it can be written"; NOMARK=1; return 1; }
 # job_due <job>: its time has come and this start is recorded. As systemd's Persistent=true: with no record of a last
 # time it waits for the next one, and a time missed while no runner lived runs once; the briefing only later that same
 # day (yesterday's is no use, and today's would be a second one). A job still running is not started again, and that time
@@ -165,7 +168,7 @@ chat_keep() { [ -z "$P_chat" ] || return 0
 brief_ok() { [[ "$1" =~ ^[0-9]{1,2}$ && "$2" =~ ^[0-9]{1,2}$ ]] && [ $((10#$1)) -le 23 ] && [ $((10#$2)) -le 59 ]; }
 brief_time() { local h m; brief_ok "$HR" "$MI" || { HR=8; MI=0; }
   read -r h m < <(unset HUB_BRIEFING_HOUR HUB_BRIEFING_MINUTE; . "$H/bin/lib.sh" 2>/dev/null; echo "${HUB_BRIEFING_HOUR:-8} ${HUB_BRIEFING_MINUTE:-0}")
-  if brief_ok "$h" "$m"; then HR="$h"; MI="$m"; else echo "schedule: HUB_BRIEFING_HOUR must be 0 to 23 and HUB_BRIEFING_MINUTE 0 to 59; the briefing runs at $((10#$HR)):$(printf %02d "$((10#$MI))") until bin/schedule install" >&2; fi; }
+  if brief_ok "$h" "$m"; then HR="$h"; MI="$m"; else said "HUB_BRIEFING_HOUR must be 0 to 23 and HUB_BRIEFING_MINUTE 0 to 59; the briefing runs at $((10#$HR)):$(printf %02d "$((10#$MI))") until bin/schedule install"; fi; }
 # hub_here: the hub is still in this folder, and its name still this hub's. hub_name_claim gives the name to a hub at
 # a new path once this folder is gone; that hub's runner needs the lock. Looked at twice: an update replaces the file.
 hub_here() { local o; [ -f "$H/bin/schedule" ] || { sleep 1; [ -f "$H/bin/schedule" ]; } || return 1
@@ -175,11 +178,11 @@ runner() { local rec seen="" i j s; LAST="$(state_dir)/schedule/last"; ME="$(cd 
   sync_lock_take "$LOCK" 0 || { [ -d "$LOCK" ] || { echo "schedule: cannot write in ${LOCK%/*}" >&2; exit 1; }
     echo "schedule: a runner already runs this hub's jobs (pid $(cat "$LOCK/pid" 2>/dev/null))" >&2; exit 2; }
   trap 'STOP=1' TERM INT HUP QUIT; trap : PIPE   # a closed log pipe ends nothing (trapped, not ignored: jobs start without it)
-  echo "schedule: running this hub's jobs: $(tr '\n' ' ' < "$RUN")(pid $$)"; chat_left
+  said "running this hub's jobs: $(tr '\n' ' ' < "$RUN")(pid $$)" 2>&1; chat_left
   while :; do
    while [ "$STOP" = 0 ] && [ -f "$RUN" ]; do
-    hub_here || { echo "schedule: the hub's folder $ME moved or another hub has its name: this runner ends" >&2; STOP=1; break; }
-    [ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { echo "schedule: this runner lost its lock ($LOCK): it ends" >&2; STOP=1; break; }
+    hub_here || { said "the hub's folder $ME moved or another hub has its name: this runner ends"; STOP=1; break; }
+    [ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { said "this runner lost its lock ($LOCK): it ends"; STOP=1; break; }
     job_reap; i="$(file_inode "$RUN") $(file_mtime "$RUN")"; [ "$i" = "$seen" ] || { seen="$i"; brief_time; }
     rec=$'\n'"$(cat "$RUN" 2>/dev/null)"$'\n'; read -r NOW DOW HH MM SS DAY < <(date '+%s %u %H %M %S %Y-%m-%d')
     for j in $ALL; do [ "$STOP" = 0 ] || break
