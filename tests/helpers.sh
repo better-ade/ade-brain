@@ -51,6 +51,22 @@ make_hub() {
   export AGENT_ADE_INSTALL=off ADE_CLI_INSTALL_URL="file:///nonexistent/ade-install.sh"
   # nor ask ade-brain for its releases (story U1): bin/update's notice and --nightly see a dead local repo and no ade cache
   export AGENT_TEMPLATE_REPO="/nonexistent/ade-brain" AGENT_ADE_LATEST="/nonexistent/ade-brain.latest"
+  # tests never see a live session on the machine (story T2): bin/work refuses a folder whose `claude --remote-control
+  # <name>` is already running, so a stand-in ps goes first on PATH. It drops every --remote-control line from the full
+  # list (`ps -axww -o pid=,command=`); every other call (`ps -p ...`) execs the real ps. It runs nothing through PATH
+  # (a test may shim every command, grep included, with one that calls ps: that would recurse), so the real ps is an
+  # absolute path fixed here and the filter is a bash builtin loop.
+  local psd real; psd="$(dirname "$HUB")/psbin"; mkdir -p "$psd"   # beside the hub: removed with it, no new temp dir (test_providers counts them)
+  real=/bin/ps; [ -x "$real" ] || real=/usr/bin/ps
+  printf '#!/bin/bash\n# T2-PS-STANDIN\nreal=%q\n' "$real" > "$psd/ps"
+  cat >> "$psd/ps" <<'PS'
+if [ "$*" = "-axww -o pid=,command=" ]; then
+  "$real" "$@" | while IFS= read -r l; do case "$l" in *--remote-control*) ;; *) printf '%s\n' "$l" ;; esac; done
+  exit 0
+fi
+exec "$real" "$@"
+PS
+  chmod +x "$psd/ps"; export PATH="$psd:$PATH"
 }
 # ade_sandbox (story T1): a temp HOME, a PATH without any ade, and a fake ade installer at ADE_CLI_INSTALL_URL. The
 # installer logs each run to $ADE_FAKE_RUNS, waits (at most 10 s) for $ADE_FAKE_RELEASE, then fails with
