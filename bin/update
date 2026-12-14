@@ -5,10 +5,12 @@
 # (bin/doctor on the updated hub; the tests of every changed script and tests/test_root.sh, --full and --nightly the
 # whole suite, in a clean checkout of the release commit with the merged files laid over it: story U3), commits
 # as you and fast-forwards your branch. A clash or a red gate leaves the hub exactly as it was.
-#   --nightly  unattended (bin/sync --auto runs it once a day): HUB_UPDATE=auto applies a release that needs no yes,
-#              ask only tells, off does nothing; it never applies a clash, a red gate, a settings, folder-settings,
-#              persona front-matter, .githooks/ or templates/owned-paths change, or a major release: those are told
-#              once and wait for bin/update.
+#   --nightly  unattended (bin/sync --auto runs it once a day, and once more after the owner answers its ask (story
+#              U8)): HUB_UPDATE=auto applies a release that needs no yes, ask only tells, off does nothing; it
+#              never applies a clash, a red gate, a settings, folder-settings, persona front-matter, .githooks/
+#              or templates/owned-paths change, or a major release: those are told once and wait for bin/update,
+#              or (not a clash) for the owner's yes to its bin/chat ask, which the next bin/sync --auto applies
+#              with the same gate (story U8).
 #   --notice hook|briefing   one line when a newer release is out, once a day per channel; silent offline or off.
 # Refused in an agent session; without a terminal only --nightly runs. HUB=<hub> <a release checkout>/bin/update
 # updates a hub that has no updater yet (story U2).
@@ -91,9 +93,9 @@ stale_branch() {
   say "removed $1, left by a run that did not finish"; }
 trap cleanup EXIT; trap 'exit 130' INT TERM HUP
 say() { [ "$MODE" = nightly ] && echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') update: $*" || echo "$*"; }
-# tell <stamp> <text>: the journal and a note to main (Telegram), once per stamp value
-tell() { mkdir -p "$SD" 2>/dev/null; [ "$(cat "$SD/told.$1" 2>/dev/null)" = "$NEW" ] && return 0
-  "$H/bin/journal" hub "$2" >/dev/null 2>&1; "$H/bin/notify" main "$2" >/dev/null 2>&1; echo "$NEW" > "$SD/told.$1"; return 0; }
+# tell <stamp> <text> [value]: the journal and a note to main (Telegram), once per stamp value (default: the release)
+tell() { local v="${3:-$NEW}"; mkdir -p "$SD" 2>/dev/null; [ "$(cat "$SD/told.$1" 2>/dev/null)" = "$v" ] && return 0
+  "$H/bin/journal" hub "$2" >/dev/null 2>&1; "$H/bin/notify" main "$2" >/dev/null 2>&1; echo "$v" > "$SD/told.$1"; return 0; }
 
 # --- the releases: the template's v-tags, fetched into refs/ade-template/ of this hub's repo
 GIT_TERMINAL_PROMPT=0 timeout 120 git -c transfer.fsckObjects=true fetch -q --no-tags --force "$R" '+refs/tags/v*:refs/ade-template/v*' \
@@ -171,9 +173,36 @@ cut -f3 "$P" | grep -q '^\.githooks/' && WHY+=("a change to .githooks/")
 cut -f3 "$P" | grep -qx 'templates/owned-paths' && WHY+=("a change to templates/owned-paths")
 [ "${NEW%%.*}" -gt "${CUR%%.*}" ] && WHY+=("a major release")
 why() { local IFS=,; echo "${WHY[*]}" | sed 's/,/, /g'; }
+# story U8: the owner's yes from Telegram. One bin/chat ask per plan; $SD/ask keeps "<ref> <release commit> <hash of
+# the plan, the settings lines and the yes reasons>". bin/chat answer records the reply behind the owner's Allow.
+# 0: the owner said yes to this exact plan. 1: asked, waiting, said no, a clash or no locked chat (each told once).
+YES=""; YES_REF=""   # set only by ask_owner, never inherited
+ask_owner() { local CHAT="$H/bin/chat" key ref k q
+  key="$NC $(cat "$P" "$TMP/p/settings.txt" "$TMP/p/yes" 2>/dev/null | git hash-object --stdin)"
+  { read -r ref k < "$SD/ask"; } 2>/dev/null
+  if [[ "${ref:-}" =~ ^[a-z]{5}$ ]] && [ "${k:-}" = "$key" ]; then
+    case "$("$CHAT" asked "$ref" 2>/dev/null)" in
+      approved) YES=" (your yes on Telegram, $ref)"; YES_REF="$ref"; say "applying: your yes on Telegram ($ref)"; return 0 ;;
+      denied) tell no "ade-brain $NEW: you said no on Telegram ($ref); nothing changed. bin/update in a terminal applies it" "$NEW $ref"; return 1 ;;
+      pending) say "waits for your yes on Telegram ($ref)"; return 1 ;;
+    esac   # unknown: the ask is gone, so ask again
+  fi
+  q="$(echo "ade-brain $NEW needs your yes: $(why)."
+    [ ! -s "$TMP/p/settings.txt" ] || awk -F'\t' '{print $1 ": " $2 " " $3 " " $4 ";"}' "$TMP/p/settings.txt"
+    echo "Files: $(rows A | grep -c .) added, $(rows M | grep -c .) changed, $(rows D | grep -c .) removed (bin/update in a terminal lists them)."
+    echo "A yes applies it at the next sync, within 30 minutes, after the release's full tests; red changes nothing.")"
+  # only a chat locked to the owner is asked (the first channel, the one bin/chat ask sends to; an unpaired hub never
+  # reaches the bot token)
+  if ! grep -q '^C' "$P" && [ "${#q}" -le 3400 ] && "$CHAT" status 2>/dev/null | sed -n 2p | grep -q ', locked to you$' &&
+     ref="$(printf '%s\n' "$q" | "$CHAT" ask 2>/dev/null)" &&
+     [[ "$ref" =~ ^[a-z]{5}$ ]] && mkdir -p "$SD" && echo "$ref $key" > "$SD/ask"; then
+    "$H/bin/journal" hub "ade-brain $NEW waits for your yes ($(why)): asked on Telegram ($ref)" >/dev/null 2>&1
+    say "asked on Telegram ($ref): $(why)"; return 1
+  fi
+  tell wait "ade-brain $NEW waits for your yes ($(why)): run bin/update in a terminal"; say "waits for a yes: $(why)"; return 1; }
 if [ "$MODE" = nightly ]; then
   summary | sed 's/^/  /' | while IFS= read -r l; do say "$l"; done
-  [ "${#WHY[@]}" = 0 ] || { tell wait "ade-brain $NEW waits for your yes ($(why)): run bin/update in a terminal"; say "waits for a yes: $(why)"; exit 3; }
+  [ "${#WHY[@]}" = 0 ] || ask_owner || exit 3
 else
   summary
   if grep -q '^C' "$P"; then
@@ -248,6 +277,7 @@ $(grep -A5 '^FAIL' "$TMP/suite.out" | head -30)"; return 1
 }
 if ! gate; then
   echo "The checks are red, so nothing was changed. The failing lines:"; echo "$FAILED" | sed 's/^/  /'
+  [ "$MODE" = nightly ] && [ -n "${YES:-}" ] && { tell red "ade-brain $NEW: your yes on Telegram met a red check (${FAILED%%:*}); nothing changed" "$NEW $YES_REF"; exit 3; }
   [ "$MODE" = nightly ] && { tell wait "ade-brain $NEW waits for your yes (a red check: ${FAILED%%:*}): run bin/update in a terminal"; exit 3; }
   exit 1
 fi
@@ -285,7 +315,8 @@ if [ "$MODE" = nightly ]; then
     fi
     PUSHED="; not pushed yet (the push failed: $(tail -1 "$TMP/push.err" | cut -c1-120)): the next sync pushes it"
   fi
-  NEW_DONE="template update: ade-brain $CUR -> $NEW applied${HL:+ ($HL)}; checks green ($(git log -1 --pretty=%h))$PUSHED"
+  NEW_DONE="template update: ade-brain $CUR -> $NEW applied${YES:-}${HL:+ ($HL)}; checks green ($(git log -1 --pretty=%h))$PUSHED"
+  rm -f "$SD/ask"
   "$H/bin/journal" hub "$NEW_DONE" >/dev/null 2>&1; "$H/bin/notify" main "$NEW_DONE" >/dev/null 2>&1
 fi
 say "ade-brain $CUR -> $NEW applied: $(git log -1 --pretty='%h %s')"

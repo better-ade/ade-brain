@@ -31,6 +31,8 @@ make_hub() {
   local v; for v in $(compgen -e); do case "$v" in ANTHROPIC_*|CLAUDE_CODE_USE_*|CLAUDE_CODE_OAUTH_TOKEN) unset "$v" ;; esac; done
   # nor a tester's ADE terminal or terminal choice: bin/work would open a real ADE sub-terminal (story W1)
   unset ADE_HOOK_BIN ADE_HOOK_PORT ADE_HOOK_TOKEN ADE_PTY_ID AGENT_TERMINAL
+  # nor an agent session the tests run in: some commands are refused there (story CT2); a test of that sets its own
+  unset $(. "$REPO/bin/lib.sh"; agent_session_vars)
   # the macOS behaviour (Keychain, launchd, Terminal) with the stubs the tests give, on any machine; tests/test_platform.sh
   # runs the Linux behaviour (story V1). GNU or BSD tools underneath are the machine's own.
   export AGENT_PLATFORM=macos AGENT_PLATFORM_TEST=1   # the override only counts with the test flag (bin/lib.sh)
@@ -51,6 +53,22 @@ make_hub() {
   export AGENT_ADE_INSTALL=off ADE_CLI_INSTALL_URL="file:///nonexistent/ade-install.sh"
   # nor ask ade-brain for its releases (story U1): bin/update's notice and --nightly see a dead local repo and no ade cache
   export AGENT_TEMPLATE_REPO="/nonexistent/ade-brain" AGENT_ADE_LATEST="/nonexistent/ade-brain.latest"
+  # tests never see a live session on the machine (story T2): bin/work refuses a folder whose `claude --remote-control
+  # <name>` is already running, so a stand-in ps goes first on PATH. It drops every --remote-control line from the full
+  # list (`ps -axww -o pid=,command=`); every other call (`ps -p ...`) execs the real ps. It runs nothing through PATH
+  # (a test may shim every command, grep included, with one that calls ps: that would recurse), so the real ps is an
+  # absolute path fixed here and the filter is a bash builtin loop.
+  local psd real; psd="$(dirname "$HUB")/psbin"; mkdir -p "$psd"   # beside the hub: removed with it, no new temp dir (test_providers counts them)
+  real=/bin/ps; [ -x "$real" ] || real=/usr/bin/ps
+  printf '#!/bin/bash\n# T2-PS-STANDIN\nreal=%q\n' "$real" > "$psd/ps"
+  cat >> "$psd/ps" <<'PS'
+if [ "$*" = "-axww -o pid=,command=" ]; then
+  "$real" "$@" | while IFS= read -r l; do case "$l" in *--remote-control*) ;; *) printf '%s\n' "$l" ;; esac; done
+  exit 0
+fi
+exec "$real" "$@"
+PS
+  chmod +x "$psd/ps"; export PATH="$psd:$PATH"
 }
 # ade_sandbox (story T1): a temp HOME, a PATH without any ade, and a fake ade installer at ADE_CLI_INSTALL_URL. The
 # installer logs each run to $ADE_FAKE_RUNS, waits (at most 10 s) for $ADE_FAKE_RELEASE, then fails with

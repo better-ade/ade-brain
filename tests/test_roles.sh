@@ -206,7 +206,10 @@ orchestrator_warning() {
   ANTHROPIC_BASE_URL=https://api.other.example/x bin/context projects/demo | grep -q WARNING && fail "a folder's context does not warn"
   local u; for u in https://api.anthropic.com https://api.anthropic.com/ ; do ANTHROPIC_BASE_URL=$u DOCTOR_OFFLINE=1 bin/doctor | grep -q '^WARN  *orchestrator ' && fail "warned on $u"; done
   ANTHROPIC_BASE_URL=https://api.anthropic.com.evil.example DOCTOR_OFFLINE=1 bin/doctor | grep -q '^WARN  *orchestrator .*api.anthropic.com.evil.example' || fail "lookalike host not warned"
-  ANTHROPIC_BASE_URL=https://user:pw@other.example DOCTOR_OFFLINE=1 bin/doctor | grep -q 'pw' && fail "credentials in a URL printed"
+  # a password no random temp folder name can contain: doctor prints such paths, and "pw" matched one
+  ANTHROPIC_BASE_URL=https://url-user:url-password@other.example DOCTOR_OFFLINE=1 bin/doctor > "$S/d"
+  grep -q '^WARN  *orchestrator .*other.example' "$S/d" || fail "a URL with credentials is not warned"
+  grep -q 'url-user\|url-password' "$S/d" && fail "credentials in a URL printed"
   DOCTOR_OFFLINE=1 bin/doctor | grep -q '^WARN  *orchestrator ' && fail "no base URL, no warning"; return 0
 }
 
