@@ -47,8 +47,9 @@ The hub side of ade-cli's `.ade/context/hub-interface.md` (`ade setup`, A5; `ade
   `A script reads it at run time: $(bin/secret <name>)`. Any other name exits 2 and is never repeated.
 - After the tools, the list prints each stored name that passes the same rule (never a tool secret, an `ssh.<name>` or
   a key-shaped name) as `<name>   stored   <name>` and `  your own key: bin/secret <name> reads it`; no such line
-  starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `glm` and `muse`: ade-cli
-  reads `<name> stored` as a provider's key (`KEYS_ASKED`, `KEY_PROVIDERS`) and still holds those two.
+  starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `muse`: ade-cli
+  reads `<name> stored` as a provider's key (`KEYS_ASKED`, `KEY_PROVIDERS`) and still holds it
+  (`glm` is a tool again, story SP4).
 
 ## `bin/chat logs [-n N]` and `bin/chat test [channel]`
 - `logs`: the last N lines (1 to 10000, default 50; else exit 2) of `<state dir>/logs/chat.log` through `redact`;

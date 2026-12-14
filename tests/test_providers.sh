@@ -323,7 +323,7 @@ doctor_provider_rows_name_only() {
   allow; cp "$S/secret.real" bin/secret; local out
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret
   echo "$out" | grep -qE "^OK +DeepSeek API key +deepseek-api-key" || fail "deepseek OK row: $out"
-  echo "$out" | grep -qiE "kimi|qwen|moonshot|alibaba" && fail "a row for a provider that is not allowed"
+  echo "$out" | grep -qiE "kimi|qwen|moonshot|alibaba|glm|minimax" && fail "a row for a provider that is not allowed"
   printf '%s' "$out" | grep -qF -- "$KEY" && fail "doctor printed the key"
   : > "$SP_STORED"; cp "$S/secret.real" bin/secret
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret; echo deepseek-api-key > "$SP_STORED"
@@ -331,11 +331,11 @@ doctor_provider_rows_name_only() {
   rm -f hub.conf; DOCTOR_OFFLINE=1 bin/doctor | grep -q "DeepSeek" && fail "no row when only anthropic is allowed"
   return 0
 }
-# SP2 fix round: an allowlist entry whose row is gone (glm after SP2) is flagged; anthropic and gemini have no row and are fine
+# SP2 fix round: an allowlist entry with no row (muse after SP2) is flagged; anthropic and gemini have no row and are fine
 doctor_flags_dropped_provider() {
-  conf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek glm gemini"' 'HUB_OWNED_BY_OWNER=1'; cp "$S/secret.real" bin/secret; local out
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek muse gemini"' 'HUB_OWNED_BY_OWNER=1'; cp "$S/secret.real" bin/secret; local out
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret
-  echo "$out" | grep -qE "^MISSING .*glm is no longer in bin/lib.sh; remove it from HUB_PROVIDERS_ALLOWED" || fail "dropped glm is flagged: $out"
+  echo "$out" | grep -qE "^MISSING .*muse is no longer in bin/lib.sh; remove it from HUB_PROVIDERS_ALLOWED" || fail "dropped muse is flagged: $out"
   echo "$out" | grep -qE "(anthropic|gemini|deepseek) is no longer" && fail "a valid entry is flagged: $out"
   return 0
 }
@@ -358,7 +358,7 @@ readme_provider_section() {
   in_a_hub && return 0   # the template's README section (story H4)
   local s; s="$(readme_section)"; [ -n "$s" ] || fail "README has no provider section"
   local w; for w in "--provider" "HUB_PROVIDERS_ALLOWED" "bin/secret --set deepseek-api-key" "Remote Control is off" \
-    "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "Kimi and Qwen are disabled" "Meta is not offered"; do
+    "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "Kimi, Qwen, GLM and MiniMax are disabled" "Meta is not offered"; do
     printf '%s\n' "$s" | grep -qF -- "$w" || fail "README provider section lacks [$w]"
   done
 }
@@ -614,7 +614,7 @@ config_dir_symlink_refused() {
   assert_eq "$(ls -A "$fake")" "" "nothing was written to the fake ~/.claude"
   launch --provider deepseek projects/demo; assert_eq "$rc" "0" "a real config dir runs"
 }
-# --- story SP2: Kimi and Qwen behind Claude Code; GLM and Muse dropped ---
+# --- story SP2: Kimi and Qwen behind Claude Code; Muse dropped ---
 KIMI_URL="https://api.moonshot.ai/anthropic"; QWEN_URL="https://dashscope-intl.aliyuncs.com/apps/anthropic"
 # with_lib_go <provider> <cmd...>: run cmd against a hub whose lib.sh gives <provider> a go for focus (the line a
 # spike's go verdict would add), so the mechanism can be shown before any verdict exists
@@ -627,7 +627,7 @@ with_lib_go() {
 # SP2 AC1
 kimi_qwen_rows() {
   . bin/lib.sh; local p f u hits
-  assert_eq "$(providers)" "deepseek kimi qwen" "the provider rows"
+  assert_eq "$(providers)" "deepseek kimi qwen glm minimax" "the provider rows"
   assert_eq "$(provider_field kimi base_url)" "$KIMI_URL" "kimi base URL (Moonshot's international Claude Code guide)"
   assert_eq "$(provider_field qwen base_url)" "$QWEN_URL" "qwen base URL (Model Studio, Singapore, pay-as-you-go)"
   assert_eq "$(provider_field kimi secret)" "kimi-api-key" "kimi secret name"
@@ -691,32 +691,127 @@ kimi_qwen_feature_go() {
   done
   return 0
 }
-# SP2 AC6
-glm_muse_gone() {
-  . bin/lib.sh; local out f hits
-  providers | tr ' ' '\n' | grep -qx glm && fail "glm row"
-  provider_field glm base_url >/dev/null && fail "glm base_url"
-  grep -qE '^ *glm:' bin/lib.sh && fail "glm case in lib.sh"
-  conf 'HUB_PROVIDERS_ALLOWED="anthropic glm"' 'HUB_OWNED_BY_OWNER=1'
-  out=$(dry --provider glm projects/demo 2>&1); assert_eq "$?" "2" "glm is an unknown provider"
-  echo "$out" | grep -qF "no provider 'glm' in bin/lib.sh" || fail "glm refusal says there is no such provider: $out"
-  # no GLM or Muse in the code, the hub templates, the docs or the contracts (dated stories, journals and ADRs keep history).
-  # One exception, story K4 (review F1 (a), owner 2026-12-06): bin/keys refuses glm and muse as names for a key of your
-  # own, because ade-cli still reads "<name> stored" as their provider key. Only these exact lines may name them; any
+# --- story SP4: GLM (Z.ai) and MiniMax behind Claude Code ---
+GLM_URL="https://api.z.ai/api/anthropic"; MINIMAX_URL="https://api.minimax.io/anthropic"
+# SP4 AC1
+glm_minimax_rows() {
+  . bin/lib.sh; local p f u hits
+  for p in glm minimax; do providers | tr ' ' '\n' | grep -qx "$p" || fail "providers lacks $p"; done
+  assert_eq "$(provider_field glm base_url)" "$GLM_URL" "glm base URL (Z.ai's Claude Code guide)"
+  assert_eq "$(provider_field minimax base_url)" "$MINIMAX_URL" "minimax base URL (MiniMax's Claude Code guide)"
+  for p in glm minimax; do
+    assert_eq "$(provider_field "$p" secret)" "$p-api-key" "$p secret name"
+    for f in label model opus sonnet haiku small terms; do [ -n "$(provider_field "$p" "$f")" ] || fail "$p has no $f"; done
+    assert_eq "$(provider_field "$p" owner_only)" "1" "$p is owner-only"
+    u="$(provider_field "$p" base_url)"
+    hits="$(grep -rlF -- "$u" "$REPO/bin" "$REPO/templates" | grep -vxF "$REPO/bin/lib.sh")"
+    [ -z "$hits" ] || fail "$p's base URL is outside bin/lib.sh: $hits"
+  done
+}
+# SP4 AC2 (the model ids: engines.md, "GLM and MiniMax"; Claude Code never sends a [1m] suffix, so no row carries one)
+glm_minimax_dry_run() {
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic glm minimax"' 'HUB_OWNED_BY_OWNER=1'
+  local p out m want got
+  for p in glm minimax; do
+    : > "$SP_CALLS"
+    out=$(with_lib_go "$p" dry --provider "$p" projects/demo 2>&1) || fail "$p dry run with a go: $out"
+    echo "$out" | grep -qF "AGENT_FOLDER='projects/demo' CLAUDE_CONFIG_DIR='$HUB/.local/providers/$p' claude --settings '" || fail "$p config dir prefix: $out"
+    m="$(dry_settings "$out")"
+    case "$p" in
+      glm) want="ANTHROPIC_BASE_URL=$GLM_URL ANTHROPIC_DEFAULT_FABLE_MODEL=glm-5.4 ANTHROPIC_DEFAULT_HAIKU_MODEL=glm-5.3-flash ANTHROPIC_DEFAULT_OPUS_MODEL=glm-5.4 ANTHROPIC_DEFAULT_SONNET_MODEL=glm-5.4 ANTHROPIC_MODEL=glm-5.4 ANTHROPIC_SMALL_FAST_MODEL=glm-5.3-flash" ;;
+      minimax) want="ANTHROPIC_BASE_URL=$MINIMAX_URL ANTHROPIC_DEFAULT_FABLE_MODEL=MiniMax-M4 ANTHROPIC_DEFAULT_HAIKU_MODEL=MiniMax-M4 ANTHROPIC_DEFAULT_OPUS_MODEL=MiniMax-M4 ANTHROPIC_DEFAULT_SONNET_MODEL=MiniMax-M4 ANTHROPIC_MODEL=MiniMax-M4 ANTHROPIC_SMALL_FAST_MODEL=MiniMax-M4" ;;
+    esac
+    got="$(python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; print(" ".join("%s=%s" % (k, e[k]) for k in sorted(e) if k.startswith("ANTHROPIC_")))' "$m")"
+    assert_eq "$got" "$want" "$p sets exactly its own ANTHROPIC_ variables (no key, no token)"
+    assert_eq "$(jget "$m" env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)" "1" "$p nonessential traffic off"
+    assert_eq "$(jget "$m" env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)" "1" "$p subprocess env scrub"
+    grep -q CLAUDE_CODE_SUBAGENT_MODEL "$m" && fail "$p subagent model set"
+    assert_eq "$(jget "$m" apiKeyHelper)" "HUB='$HUB' AGENT_KEYCHAIN_SERVICE='$(. bin/lib.sh; keychain_service)' '$HUB/bin/secret' $p-api-key" "$p key only through apiKeyHelper"
+    printf '%s' "$out" | grep -qF -- "$KEY" && fail "the key is in $p's dry-run output"
+    assert_eq "$(calls secret)" "0" "a $p dry run never reads the key"
+    echo "$p-api-key" > "$SP_STORED"; with_lib_go "$p" launch --provider "$p" projects/demo; echo deepseek-api-key > "$SP_STORED"
+    assert_eq "$rc" "0" "$p launch with a go ($(cat "$S/work.out"))"
+    assert_eq "$(cat "$SP_CAP/env-has-key")" "no" "the $p key is not in the engine's environment"
+    assert_eq "$(jget "$SP_CAP/settings.json" apiKeyHelper | sed 's/.* //')" "$p-api-key" "the launched session reads $p-api-key through apiKeyHelper"
+  done
+}
+# SP4 AC3: no live run yet, so every feature is a no-go, as engines.md records
+glm_minimax_no_go() {
+  . bin/lib.sh; local p f out row
+  for p in glm minimax; do
+    for f in focus agents delegation effort remote; do provider_feature_go "$p" "$f" && fail "$p has a go for $f without a spike verdict"; done
+    row="$(grep -E "^\| $p \|" "$REPO/.ade/context/engines.md")"; [ -n "$row" ] || fail "engines.md has no $p verdict row"
+    printf '%s\n' "$row" | grep -qi "go\*\*\|\*\*go" && fail "engines.md records a go for $p: $row"
+  done
+  bin/new projects/gmng >/dev/null; agent projects/gmng a 'name: a' 'description: d'
+  for p in glm minimax; do
+    conf 'HUB_PROVIDERS_ALLOWED="anthropic glm minimax"' 'HUB_OWNED_BY_OWNER=1' "HUB_ROLE_X=$p:sonnet"
+    out=$(dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$p focus is a no-go"
+    echo "$out" | grep -qF "$(provider_no_go_reason "$p" focus)" || fail "$p focus refusal gives provider_no_go_reason: $out"
+    # effort and agents are asked only once focus is a go
+    out=$(with_lib_go "$p" dry --provider "$p" --effort high projects/demo 2>&1); assert_eq "$?" "2" "$p effort is a no-go"
+    echo "$out" | grep -qF "$(provider_no_go_reason "$p" effort)" || fail "$p effort refusal: $out"
+    out=$(with_lib_go "$p" dry --provider "$p" projects/gmng 2>&1); assert_eq "$?" "2" "$p agents is a no-go"
+    echo "$out" | grep -qF "$(provider_no_go_reason "$p" agents)" || fail "$p agents refusal: $out"
+    out=$(with_lib_go "$p" dry --provider "$p" projects/demo 2>&1); echo "$out" | grep -q -- "--remote-control" && fail "$p session has Remote Control: $out"
+    : > "$SP_CALLS"; rm -rf "$SP_CAP"
+    out=$(echo task | bin/agent --role x --folder projects/demo 2>&1); assert_eq "$?" "2" "$p delegation is a no-go"
+    echo "$out" | grep -qF "$(provider_no_go_reason "$p" delegation)" || fail "$p delegation refusal: $out"
+    assert_eq "$(calls secret)" "0" "a refused $p delegation never reads a key"; fake_ran && fail "$p engine ran for a role"
+    launch --provider "$p" projects/demo; assert_eq "$rc" "2" "$p launch refused"
+    assert_eq "$(calls secret)" "0" "a no-go provider never reads a key"; fake_ran && fail "$p engine ran"
+    # a client hub: refused for the owner rule, with the row's own terms, go or no go
+    conf 'HUB_PROVIDERS_ALLOWED="anthropic glm minimax"'
+    out=$(with_lib_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "a client hub refuses $p"
+    echo "$out" | grep -q "HUB_OWNED_BY_OWNER" || fail "$p client refusal names the owner rule: $out"
+    echo "$out" | grep -qF "$(provider_field "$p" terms)" || fail "$p client refusal gives its own terms: $out"
+  done
+  return 0
+}
+# SP2 AC6, SP4 AC6 (GLM came back with SP4; Muse stays dropped)
+muse_gone() {
+  . bin/lib.sh; local out hits p
+  providers | tr ' ' '\n' | grep -qx muse && fail "muse row"
+  provider_field muse base_url >/dev/null && fail "muse base_url"
+  grep -qE '^ *muse:' bin/lib.sh && fail "muse case in lib.sh"
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic muse"' 'HUB_OWNED_BY_OWNER=1'
+  out=$(dry --provider muse projects/demo 2>&1); assert_eq "$?" "2" "muse is an unknown provider"
+  echo "$out" | grep -qF "no provider 'muse' in bin/lib.sh" || fail "muse refusal says there is no such provider: $out"
+  # no Muse in the code, the hub templates, the docs or the contracts (dated stories, journals and ADRs keep history).
+  # One exception, story K4 (review F1 (a), owner 2026-12-06): bin/keys refuses muse as a name for a key of your
+  # own, because ade-cli still reads "<name> stored" as its provider key. Only these exact lines may name it; any
   # other line that does, or a change to one of these, fails.
   cat > "$S/k4.allowed" <<'K4'
-bin/keys:  # nor a name ade reads as an AI tool's key in this list (ade-cli KEYS_ASKED/KEY_PROVIDERS still hold glm and muse)
-bin/keys:  for t in $(key_tools) glm muse; do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
-.ade/context/hub-interface.md:  starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `glm` and `muse`: ade-cli
+bin/keys:  # nor a name ade reads as an AI tool's key in this list (ade-cli KEYS_ASKED/KEY_PROVIDERS still hold muse)
+bin/keys:  for t in $(key_tools) muse; do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
+.ade/context/hub-interface.md:  starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `muse`: ade-cli
 K4
-  hits="$(cd "$REPO" && grep -riE 'glm|z\.ai|zai-|muse|meta-model' bin templates personas README.md docs/*.md .ade/context/*.md 2>/dev/null |
+  hits="$(cd "$REPO" && grep -riE 'muse|meta-model' bin templates personas README.md docs/*.md .ade/context/*.md 2>/dev/null |
     grep -vxF -f "$S/k4.allowed")"
-  [ -z "$hits" ] || fail "GLM or Muse is still named in: $hits"
-  # the contract and the README name the four providers
-  f="$(awk '/^## Ids/{p=1; next} /^## /{p=0} p' "$REPO/.ade/context/providers.md")"
-  for p in anthropic deepseek kimi qwen; do printf '%s' "$f" | grep -qF "\`$p\`" || fail "providers.md Ids lacks $p: $f"; done
+  [ -z "$hits" ] || fail "Muse is still named in: $hits"
   in_a_hub && return 0
-  for p in DeepSeek Kimi Qwen; do readme_section | grep -qF "$p" || fail "README provider section lacks $p"; done
+  for p in DeepSeek Kimi Qwen GLM MiniMax; do readme_section | grep -qF "$p" || fail "README provider section lacks $p"; done
+}
+# SP4 AC7: every row is in the contract's Ids and in each list of key tools a person reads
+providers_documented() {
+  . bin/lib.sh; local f p l
+  f="$(awk '/^## Ids/{p=1; next} /^## /{p=0} p' "$REPO/.ade/context/providers.md")"
+  for p in anthropic $(providers); do printf '%s' "$f" | grep -qF "\`$p\`" || fail "providers.md Ids lacks $p: $f"; done
+  in_a_hub && return 0   # the template's READMEs (story H4)
+  for l in "$(grep -F "store a tool's key from a hidden prompt (" "$REPO/README.md")" "$(grep -F "An AI tool's key (" "$REPO/README.md")" \
+    "$(grep -F "the AI tools' keys (" "$REPO/templates/hub/README.md")"; do
+    [ -n "$l" ] || fail "a README key list is gone"
+    for p in $(providers); do printf '%s' "$l" | grep -qE "[(, ]$p[,)]" || fail "a README key list lacks $p: $l"; done
+  done
+}
+# SP4 AC8
+glm_minimax_recorded() {
+  local a e; a="$(tr '\n' ' ' < "$REPO/.ade/context/decisions/0002-providers-and-engines.md" | tr -s ' ')"
+  printf '%s' "$a" | grep -qF "GLM and MiniMax added, owner-only, off until tested (owner, 2026-12-08); GLM's 2026-11-29 drop reversed" || fail "ADR 0002 lacks the owner's decision"
+  e="$(awk '/^## GLM and MiniMax/{p=1; print; next} /^## /{p=0} p' "$REPO/.ade/context/engines.md")"; [ -n "$e" ] || fail "engines.md has no GLM and MiniMax section"
+  local w; for w in "$GLM_URL" "$MINIMAX_URL" ANTHROPIC_AUTH_TOKEN 'glm-5.4[1m]' 'MiniMax-M4[1m]' CLAUDE_CODE_AUTO_COMPACT_WINDOW "Claude Code 2.1.346" \
+    "Key shape" "could not be read" "| 2026-12-14 | glm |" "| 2026-12-14 | minimax |" "bin/keys set glm" "bin/keys set minimax"; do
+    printf '%s\n' "$e" | grep -qF -- "$w" || fail "engines.md's GLM and MiniMax section lacks [$w]"; done
 }
 # AC45 (m5)
 home_is_temp() { case "$HOME" in "$S"/*) ;; *) fail "HOME is not the suite's temp dir: $HOME" ;; esac; }
@@ -746,6 +841,7 @@ anthropic_path_unchanged deepseek_client_hub_refused deepseek_owned_hub_allowed 
 doctor_flags_client_hub_deepseek provider_env_creds_scrubbed folder_env_creds_dropped checkout_env_creds_refused
 helper_pins_hub_and_service merged_settings_removed_after_launch agents_no_go_refused no_settings_left_behind
 hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused suite_hermetic_and_clean
-kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go glm_muse_gone doctor_flags_dropped_provider"
+kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go muse_gone doctor_flags_dropped_provider
+glm_minimax_rows glm_minimax_dry_run glm_minimax_no_go providers_documented glm_minimax_recorded"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok

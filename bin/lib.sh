@@ -121,8 +121,8 @@ fi
 # Fields: base_url, secret (Keychain name for bin/secret), label (doctor), model/opus/sonnet/haiku/small (slots),
 # owner_only (1 = only in a hub with HUB_OWNED_BY_OWNER=1; owner rule 2026-11-09, ADR 0002; a row without it is owner-only too),
 # terms (why a client hub may not use it: the vendor's data terms, in one clause; story SP2).
-# kimi and qwen (story SP2): from each vendor's Claude Code guide, read 2026-11-29 (.ade/context/engines.md); no live run yet.
-providers() { echo "deepseek kimi qwen"; }
+# kimi and qwen (story SP2), glm and minimax (story SP4): from each vendor's Claude Code guide (.ade/context/engines.md); no live run yet.
+providers() { echo "deepseek kimi qwen glm minimax"; }
 provider_field() {
   case "$1:$2" in
     deepseek:base_url) echo "https://api.deepseek.com/anthropic" ;;
@@ -145,6 +145,19 @@ provider_field() {
     qwen:haiku|qwen:small) echo "qwen3.6-flash" ;;
     qwen:owner_only) echo 1 ;;
     qwen:terms) echo "no client has approved sending its code to Alibaba Cloud, which keeps prompts and responses up to 30 days" ;;
+    glm:base_url) echo "https://api.z.ai/api/anthropic" ;;
+    glm:secret) echo "glm-api-key" ;;
+    glm:label) echo "GLM (Z.ai) API key" ;;
+    glm:model|glm:opus|glm:sonnet) echo "glm-5.4" ;;
+    glm:haiku|glm:small) echo "glm-5.3-flash" ;;
+    glm:owner_only) echo 1 ;;
+    glm:terms) echo "no client has approved sending its code to Z.ai, which processes it in Singapore" ;;
+    minimax:base_url) echo "https://api.minimax.io/anthropic" ;;
+    minimax:secret) echo "minimax-api-key" ;;
+    minimax:label) echo "MiniMax API key" ;;
+    minimax:model|minimax:opus|minimax:sonnet|minimax:haiku|minimax:small) echo "MiniMax-M4" ;;
+    minimax:owner_only) echo 1 ;;
+    minimax:terms) echo "MiniMax's API data terms could not be read, so where it keeps prompts and whether it trains on them is unknown" ;;
     gemini:secret) echo "gemini-api-key" ;;
     gemini:label) echo "Gemini API key" ;;
     gemini:owner_only) echo 1 ;;
@@ -376,9 +389,9 @@ os.replace(tmp, dst)
 ' "$1" "$2"
 }
 # AI tools whose key bin/keys manages. A tool here need not be connected yet: a stored key enables nothing.
-key_tools() { echo "anthropic deepseek kimi qwen gemini telegram"; }
-key_secret() { case "$1" in anthropic) echo "anthropic-api-key" ;; deepseek|kimi|qwen) provider_field "$1" secret ;; gemini) echo "gemini-api-key" ;; telegram) channel_secret telegram ;; *) return 1 ;; esac; }
-key_source() { case "$1" in anthropic) echo "console.anthropic.com" ;; deepseek) echo "platform.deepseek.com" ;; kimi) echo "platform.kimi.ai, Kimi API Platform" ;; qwen) echo "Alibaba Cloud Model Studio, Singapore" ;; gemini) echo "aistudio.google.com" ;; telegram) echo "@BotFather in Telegram" ;; *) return 1 ;; esac; }
+key_tools() { echo "anthropic deepseek kimi qwen glm minimax gemini telegram"; }
+key_secret() { case "$1" in anthropic) echo "anthropic-api-key" ;; deepseek|kimi|qwen|glm|minimax) provider_field "$1" secret ;; gemini) echo "gemini-api-key" ;; telegram) channel_secret telegram ;; *) return 1 ;; esac; }
+key_source() { case "$1" in anthropic) echo "console.anthropic.com" ;; deepseek) echo "platform.deepseek.com" ;; kimi) echo "platform.kimi.ai, Kimi API Platform" ;; qwen) echo "Alibaba Cloud Model Studio, Singapore" ;; glm) echo "z.ai, a Standard API key (pay as you go)" ;; minimax) echo "platform.minimax.io, an M Plan key" ;; gemini) echo "aistudio.google.com" ;; telegram) echo "@BotFather in Telegram" ;; *) return 1 ;; esac; }
 # anthropic_settings_write <dst>: the settings of an Anthropic run with a stored API key (story H1): Claude Code reads the
 # key through apiKeyHelper (bin/secret anthropic-api-key, the hub and Keychain service pinned), never an environment variable
 anthropic_settings_write() {
