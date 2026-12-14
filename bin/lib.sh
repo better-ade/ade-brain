@@ -104,13 +104,17 @@ stale_repos() {
 }
 # _timeout_fallback <secs> <cmd...>: no timeout/gtimeout installed. Run in the background, sleep, then kill the
 # command and its children (so a pipe it holds open closes). Returns the command's status, or 124 if it was killed.
+# The watcher's exit says which (story TF1): 0 only when its sleep ran out, and from then on nothing stops it halfway. The
+# command can end before the watcher that killed its children does, so a live watcher does not mean "ended in time".
+# A deadline sleep does not take ("2sec") kills the command at once: it never runs without a limit.
 _timeout_fallback() {
   local s="$1" p w rc; shift
   "$@" & p=$!
-  ( sleep "$s"; pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null ) >/dev/null 2>&1 & w=$!
+  ( sleep "$s"; [ "$?" -le 128 ] || exit 1; trap '' TERM; pkill -P "$p"; kill "$p"; exit 0 ) >/dev/null 2>&1 & w=$!
   wait "$p" 2>/dev/null; rc=$?
-  if kill -0 "$w" 2>/dev/null; then pkill -P "$w" 2>/dev/null; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; return "$rc"; fi
-  return 124
+  pkill -P "$w" 2>/dev/null; kill "$w" 2>/dev/null
+  if wait "$w" 2>/dev/null; then return 124; fi
+  return "$rc"
 }
 # A timeout that works on macOS: GNU coreutils' gtimeout when installed, else the fallback above.
 if ! command -v timeout >/dev/null; then
@@ -1002,9 +1006,21 @@ browser_profile_dir() {
 }
 # browser_chromium: Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH, else ~/.cache/ms-playwright), the one bin/server
 # installs and the Playwright MCP drives; a system Chromium does not count
+# (on macOS: ~/Library/Caches/ms-playwright, the "Google Chrome for Testing" app inside chrome-mac*)
 browser_chromium() {
-  local c; for c in "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium-*/chrome-linux*/chrome; do [ -x "$c" ] && { echo "$c"; return 0; }; done
+  local c d
+  if [ "$(platform)" = macos ]; then d="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+    for c in "$d"/chromium-*/chrome-mac*/*.app/Contents/MacOS/*; do [ -f "$c" ] && [ -x "$c" ] && { echo "$c"; return 0; }; done
+    return 1; fi
+  for c in "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium-*/chrome-linux*/chrome; do [ -x "$c" ] && { echo "$c"; return 0; }; done
   return 1
+}
+# browser_ensure: install Playwright's Chromium with the pinned MCP's own Playwright when it is not there (no OS
+# packages: bin/server install adds those on Ubuntu); 0 when Chromium is there afterwards
+browser_ensure() {
+  browser_chromium >/dev/null && return 0
+  echo "browser: installing Chromium ($(browser_mcp_pkg) install-browser chromium)" >&2
+  hub_node_path; npx -y "$(browser_mcp_pkg)" install-browser chromium >&2 || { echo "browser: Chromium was not installed" >&2; return 1; }
 }
 # git_config_own <dir>: 0 when <dir> is the top of a git repo whose config no other checkout shares (not a linked
 # worktree, not a folder below a repo's top), so setting core.hooksPath there touches only this hub (story H3)
