@@ -35,3 +35,9 @@ projects/*/.claude/*.tmp
 ops/*/.claude/*.tmp
 projects/*/.mcp.json.*.tmp
 ops/*/.mcp.json.*.tmp
+
+# linked hubs (story HS3a, .ade/context/linked-hubs.md): only hubs/<name>/LINK.md is tracked; the fetch is in .local/hubs/
+hubs/*
+!hubs/*/
+hubs/*/*
+!hubs/*/LINK.md

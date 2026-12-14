@@ -27,6 +27,10 @@ How focus sessions and the main session notify each other. Code: `bin/events.py`
   over 500 characters (notify), empty, or any field matching a secret pattern (AWS, GitHub, GitLab, `sk-`, Slack,
   Google API, private key, JWT, bearer tokens, credentials in a URL, and after `password|secret|token|api key` plus
   `:` or `=` a run of 6+ non-space characters containing a digit or symbol; plain words there are allowed).
+- **Secret check (story SC1):** `events.py secret` runs those patterns on the text on stdin: exit 0 looks like a
+  secret, exit 1 clean. It needs no ST (or H): it reads no state, so an unset ST never reads as "no secret". Callers
+  (`bin/chat ask`) send only on exit 1 with nothing on stderr; exit 0 is refused as a secret, anything else (a crash
+  also exits 1, with a traceback on stderr) as a failed check.
 - **Routing:** a session never receives its own events. The main session (hub root) receives every event. A focus
   session receives `to` = its folder or `all`, plus `pushed` and `contract` events whose `repo` is one of its own
   checkouts (ACCESS.md, `repos_of`).

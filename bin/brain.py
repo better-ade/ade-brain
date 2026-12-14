@@ -26,8 +26,8 @@ EVAL_FILE = os.path.join("memory", "brain-eval.md")   # bin/brain eval's questio
 EVAL_LOG = os.path.join(HUB, ".local", "brain-eval.log")   # one line per eval run; local, never committed
 URL = os.environ.get("BRAIN_OLLAMA_URL", "http://localhost:11434").rstrip("/")
 MODEL = os.environ.get("BRAIN_MODEL", "nomic-embed-text")
-SKIP_DIRS = {".git", ".claude", "_bmad", "_bmad-output", "repos", "node_modules", ".local", "templates", "personas",
-             "tests", "test", "launchd", "dist", "build", "runs", "vendor", "target"}
+SKIP_DIRS = {".git", ".claude", "_bmad", "_bmad-output", "repos", "node_modules", ".local", "hubs", "templates",
+             "personas", "tests", "test", "launchd", "dist", "build", "runs", "vendor", "target"}
 EXTS = (".md", ".txt")
 PROJECT_DIRS = (".ade/context", ".ade/knowledge")   # the only parts of a code checkout the brain reads (story C4)
 MAX_CHUNK = 2000
@@ -93,7 +93,18 @@ def sources():
                     if f.endswith(".md"):
                         p = os.path.join(d, f)
                         out[f"{folder}: {name}/{os.path.relpath(p, repo)}"] = p
-    return out
+    # story BR1a-i: work notes are never indexed yet (BR1a-ii), whichever walk reached them
+    return {k: p for k, p in out.items() if not work_note(p)}
+
+
+def work_note(p):
+    """True for a path under <hub>/memory/users/*/work/, as written or once links are resolved."""
+    hub = os.path.realpath(HUB)
+    for q, root in ((os.path.abspath(p), os.path.abspath(HUB)), (os.path.realpath(p), hub)):
+        rel = [x.casefold() for x in os.path.relpath(q, root).split(os.sep)]   # macOS: Memory/Users/x/Work too
+        if len(rel) >= 5 and rel[:2] == ["memory", "users"] and rel[3] == "work":
+            return True
+    return False
 
 
 def display(p, rel_to):

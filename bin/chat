@@ -454,7 +454,10 @@ EOF
     exit "$rc" ;;
   ask) [ $# -eq 1 ] || usage; mkdir -p "$ASKS" && chmod 700 "$S/chat" || exit 1
     q="$(read_text)" || { echo "chat: the question comes on stdin (bin/chat ask <<'EOF' ... EOF)" >&2; exit 2; }
-    printf '%s' "$q" | ev_py secret && { echo "chat: refused: the question looks like it holds a secret; nothing sent" >&2; exit 2; }
+    # exit 0 = looks like a secret; exit 1 with nothing on stderr = clean; anything else (a crash) is refused (story SC1)
+    se="$(printf '%s' "$q" | ev_py secret 2>&1 >/dev/null)"; sr=$?
+    [ "$sr" = 0 ] && { echo "chat: refused: the question looks like it holds a secret; nothing sent" >&2; exit 2; }
+    [ "$sr" = 1 ] && [ -z "$se" ] || { echo "chat: refused: the secret check failed (exit $sr); nothing sent" >&2; exit 2; }
     # the question is cut to fit one message; the reply line never is
     [ "${#q}" -le 3500 ] || q="$(printf '%s' "$q" | python3 -I -c 'import sys; print(sys.stdin.read()[:3499] + "\u2026", end="")')"
     # a ref that exists (asked or answered) is never handed out again

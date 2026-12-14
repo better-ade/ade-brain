@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""pty_run.py [-i ANSWER]... -- CMD [ARG...]: run CMD with a pseudo-terminal as its stdin, stdout and stderr.
+"""pty_run.py [--hold | -i ANSWER...] -- CMD [ARG...]: run CMD with a pseudo-terminal as its stdin, stdout and stderr.
 
 Each -i ANSWER is typed as one line, ahead of time (the terminal queues them, as a person typing ahead would), and an
 end of input (Ctrl-D) follows the last one, so a question the answers do not cover ends instead of waiting.
+--hold types nothing, not even the end of input: a person who never answers (CMD's own wait limit is what ends it).
 Prints what the terminal showed (carriage returns removed) and exits with CMD's status; a CMD still running after
 PTY_RUN_TIMEOUT seconds (default 60) is killed and the exit status is 124. Python's standard library only, so the
 same script runs under macOS and Linux (bash 3.2 and bash 5 alike).
@@ -11,6 +12,9 @@ import os, select, signal, subprocess, sys, termios, time
 
 args = sys.argv[1:]
 answers = []
+hold = bool(args) and args[0] == "--hold"
+if hold:
+    args = args[1:]
 while args and args[0] == "-i":
     answers.append(args[1])
     args = args[2:]
@@ -24,7 +28,8 @@ eof = termios.tcgetattr(slave)[6][termios.VEOF]
 eof = eof if isinstance(eof, bytes) else bytes([eof])
 proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
 os.close(slave)
-os.write(master, b"".join(a.encode() + b"\n" for a in answers) + eof)
+if not hold:
+    os.write(master, b"".join(a.encode() + b"\n" for a in answers) + eof)
 
 out = b""
 deadline = time.time() + float(os.environ.get("PTY_RUN_TIMEOUT", "60"))

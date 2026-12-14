@@ -522,6 +522,8 @@ def count(own):
 
 
 def main(a):
+    # secret reads stdin only: it needs no state folder, so an unset ST never reads as "no secret" (story SC1)
+    if a[:1] == ["secret"]: return 0 if secret(sys.stdin.read()) else 1   # bin/chat ask, bin/choose: exit 0 = looks like a secret
     if not ST: return 1
     if a[:1] == ["count"] and len(a) == 2 and FROM_RE.match(a[1]):
         try: print(count("" if a[1] == "main" else a[1])); return 0
@@ -547,7 +549,6 @@ def main(a):
         for p in SECRETS: t = p.sub("[redacted]", t)
         sys.stdout.write(t); return 0
     if a[:1] == ["repair"]: return repair(a[1:] == ["--check"])
-    if a[:1] == ["secret"]: return 0 if secret(sys.stdin.read()) else 1   # bin/chat ask: exit 0 = looks like a secret
     own = a[1] if len(a) > 1 else ""
     try:
         if a[:1] == ["hook-tool"]: hook_tool(own); return 0

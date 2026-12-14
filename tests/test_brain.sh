@@ -85,4 +85,10 @@ for r, _, fs in os.walk("."):
 assert_eq "$after" "$before" "checkout_untouched"
 rm "$C/.ade/context/decisions/0001-x.md"; AGENT_OLLAMA_URL="$U" bin/brain index >/dev/null
 bin/brain search walrus | grep -q "0001-x.md" && fail "removed_file_dropped"
+# story HS3b, hs3b_brain_skips_hubs: a word only in hubs/ana/LINK.md is never indexed (a word in a folder's note is)
+mkdir -p hubs/ana; printf 'repo: https://example.invalid/quixotrelvane.git\nowner: quixotrelvane\nsince: 2026-12-09\n' > hubs/ana/LINK.md
+printf '# Note\nzorbladium is indexed\n' > projects/demo/notes/hs3b.md
+AGENT_OLLAMA_URL="$U" bin/brain index >/dev/null || fail "hs3b_brain_skips_hubs: index"
+bin/brain search zorbladium | grep -q "hs3b.md" || fail "hs3b_brain_skips_hubs: control: a folder's note is not indexed"
+bin/brain search quixotrelvane | grep -q . && fail "hs3b_brain_skips_hubs: hubs/ana/LINK.md is indexed: [$(bin/brain search quixotrelvane)]"
 echo ok

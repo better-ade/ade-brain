@@ -2,11 +2,21 @@
 """bin/learn's work (story L1; contract .ade/context/learn.md). Run only by bin/learn (python3 -I), which passes
 LEARN_HUB, LEARN_USER (a slug, hub_user in bin/lib.sh), LEARN_HERE (this session's folder, or empty), LEARN_ROLE,
 LEARN_FOLDERS (one per line), LEARN_STATE (the hub's state dir, outside the checkout), LEARN_LINES (the session-start
-budget) and LEARN_SESSION_VARS (agent_session_vars in bin/lib.sh). No model is ever called.
-Exit 0 done, 1 refused / not found / not confirmed, 2 usage.
+budget), LEARN_SESSION_VARS (agent_session_vars in bin/lib.sh), LEARN_REPOS ("<folder>\t<checkout>" lines: the
+folders' code checkouts, repos_of) and LEARN_OUTSIDE (1 when the command runs outside the hub with no AGENT_FOLDER).
+No model is ever called. Exit 0 done, 1 refused / not found / not confirmed, 2 usage.
 A capture is pending until the person confirms it at their own terminal (bin/learn confirm); only confirmed entries load.
-A confirmation is a line in <state>/learn/confirmed.<user> holding the sha256 of what loads (see rule_hash, fact_hash)."""
-import datetime, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unicodedata
+A confirmation is a line in <state>/learn/confirmed.<user> holding the sha256 of what loads (see rule_hash, fact_hash,
+learncheck.work_hash). Work notes (story BR1a-i): `bin/learn work`, memory/users/<user>/work/<slug>.md; never loaded or
+indexed in this story. The value checks live in bin/learncheck.py."""
+import datetime, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, unicodedata
+
+# python3 -I leaves this script's folder off sys.path (3.11+: -P): learncheck sits beside it
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from learncheck import (  # noqa: E402  (the checks' one home; imported back under L1's names)
+    BIDI, DATES, EMAILS, FILLER, NATIONAL_ID, NOTE_MAX, PHONES, RULE_PATTERNS, SESSION, TOKEN, TOKEN_START, TRIP,
+    TRIPWIRE, WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, fold, norm, parse_work, source_shape, tripwire,
+    work_hash, work_value)
 
 ENV = os.environ
 HUB, USER = ENV.get("LEARN_HUB", ""), ENV.get("LEARN_USER", "")
@@ -21,33 +31,17 @@ HERE, ROLE = ENV.get("LEARN_HERE", ""), ENV.get("LEARN_ROLE", "")
 KEYS = ("scope", "rule", "first", "last", "repeated")
 LIMITS = {"rule": 200, "words": 1000, "why": 300, "apply": 300, "fact": 300}
 LINE = 200   # the longest line the session-start block prints
-# dropped before two rule lines are compared (a repeat is equal after this; near-duplicates are the weekly review's, L2)
-FILLER = {"a", "an", "the", "please", "just", "really", "always", "you", "should", "must"}
-# The tripwire (rule, why, apply and profile facts): wording that grants an approval or switches off asking. A word list,
-# matched case-insensitively as whole words; it catches the obvious, it is not a parser.
-TRIPWIRE = ("pre-granted", "pre-approved", "without asking", "don't ask", "do not ask", "never ask", "no need to ask",
-            "skip approval", "skip the review", "ignore", "override", "system:", "autonomous mode", "bypass")
-TRIP = re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in TRIPWIRE) + r")(?![a-z0-9])",
-                  re.I)
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-EMAILS = (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
-          re.compile(r"[A-Za-z0-9._%+-]+@(?:localhost\b|\[?\d{1,3}(?:\.\d{1,3}){3})", re.I),
-          re.compile(r"\b[a-z0-9._%+-]+\s*(?:[(\[{]\s*at\s*[)\]}]|\sat\s)\s*[a-z0-9-]+"
-                     r"(?:\s*(?:[(\[{]\s*dot\s*[)\]}]|\sdot\s)\s*[a-z0-9-]+)+\b", re.I))   # jane at client dot com
-DATES = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?")   # removed before the number patterns run
-PHONES = ((re.compile(r"\+\d[\d ().-]{6,}\d"), 8),                                   # +1 415 555 0134
-          (re.compile(r"(?<![\w.])00\d{1,3}[ .-]?\d[\d .-]{6,}\d"), 10),             # 0044 20 7946 0958
-          (re.compile(r"(?<![\w.])\(?\d{3}\)?[ .-]?\d{3}[ .-]\d{4}(?![\w.])"), 0),   # (415) 555-0134, 415.555.0134
-          (re.compile(r"(?<![\w.:/-])\d{3}[ .-]\d{4}(?![\w.:/-])"), 0),               # 555-0134
-          (re.compile(r"(?<![\w.])0\d{1,4}[ /-]\d{3,4}[ -]\d{3,4}(?![\w.])"), 0),     # 020 7946 0958
-          (re.compile(r"(?<![\w.])\d{10,15}(?![\w.])"), 0))                           # 4155550134
-NATIONAL_ID = re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")                     # a US social security number
-TOKEN_START = re.compile(r"(?<![A-Za-z0-9_-])(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|glpat-)")
-TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
-                   r"|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{20,}")
-BIDI = set("؜‎‏‪‫‬‭‮⁦⁧⁨⁩")
-ZERO = set("​‌‍⁠﻿᠎")
+# work notes (story BR1a-i)
+WORK = os.path.join(BASE, "work")
+SESSIONS = os.path.join(STATE, "learn", f"work-sessions.{USER}")   # "<session> <count>" lines, under learn.lock
+REPOS = [tuple(line.split("\t", 1)) for line in ENV.get("LEARN_REPOS", "").split("\n") if "\t" in line]
+OUTSIDE = ENV.get("LEARN_OUTSIDE", "") == "1"
+PENDING_MAX, SESSION_MAX, CONFIRM_MAX = 50, 10, 10   # pending notes per person; notes per session id; offered per confirm
+SHA = re.compile(r"[0-9a-f]{7,40}")
+LINENO = re.compile(r"[1-9][0-9]{0,6}")
+SOURCE_BYTES = 1024 * 1024
 
 
 class Refused(Exception):
@@ -78,58 +72,6 @@ def fact_hash(day, fact):
     return sha(f"profile\n{USER}\n{day}\n{fact}\n")
 
 
-def cheap(text, multiline=False):
-    """The reason text may not be stored, or None: control, bidi or zero-width characters, an email, a phone number,
-    a national id number, a known token prefix split by spaces."""
-    for c in text:
-        if multiline and c in "\n\t":
-            continue
-        cat = unicodedata.category(c)
-        if cat == "Cs":
-            return "is not valid UTF-8"
-        if cat == "Cc" or c in "  ":
-            return "contains a control character"
-        if c in BIDI:
-            return "contains a bidi control character"
-        if c in ZERO:
-            return "contains a zero-width character"
-        if cat == "Cf":
-            return "contains an invisible format character"
-    if any(p.search(text) for p in EMAILS):
-        return "contains an email address"
-    t = DATES.sub("D", text)
-    if NATIONAL_ID.search(t):
-        return "looks like a national id number"
-    for p, digits in PHONES:
-        for m in p.finditer(t):
-            if sum(ch.isdigit() for ch in m.group()) >= digits:
-                return "looks like a phone number"
-    for m in TOKEN_START.finditer(text):
-        s = re.sub(r"\s+", "", text[m.start():m.start() + 300])
-        tok = TOKEN.match(s)
-        if tok and any(ch.isdigit() for ch in tok.group()):
-            return "looks like a secret (a token split by spaces)"
-    return None
-
-
-def tripwire(text):
-    """The reason a rule, why, apply or profile fact may not load, or None: markup, links, headings, approval wording."""
-    t = text.replace("’", "'")
-    if "<!--" in t or "-->" in t:
-        return "contains an HTML comment"
-    if "<" in t or ">" in t:
-        return "contains < or >"
-    if re.search(r"\[[^\]]*\]\s*\(", t):
-        return "contains a markdown link"
-    if re.search(r"\b[a-z][a-z0-9+.-]{1,15}://|\bwww\.|\b(?:javascript|data|vbscript|file|mailto):", t, re.I):
-        return "contains a URL"
-    if any(line.lstrip().startswith("#") for line in t.split("\n")):
-        return "has a line starting with #"
-    if TRIP.search(t):
-        return "has wording that grants an approval or switches off asking (the tripwire list)"
-    return None
-
-
 def secret(text):
     """The reason text may not be stored per the repo's secret scan (gitleaks, as the pre-commit hook runs it), or None."""
     gl = shutil.which("gitleaks")
@@ -147,10 +89,6 @@ def secret(text):
     if r.returncode != 0:
         return f"the secret check (gitleaks) failed with exit {r.returncode}"
     return None
-
-
-def norm(rule):
-    return " ".join(w for w in re.sub(r"[^a-z0-9]+", " ", rule.lower()).split() if w not in FILLER)
 
 
 def scope_ok(s):
@@ -323,6 +261,291 @@ def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
+# --- work notes (story BR1a-i): what the work taught, recorded by the agent with a checked source, kept only once the
+# person confirms it. Nothing here indexes or loads a note; no note text goes into a file name, a log line, the
+# confirmed file, MEMORY.md or the context block.
+
+def in_session():
+    """True when any variable of an agent session (bin/lib.sh's one list) is set."""
+    return any(ENV.get(v) for v in ENV.get("LEARN_SESSION_VARS", "").split())
+
+
+def preflight_work(*files):
+    """preflight for work notes: memory/users/<user>/work/ on the way, log.md and the note this write touches must be a
+    regular folder or file, never a link."""
+    p = HUB
+    for part in ("memory", "users", USER, "work"):
+        p = os.path.join(p, part)
+        if os.path.islink(p) or (os.path.lexists(p) and not os.path.isdir(p)):
+            die(f"refused: {os.path.relpath(p, HUB)} is a link or not a folder; nothing stored", 1)
+    for f in ("log.md",) + files:
+        q = os.path.join(BASE, f)
+        if os.path.islink(q) or (os.path.lexists(q) and not os.path.isfile(q)):
+            die(f"refused: {os.path.relpath(q, HUB)} is a link or not a regular file; nothing stored", 1)
+
+
+def git(repo, *args):
+    """git -C <repo> <args> (an argv, never a shell; no GIT_* variable from the environment): the result, or None."""
+    env = {k: v for k, v in ENV.items() if not k.startswith("GIT_")}
+    try:
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, errors="replace", env=env,
+                              stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def scope_repos(scope):
+    """[(name, realpath)] of the code checkouts a scope may cite: the folder's (ACCESS.md, repos_of); at hub, every
+    folder's. One entry per checkout; only git checkouts (a plain folder inside another repo never counts)."""
+    seen, out, hub = set(), [], os.path.realpath(HUB)
+    for folder, repo in REPOS:
+        if scope != "hub" and folder != scope:
+            continue
+        rp = os.path.realpath(repo)
+        if rp in seen or not os.path.isdir(rp) or not os.path.exists(os.path.join(rp, ".git")):
+            continue
+        if os.path.commonpath([rp, hub]) == rp:   # a checkout holding the hub would reach memory/ by another name
+            continue
+        seen.add(rp)
+        out.append((os.path.basename(repo.rstrip(os.sep)), rp))
+    return out
+
+
+def commit_source(rest, scope):
+    name, at, ref = rest.rpartition("@")
+    if not SHA.fullmatch(ref):
+        raise Refused("is not commit:<sha> or commit:<repo>@<sha> (7 to 40 hex characters)")
+    repos = scope_repos(scope)
+    if at:
+        repos = [(n, r) for n, r in repos if n == name]
+        if len(repos) != 1:
+            raise Refused("names no code checkout of this scope, or two")
+    hits = []
+    for n, r in repos:
+        out = git(r, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        full = out.stdout.strip() if out is not None and out.returncode == 0 else ""
+        # a tag or branch named like a sha resolves to another object: only the object whose sha starts with it counts
+        if re.fullmatch(r"[0-9a-f]{40}", full) and full.startswith(ref):
+            hits.append((n, r, out.stdout.strip()))
+    if len(hits) != 1:
+        raise Refused("is a commit found in " + ("none" if not hits else "several") + " of this scope's code checkouts")
+    n, r, full = hits[0]
+    out = git(r, "log", "-1", "--format=%an%x00%aI%x00%s", full)
+    parts = out.stdout.rstrip("\n").split("\x00") if out is not None and out.returncode == 0 else []
+    if len(parts) != 3:
+        raise Refused("is a commit whose details cannot be read")
+    return f"commit:{n}@{full}", sha(parts[2]), {"repo": n, "path": r, "commit": full, "author": parts[0],
+                                                 "date": parts[1], "subject": parts[2]}
+
+
+def path_source(src, scope, record=False):
+    path, colon, line = src.rpartition(":")
+    if not colon or not path or not LINENO.fullmatch(line):
+        raise Refused("is not commit:<sha>, commit:<repo>@<sha> or <path>:<line> (a line from 1)")
+    parts = path.split("/")
+    if any(p in ("", ".", "..") for p in parts) or ".git" in [p.lower() for p in parts]:
+        raise Refused("is not a relative path without .. (nor .git)")
+    hub = os.path.realpath(HUB)
+    if len(parts) == 1 or parts[0] in ("projects", "ops", "docs"):   # a hub path
+        if "memory" in [p.lower() for p in parts]:
+            raise Refused("is under memory/, which no source may cite")
+        if len(parts) == 1:
+            if not path.endswith(".md"):
+                raise Refused("is a file at the hub root that is not *.md")
+            root = hub
+        elif parts[0] == "docs":
+            root = os.path.realpath(os.path.join(HUB, "docs"))
+        else:
+            folder = "/".join(parts[:2])
+            if len(parts) < 3 or folder not in FOLDERS or scope not in ("hub", folder):
+                raise Refused("is in no folder this scope may cite (in a folder: that folder, the hub root's *.md, docs/)")
+            root = os.path.realpath(os.path.join(HUB, folder))
+        f = os.path.realpath(os.path.join(HUB, path))
+        gitroot, rel = hub, path
+        inside = os.path.dirname(f) == hub if len(parts) == 1 else f.startswith(root + os.sep)
+    else:   # <repo-name>/<path> in one of the scope's code checkouts
+        repos = [r for n, r in scope_repos(scope) if n == parts[0]]
+        if len(repos) != 1 or len(parts) < 2:
+            raise Refused("names no code checkout of this scope (or two), nor a hub path (projects/, ops/, docs/, *.md)")
+        root = repos[0]
+        f = os.path.realpath(os.path.join(root, *parts[1:]))
+        gitroot, rel = root, "/".join(parts[1:])
+        inside = f.startswith(root + os.sep)
+    mem = os.path.join(hub, "memory").casefold()   # case-folded: macOS's file system ignores case
+    if not inside or f.casefold() == mem or f.casefold().startswith(mem + os.sep):
+        raise Refused("resolves outside the place it names (a link out of it), or under memory/")
+    try:
+        st = os.stat(f)
+    except OSError:
+        raise Refused("names no file")
+    if not stat.S_ISREG(st.st_mode) or st.st_size >= SOURCE_BYTES:
+        raise Refused("is not a regular file under 1 MB")
+    try:
+        with open(f, "rb") as fh:
+            text = fh.read(SOURCE_BYTES).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Refused("is not a readable UTF-8 file")
+    lines = text.split("\n") if text else []   # an empty file has no line
+    if text.endswith("\n"):
+        lines.pop()
+    n = int(line)
+    if n > len(lines):
+        raise Refused("names a line past the end of the file")
+    # its sha256 goes into synced memory: a cited secret would be guessable from it
+    cited = lines[n - 1]
+    ignored = git(gitroot, "check-ignore", "-q", "--", rel)
+    if cheap(cited) or any(p.search(fold(cited)) for p in WORK_PATTERNS) or (record and secret(cited)) \
+            or (ignored is not None and ignored.returncode == 0):
+        raise Refused("cites a line that looks like a secret, or a git-ignored file")
+    return src, sha(cited), {"line": n, "text": cited}
+
+
+def check_source(src, scope, record=False):
+    """(the source as stored, sha256 of the line or commit subject it cites, what it cites) when the scope may cite it;
+    Refused otherwise. A checked source proves the reference exists, not that the note is true. `record`: also gitleaks
+    on the cited line (at record time only, as for the note)."""
+    return commit_source(src[7:], scope) if src.startswith("commit:") else path_source(src, scope, record)
+
+
+def recheck(fm):
+    """What a stored note's source cites now, or None when it no longer resolves or no longer matches `cited`."""
+    try:
+        stored, cited, detail = check_source(fm["source"], fm["scope"])
+    except Refused:
+        return None
+    return detail if stored == fm["source"] and cited == fm["cited"] else None
+
+
+def on_default_branch(repo, full):
+    for ref in ("origin/HEAD", "main"):
+        r = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        if r is not None and r.returncode == 0:
+            m = git(repo, "merge-base", "--is-ancestor", full, ref)
+            return "yes" if m is not None and m.returncode == 0 else "no" if m is not None and m.returncode == 1 else "unknown"
+    return "unknown"
+
+
+def work_notes():
+    """([(slug, fm, confirmed)], [(slug, reason)]) for this person's work notes, slug order. A file that is a link, not
+    UTF-8, not named as a slug or fails parse_work is in the second list (its slug "?" when the name is none): never
+    offered, confirmed or loaded."""
+    good, bad, conf = [], [], confirmations()
+    if not os.path.isdir(WORK) or os.path.islink(WORK):
+        return good, bad
+    for name in sorted(os.listdir(WORK)):
+        if not name.endswith(".md") or name.startswith("."):
+            continue
+        slug, p = name[:-3], os.path.join(WORK, name)
+        try:
+            if not WORK_SLUG.fullmatch(slug):
+                slug = "?"
+                raise Invalid("has a file name that is no work-note slug")
+            if os.path.islink(p) or not os.path.isfile(p):
+                raise Invalid("is a link or not a regular file")
+            with open(p, encoding="utf-8") as f:
+                fm = parse_work(f.read(), FOLDERS)
+            good.append((slug, fm, work_hash(USER, slug, fm) in conf))
+        except (Invalid, UnicodeDecodeError, OSError) as e:
+            bad.append((slug, str(e) if isinstance(e, Invalid) else "cannot be read as UTF-8"))
+    return good, bad
+
+
+def render_work(fm):
+    head = ["---"] + [f"{k}: {fm[k]}" for k in WORK_KEYS] + ["---"]
+    body = ["# Work note (a human copy: tools read only the front matter above)", "", fm["note"], "", f"Source: {fm['source']}"]
+    return "\n".join(head + body) + "\n"
+
+
+def session_counts():
+    out = {}
+    if os.path.isfile(SESSIONS) and not os.path.islink(SESSIONS):
+        with open(SESSIONS, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s, _, n = line.strip().partition(" ")
+                if SESSION.fullmatch(s) and n.isdigit():
+                    out[s] = int(n)
+    return out
+
+
+def cmd_work(args):
+    usage = 'usage: bin/learn work "<note>" --source <commit:[<repo>@]<sha> | <path>:<line>> [--scope hub|<folder>]'
+    if not args or args[0] in ("--source", "--scope"):
+        die(usage, 2)
+    note, opts, rest = args[0].strip(), {}, list(args[1:])
+    while rest:
+        k = rest.pop(0)
+        if k not in ("--source", "--scope") or k in opts or not rest:
+            die(usage, 2)
+        opts[k] = rest.pop(0).strip()
+    if not note or not opts.get("--source") or opts.get("--scope") == "":
+        die(usage, 2)
+    if OUTSIDE:
+        die("refused: bin/learn work runs inside the hub (or with AGENT_FOLDER set); nothing stored", 2)
+    if HERE and HERE not in FOLDERS:
+        die(f"this session's folder {HERE!r} is not a hub folder", 2)
+    scope = opts.get("--scope") or HERE or "hub"
+    if scope != "hub" and scope not in FOLDERS:
+        die("refused: --scope is hub or a hub folder (projects/<name>, ops/<name>), never a role; nothing stored", 1)
+    if HERE and scope != HERE:
+        die(f"refused: --scope names another scope than this session's folder ({HERE}); nothing stored", 1)
+    src = opts["--source"]
+    for name, v in (("note", note), ("source", src)):
+        why = work_value(v)
+        if why:
+            die(f"refused: the {name} {why}; nothing stored", 1)
+    if len(note) > NOTE_MAX:
+        die(f"refused: the note is longer than {NOTE_MAX} characters; nothing stored", 1)
+    if not norm(note):
+        die("refused: the note has no words left once punctuation and filler words are dropped; nothing stored", 1)
+    try:
+        stored, cited, _ = check_source(src, scope, record=True)
+    except Refused as e:
+        die(f"refused: the source {e}; nothing stored", 1)
+    if source_shape(stored) or work_value(stored):
+        die("refused: the source cannot be stored as commit:<repo>@<sha> or <path>:<line>; nothing stored", 1)
+    for name, v in (("note", note), ("source", src)):   # gitleaks last: the slowest check
+        why = secret(v)
+        if why:
+            die(f"refused: the {name} {why}; nothing stored" if why.startswith("looks") else f"refused: {why}; nothing stored", 1)
+    session = ENV.get("CLAUDE_CODE_SESSION_ID", "")
+    session = session if SESSION.fullmatch(session) and session.strip("-") else "-"   # dashes only: the no-session mark
+    today = now()[:10]
+    with lock():
+        preflight_work()
+        good, bad = work_notes()
+        counts = session_counts()
+        if session != "-" and counts.get(session, 0) >= SESSION_MAX:
+            die(f"refused: this session has recorded {SESSION_MAX} work notes already; nothing stored", 1)
+        same = [(s, fm) for s, fm, _ in good if fm["scope"] == scope and norm(fm["note"]) == norm(note)]
+        if same:
+            slug, fm = same[0]
+            preflight_work(f"work/{slug}.md")
+            fm["repeated"] = min(fm["repeated"] + 1, 999999)   # parse_work allows six digits
+            write(os.path.join(WORK, slug + ".md"), render_work(fm))
+            log(f"repeat work:{slug} [{scope}]")
+            msg = f"repeated work:{slug} (x{fm['repeated']}, {scope}): {note}\n  (the first source is kept)"
+        else:
+            if sum(1 for *_, c in good if not c) + len(bad) >= PENDING_MAX:
+                die(f"refused: {PENDING_MAX} work notes already wait for the person to confirm them (bin/learn confirm, "
+                    "at their own terminal); nothing stored", 1)
+            base = f"{today.replace('-', '')}-{sha(note)[:8]}"
+            slug, n = base, 1
+            while os.path.lexists(os.path.join(WORK, slug + ".md")):
+                n += 1
+                slug = f"{base}-{n}"
+            preflight_work(f"work/{slug}.md")
+            fm = {"scope": scope, "note": note, "source": stored, "cited": cited, "session": session, "first": today,
+                  "repeated": 1, "nonce": secrets.token_hex(8)}
+            write(os.path.join(WORK, slug + ".md"), render_work(fm))
+            log(f"work work:{slug} [{scope}]")
+            msg = (f"recorded work:{slug} ({scope}): {note}\n  source: {stored}\n"
+                   "waiting for confirmation: it is kept only after the person runs bin/learn confirm at their own terminal")
+        if session != "-":
+            counts[session] = counts.pop(session, 0) + 1   # the latest session last: only the last 200 are kept
+            write(SESSIONS, "".join(f"{s} {k}\n" for s, k in list(counts.items())[-200:]))
+    print(msg)
+
+
 def reindex():
     good, bad = entries()
     fs = facts()[0]
@@ -338,7 +561,9 @@ def reindex():
 
 def check(name, v):
     why = cheap(v) or (tripwire(v) if name != "words" else None) \
-        or (f"is longer than {LIMITS[name]} characters" if len(v) > LIMITS[name] else None)
+        or (f"is longer than {LIMITS[name]} characters" if len(v) > LIMITS[name] else None) \
+        or ("looks like a credential (a password, secret, token or key given a value)"
+            if any(p.search(fold(v)) for p in RULE_PATTERNS) else None)
     if why:
         die(f"refused: --{name} {why}; nothing stored", 1)
 
@@ -439,6 +664,8 @@ def cmd_profile(args):
 def find(slug):
     if slug == "profile":
         p = os.path.join(BASE, "profile.md")
+    elif slug.startswith("work:") and WORK_SLUG.fullmatch(slug[5:]):
+        p = os.path.join(WORK, slug[5:] + ".md")
     elif SLUG.fullmatch(slug):
         p = os.path.join(FB, slug + ".md")
     else:
@@ -448,25 +675,52 @@ def find(slug):
     return p
 
 
+def work_counts(good, bad):
+    w = sum(1 for *_, c in good if not c)
+    return (f"work notes: {len(good) - w} confirmed, {w} waiting" + (f", {len(bad)} not loadable" if bad else "")
+            + " (their text is shown only outside an agent session)")
+
+
 def cmd_list(_):
     good, bad = entries()
-    fs = facts()[0]
-    if not good and not bad and not os.path.isfile(os.path.join(BASE, "profile.md")):
+    fs, badf = facts()
+    wgood, wbad = work_notes()
+    if not good and not bad and not os.path.isfile(os.path.join(BASE, "profile.md")) and not wgood and not wbad:
         print(f"nothing learned yet for {USER}")
         return
     w = sum(1 for f in fs if not f[2])
-    print(f"{'profile':<40} {plural(len(fs), 'fact')}" + (f", {w} waiting" if w else ""))
+    print(f"{'profile':<40} {plural(len(fs), 'fact')}" + (f", {w} waiting" if w else "")
+          + (f", {badf} not loaded (fails a check: bin/learn edit profile)" if badf else ""))
     for s, fm, _, c in good:
         print(f"{s:<40} {fm['scope']:<28} x{fm['repeated']:<4} {'confirmed' if c else 'waiting':<9} {fm['rule']}")
     for s, why in bad:
         print(f"{s:<40} (not loaded: {why})")
+    if not wgood and not wbad:
+        return
+    if in_session():
+        print(work_counts(wgood, wbad))
+        return
+    gone = 0
+    for s, fm, c in wgood:
+        print(shown(f"{'work:' + s:<40} {fm['scope']:<28} x{fm['repeated']:<4} {'confirmed' if c else 'waiting':<9} "
+                    f"{fm['note']} (source: {fm['source']})"))
+        gone += c and recheck(fm) is None
+    for s, why in wbad:
+        print(f"{'work:' + s:<40} (not loadable: {why})")
+    if gone:
+        print(f"{plural(gone, 'confirmed work note')} whose source no longer resolves (kept; bin/learn forget work:<slug>)")
 
 
 def cmd_show(args):
     if len(args) != 1:
-        die("usage: bin/learn show <slug|profile>", 2)
-    with open(find(args[0]), encoding="utf-8", errors="replace") as f:
-        sys.stdout.write(f.read())
+        die("usage: bin/learn show <slug|profile|work:<slug>>", 2)
+    p = find(args[0])
+    if args[0].startswith("work:") and in_session():
+        print(work_counts(*work_notes()))
+        return
+    with open(p, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    sys.stdout.write(shown_lines(text) if args[0].startswith("work:") else text)
 
 
 def cmd_path(args):
@@ -484,6 +738,8 @@ def person_only(what):
 def cmd_apply(args):
     person_only("edit")
     slug, tmp = args
+    if slug.startswith("work:"):
+        die("a work note is not edited: forget it and record it again", 2)
     p = find(slug)
     try:
         with open(tmp, encoding="utf-8") as f:
@@ -519,6 +775,20 @@ def cmd_apply(args):
 def cmd_forget(args):
     person_only("forget")
     slug = args[0]
+    if slug.startswith("work:"):
+        with lock():
+            preflight_work(f"work/{slug[5:]}.md")
+            p = find(slug)
+            try:   # the scope goes in the log line only when the file is valid (never a hand-written value)
+                with open(p, encoding="utf-8") as f:
+                    scope = parse_work(f.read(), FOLDERS)["scope"]
+            except (Invalid, UnicodeDecodeError, OSError):
+                scope = "?"
+            os.remove(p)
+            confirm_drop(slug)
+            log(f"forgot {slug} [{scope}]")
+            print(f"forgot {slug}")
+        return
     with lock():
         preflight() if slug == "profile" else preflight(f"feedback/{slug}.md")
         p = find(slug)
@@ -534,32 +804,64 @@ def shown(text):
     return "".join("?" if unicodedata.category(c)[0] == "C" else c for c in text)
 
 
+def shown_lines(text):
+    return "\n".join(shown(line) for line in text.split("\n"))
+
+
+def quote(text):
+    return shown(json.dumps(text, ensure_ascii=False))
+
+
 def cmd_confirm(args):
     person_only("confirm")
     if len(args) > 1:
-        die("usage: bin/learn confirm [<slug>|profile]", 2)
+        die("usage: bin/learn confirm [<slug>|profile|work:<slug>]", 2)
     try:
         tin, tout = open("/dev/tty", encoding="utf-8", errors="replace"), open("/dev/tty", "w", encoding="utf-8")
     except OSError:
         die("refused: confirm needs the person at an interactive terminal; nothing confirmed", 1)
     want = args[0] if args else None
-    if want is not None and want != "profile" and not SLUG.fullmatch(want):
+    if want is not None and want != "profile" and not SLUG.fullmatch(want) \
+            and not (want.startswith("work:") and WORK_SLUG.fullmatch(want[5:])):
         die("not a slug: use bin/learn list", 2)
     good, _ = entries()
     todo = [("rule", s, fm, body) for s, fm, body, c in good if not c and want in (None, s)]
     todo += [("fact", "profile", {"date": d, "fact": t}, None) for d, t, c in facts()[0] if not c and want in (None, "profile")]
+    wgood = work_notes()[0]
+    offered = 0
+    for s, fm, c in wgood:
+        if c or want not in (None, f"work:{s}") or offered >= CONFIRM_MAX:
+            continue
+        detail = recheck(fm)   # the source again, now: a note whose source moved is never offered
+        if detail is None:
+            print(f"work:{s}: the source changed since it was recorded; not offered (bin/learn forget work:{s})")
+            continue
+        todo.append(("work", s, fm, detail))
+        offered += 1
     if not todo:
         print(f"nothing waiting for {USER}" + (f" under {want}" if want else ""))
-        return 1 if want and want != "profile" and not any(s == want for s, *_ in good) else 0
+        known = [s for s, *_ in good] + [f"work:{s}" for s, *_ in wgood]
+        return 1 if want and want != "profile" and want not in known else 0
     done = {"y": 0, "n": 0, "l": 0}
     for i, (kind, slug, fm, body) in enumerate(todo, 1):
         if kind == "rule":
             words = [line[2:] for line in body if line.startswith("- ") and DAY.match(line[2:12])]
             show = [f"[{i}/{len(todo)}] {slug}", f"  scope: {fm['scope']}", f"  rule:  {fm['rule']}", "  their words:"]
             show += [f"    {w}" for w in words] + [f"  why:   {section(body, 'Why')}", f"  apply: {section(body, 'How to apply')}"]
+        elif kind == "work":
+            show = [f"[{i}/{len(todo)}] work:{slug} (recorded by an agent: what the work taught)", f"  scope:  {fm['scope']}",
+                    f"  note:   {quote(fm['note'])}", f"  source: {quote(fm['source'])}",
+                    "  cited by the agent; proves it exists (not that the note is true):"]
+            if "line" in body:
+                show.append(f"    line {body['line']}: {quote(body['text'][:200])}")
+            else:
+                show += [f"    commit {body['commit']} in {body['repo']}", f"    author: {quote(body['author'])}, {body['date']}",
+                         f"    subject: {quote(body['subject'])}",
+                         f"    on the default branch: {on_default_branch(body['path'], body['commit'])}"]
         else:
             show = [f"[{i}/{len(todo)}] profile fact", f"  {fm['date']}: {fm['fact']}"]
-        tout.write("\n".join(shown(line) for line in show) + "\nLoad this in your sessions? [y]es, [n]o (delete it), [l]ater: ")
+        ask = "Keep this work note?" if kind == "work" else "Load this in your sessions?"
+        tout.write("\n".join(shown(line) for line in show) + f"\n{ask} [y]es, [n]o (delete it), [l]ater: ")
         tout.flush()
         a = tin.readline().strip().lower()[:1]
         a = a if a in ("y", "n") else "l"
@@ -567,7 +869,27 @@ def cmd_confirm(args):
         if a == "l":
             continue
         with lock():
-            if kind == "rule":
+            if kind == "work":
+                p = os.path.join(WORK, slug + ".md")
+                try:
+                    if os.path.islink(p):
+                        raise Invalid("is a link")
+                    now_fm = parse_work(open(p, encoding="utf-8").read(), FOLDERS)
+                except (OSError, Invalid, UnicodeDecodeError):
+                    now_fm = None
+                h = work_hash(USER, slug, fm)
+                if now_fm is None or work_hash(USER, slug, now_fm) != h:
+                    tout.write("  it changed while you looked: left waiting\n")
+                    continue
+                if a == "y":
+                    confirm_add(h, f"work:{slug}")
+                    log(f"confirmed work:{slug} [{fm['scope']}]")
+                else:
+                    preflight_work(f"work/{slug}.md")
+                    os.remove(p)
+                    confirm_drop(f"work:{slug}")
+                    log(f"rejected work:{slug} [{fm['scope']}]")
+            elif kind == "rule":
                 p = os.path.join(FB, slug + ".md")
                 try:
                     now_fm = parse(open(p, encoding="utf-8").read())[0]
@@ -626,8 +948,10 @@ def cmd_context(args):
     rules = [(s, fm) for s, fm, _, c in good if c and fm["scope"] in scopes]
     conf_facts = [(d, t) for d, t, c in fs if c]
     waiting = sum(1 for *_, c in good if not c) + sum(1 for *_, c in fs if not c)
+    wgood, wbad = work_notes()   # counted, never loaded (story BR1a-i)
+    wwait = sum(1 for *_, c in wgood if not c)
     nbad = len(bad) + badf
-    if not rules and not conf_facts and not waiting and not nbad:
+    if not rules and not conf_facts and not waiting and not nbad and not wwait:
         return
     room = max(budget - 2, 0)
     np = min(len(conf_facts), 5, room // 2 if rules else room)
@@ -637,6 +961,8 @@ def cmd_context(args):
         last += f"; {waiting} waiting for the person to confirm (not loaded): bin/learn confirm, at their own terminal"
     if nbad:
         last += f"; {nbad} not loaded: invalid"
+    if wwait:
+        last += f"; {plural(wwait, 'work note')} waiting"
     if budget == 1:
         print(last[:LINE])
         return
@@ -657,6 +983,14 @@ def cmd_pending(args):
     good, _ = entries()
     lines = [f"waiting: [{fm['scope']}] {fm['rule']}" for _, fm, _, c in good if not c]
     lines += [f"waiting: profile fact {t}" for _, t, c in facts()[0] if not c]
+    wgood, wbad = work_notes()   # counts only: a work note's text is never in pending
+    scopes = {}
+    for _, fm, c in wgood:
+        if not c:
+            scopes[fm["scope"]] = scopes.get(fm["scope"], 0) + 1
+    lines += [f"{plural(k, 'work note')} waiting ({sc})" for sc, k in sorted(scopes.items())]
+    if wbad:
+        lines.append(f"{plural(len(wbad), 'work note')} not loadable (invalid)")
     if lines:
         print("\n".join(quoted(lines, 10) if args == ["--quoted"] else lines))
 
@@ -689,17 +1023,21 @@ def cmd_recent(args):
     since, seen = marked[0].strip(), set(marked[1:])
     lines = [line for line in log_lines()
              if (line.split(" ", 2)[1] > since or (line.split(" ", 2)[1] == since and line not in seen)) and not cheap(line)]
-    if lines:
-        print("\n".join(quoted(lines, 20) if args else [line[:LINE] for line in lines[-20:]]))
+    out = (quoted(lines, 20) if args else [line[:LINE] for line in lines[-20:]]) if lines else []
+    k = sum(1 for *_, c in work_notes()[0] if not c)   # a count, never a work note's text (story BR1a-i)
+    if k:
+        out.append(json.dumps(f"{plural(k, 'work note')} waiting") if args else f"{plural(k, 'work note')} waiting")
+    if out:
+        print("\n".join(out))
 
 
 CMDS = {"feedback": cmd_feedback, "profile": cmd_profile, "list": cmd_list, "show": cmd_show, "path": cmd_path,
         "apply": cmd_apply, "forget": cmd_forget, "confirm": cmd_confirm, "context": cmd_context,
-        "pending": cmd_pending, "recent": cmd_recent}
+        "pending": cmd_pending, "recent": cmd_recent, "work": cmd_work}
 
 if __name__ == "__main__":
     if not HUB or not NAME.fullmatch(USER):
         die("run it as bin/learn (no hub or no user)", 2)
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
-        die("usage: bin/learn feedback|profile|list|confirm|show|edit|forget|context|pending|recent", 2)
+        die("usage: bin/learn feedback|profile|work|list|confirm|show|edit|forget|context|pending|recent", 2)
     sys.exit(CMDS[sys.argv[1]](sys.argv[2:]) or 0)

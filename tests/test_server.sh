@@ -3,7 +3,8 @@
 # bash tests/test_server.sh [check ...] runs only the named checks (all of them by default).
 # Hermetic: AGENT_PLATFORM=linux and fakes first on PATH (sudo, apt-get, apt-cache, apt-config, dpkg-query, sshd, ufw, ss,
 # systemctl, loginctl, curl, id, uname); nothing is installed, no network is reached, no real service is touched. The
-# fake release files have their own sha256, given to bin/server through AGENT_SERVER_SHA_FILE (test flag only).
+# fake release files have their own sha256, given to bin/server through AGENT_SERVER_SHA_FILE (test flag only). node's
+# fake tarball (story V7) holds a node that answers --version and -p, a copy of the npx fake, and an npm (V7c).
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state" "$S/apt" "$S/dl"
@@ -44,7 +45,7 @@ case " $* " in *" enable --now "*) for a; do u="$a"; done; echo "$u" >> "$S/acti
 exit 0
 STUB
 printf '#!/bin/bash\necho "loginctl $*" >> "$S/calls"; [ "$1" = show-user ] && echo Linger=no; exit 0\n' > "$S/bin/loginctl"
-# curl: never the network. The release files from $S/dl (gitleaks, bun, claude); a URL listed in $S/curlfail fails
+# curl: never the network. The release files from $S/dl (gitleaks, bun, claude, node); a URL listed in $S/curlfail fails
 cat > "$S/bin/curl" <<'STUB'
 #!/bin/bash
 echo "curl $*" >> "$S/calls"; o=""; u=""
@@ -54,11 +55,13 @@ case "$u" in
   */gitleaks_*.tar.gz) cp "$S/dl/gitleaks.tar.gz" "$o" ;;
   */bun-v*/bun-linux-*.zip) cp "$S/dl/bun.zip" "$o" ;;
   */claude-code-releases/*/linux-*/claude) cp "$S/dl/claude" "$o" ;;
+  https://nodejs.org/dist/v*/node-v*-linux-*.tar.gz) cp "$S/dl/node.tar.gz" "$o" ;;
   *) echo "fake curl: unexpected $u" >&2; exit 22 ;;
 esac
 STUB
-# npx @playwright/mcp install-browser --with-deps chromium (story V3): a Playwright-style Chromium under ~/.cache/ms-playwright
-printf '#!/bin/bash\necho "npx $*" >> "$S/calls"; [ -e "$S/npxfail" ] && exit 0; c="$HOME/.cache/ms-playwright/chromium-1234/chrome-linux"; mkdir -p "$c"; printf "#!/bin/bash\\n" > "$c/chrome"; chmod +x "$c/chrome"\n' > "$S/bin/npx"
+# npx @playwright/mcp install-browser --with-deps chromium (story V3): a Playwright-style Chromium under ~/.cache/ms-playwright;
+# the PATH it ran with in $S/npx.path (V7)
+printf '#!/bin/bash\necho "npx $*" >> "$S/calls"; echo "$PATH" > "$S/npx.path"; [ -e "$S/npxfail" ] && exit 0; c="$HOME/.cache/ms-playwright/chromium-1234/chrome-linux"; mkdir -p "$c"; printf "#!/bin/bash\\n" > "$c/chrome"; chmod +x "$c/chrome"\n' > "$S/bin/npx"
 # usermod, gpasswd (story V4): never run; a call is logged so a test can see it
 for c in usermod gpasswd; do printf '#!/bin/bash\necho "%s $*" >> "$S/calls"\n' "$c" > "$S/bin/$c"; done
 # id -nG answers from $S/groups (default: no docker group), so a runner whose user is in docker sees the same thing
@@ -76,7 +79,13 @@ mkdir -p "$S/g"; printf '#!/bin/bash\necho 8.30.1\n' > "$S/g/gitleaks"; chmod +x
 tar -czf "$S/dl/gitleaks.tar.gz" -C "$S/g" gitleaks
 python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("bun-linux-x64-baseline/bun", "#!/bin/bash\necho 1.3.9\n"); z.close()' "$S/dl/bun.zip"
 printf '#!/bin/bash\n[ "$1" = install ] || exit 1\nmkdir -p "$HOME/.local/bin"; printf "#!/bin/bash\\necho $2\\n" > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"\n' > "$S/dl/claude"
-pins() { printf 'gitleaks-x64 %s\nbun-x64 %s\nclaude-x64 %s\n' "$(sha "$S/dl/gitleaks.tar.gz")" "$(sha "$S/dl/bun.zip")" "$(sha "$S/dl/claude")" > "$S/pins"; }
+# fake_node <dir> <version>: <dir>/bin/node answering --version with v<version> and -p with its major, <dir>/bin/npx
+# (the npx fake) and <dir>/bin/npm (V7c); node_tar <version>: nodejs.org's tarball layout (node-v24.22.3-linux-x64/bin/...) with that node
+fake_node() { mkdir -p "$1/bin"; printf '#!/bin/bash\ncase "$1" in --version) echo v%s ;; -p) echo %s ;; esac\n' "$2" "${2%%.*}" > "$1/bin/node"
+  cp "$S/bin/npx" "$1/bin/npx"; printf '#!/bin/bash\n' > "$1/bin/npm"; chmod +x "$1/bin/node" "$1/bin/npx" "$1/bin/npm"; }
+node_tar() { rm -rf "$S/n"; fake_node "$S/n/node-v24.22.3-linux-x64" "$1"; tar -czf "$S/dl/node.tar.gz" -C "$S/n" node-v24.22.3-linux-x64; }
+node_tar 24.22.3
+pins() { printf 'gitleaks-x64 %s\nbun-x64 %s\nclaude-x64 %s\nnode-x64 %s\n' "$(sha "$S/dl/gitleaks.tar.gz")" "$(sha "$S/dl/bun.zip")" "$(sha "$S/dl/claude")" "$(sha "$S/dl/node.tar.gz")" > "$S/pins"; }
 
 safe() { printf 'port 22\npasswordauthentication no\nkbdinteractiveauthentication no\npermitrootlogin no\n' > "$S/sshd.conf"
   rm -f "$S/sshd.root" "$S/sshd.user"; mkdir -p "$S/ssh/sshd_config.d"; printf 'Include /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication no\n' > "$S/ssh/sshd_config"; rm -f "$S/ssh/sshd_config.d"/*
@@ -85,7 +94,7 @@ safe() { printf 'port 22\npasswordauthentication no\nkbdinteractiveauthenticatio
   echo enabled > "$S/uu"; printf 'APT::Periodic::Unattended-Upgrade "1";\n' > "$S/aptconf"; }
 # ufw_rules <rule>...: an active ufw (status verbose) that denies incoming by default, with those rules
 ufw_rules() { { printf 'Status: active\nLogging: on (low)\nDefault: %s (incoming), allow (outgoing), disabled (routed)\nNew profiles: skip\n\nTo Action From\n-- ------ ----\n' "${DEFAULT_IN:-deny}"; printf '%s\n' "$@"; } > "$S/ufw.status"; }
-reset() { echo yazi > "$S/unpackaged"; echo x86_64 > "$S/arch"; pins; rm -rf "$S/calls" "$S/installed" "$S/root" "$S/nosudo" "$S/units" "$HOME/.local" "$HOME/.bun" "$HOME/.cache" "$HOME/Project" "$S/active" "$S/curlfail" "$S/npxfail" "$S/bin/node" "$S/bin/npm" "$S/bin/docker" "$S/docker"
+reset() { echo yazi > "$S/unpackaged"; echo x86_64 > "$S/arch"; pins; rm -rf "$S/calls" "$S/installed" "$S/root" "$S/nosudo" "$S/units" "$HOME/.local" "$HOME/.bun" "$HOME/.cache" "$HOME/Project" "$S/active" "$S/curlfail" "$S/npxfail" "$S/npx.path" "$S/bin/node" "$S/bin/npm" "$S/bin/docker" "$S/docker"
   : > "$S/calls"; rm -f hub.conf; safe; }
 install() { bin/server install "$@" > "$S/out" 2> "$S/err"; rc=$?; }
 # changes: every call that is not one of the known read-only ones (a new kind of call counts as a change)
@@ -95,7 +104,7 @@ changes() { grep -vE -e '^sudo -v$' -e '^sudo -n (sshd -T|ufw status verbose$|ss
 
 installs_missing_from_fixed_list() {   # AC1
   reset; echo git > "$S/installed"; install; assert_eq "$rc" 0 "install: $(cat "$S/err" "$S/out")"
-  grep -q '^apt-get install -y -q --no-install-recommends python3 tmux gh age curl ca-certificates nodejs npm ufw unattended-upgrades xvfb x11vnc novnc websockify docker.io docker-compose-v2 docker-buildx bat glow poppler-utils chafa$' "$S/calls" || fail "only the missing packages, ade's tools too: $(grep apt-get "$S/calls")"
+  grep -q '^apt-get install -y -q --no-install-recommends python3 tmux gh age curl ca-certificates ufw unattended-upgrades xvfb x11vnc novnc websockify docker.io docker-compose-v2 docker-buildx bat glow poppler-utils chafa$' "$S/calls" || fail "only the missing packages, ade's tools too: $(grep apt-get "$S/calls")"
   grep -q 'yazi: not packaged for this system; skipped' "$S/out" || fail "an extra that is not packaged is skipped with a note: $(cat "$S/out")"
   [ -x "$HOME/.local/bin/gitleaks" ] || fail "gitleaks installed"
   grep -q "^curl --proto =https --tlsv1.2 -fsSL -o .* https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz$" "$S/calls" || fail "gitleaks pinned, over https only: $(grep curl "$S/calls")"
@@ -192,6 +201,7 @@ safety_rows() {   # AC3
 manual_step_printed() {   # AC4
   reset; install; assert_eq "$rc" 0 "install"
   grep -q "claude .*Pro or Max login" "$S/out" || fail "claude login step: $(cat "$S/out")"
+  grep -q "log in again first" "$S/out" || fail "says to log in again: $(cat "$S/out")"
   grep -q "bin/keys set telegram" "$S/out" || fail "telegram key step"
   grep -qi "public port" "$S/out" || fail "says nothing listens"
 }
@@ -210,7 +220,7 @@ dry_run_changes_nothing() {   # AC6
   # with SIGPIPE ignored, as CI runners leave it: a reader that closed early would make a writer's next write fail
   reset; ( trap '' PIPE; bin/server install --dry-run ) > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "dry run: $(cat "$S/err")"
   grep -q 'write error' "$S/err" && fail "a write failed in the dry run: $(cat "$S/err")"
-  assert_eq "$(changes)" "" "a dry run installs nothing"; [ ! -e "$S/units" ] && [ ! -d "$HOME/Project" ] && [ ! -e "$HOME/.local/bin/gitleaks" ] || fail "a dry run changed the machine"
+  assert_eq "$(changes)" "" "a dry run installs nothing"; [ ! -e "$S/units" ] && [ ! -d "$HOME/Project" ] && [ ! -e "$HOME/.local" ] || fail "a dry run changed the machine"
   grep -q '^+ sudo apt-get install -y -q --no-install-recommends git python3 tmux gh .* bat glow poppler-utils chafa$' "$S/out" || fail "prints the apt command, ade's tools too: $(cat "$S/out")"
   grep -q '^+ curl --proto =https --tlsv1.2 -fsSL -o .*gitleaks_8.30.1_linux_x64.tar.gz$' "$S/out" && grep -q '^+ curl .*bun-v1.3.9/bun-linux-x64-baseline.zip$' "$S/out" && grep -q '^+ curl .*claude-code-releases/2.1.330/linux-x64/claude$' "$S/out" || fail "prints the tool downloads: $(cat "$S/out")"
   grep -q 'install 2.1.330$' "$S/out" || fail "prints the claude install: $(cat "$S/out")"
@@ -262,7 +272,177 @@ docker_engine() {   # V4 AC3: the distribution's Docker packages (optional, wher
   grep -qi 'could not enable' "$S/err" && fail "no warning noise for a foreign docker: $(cat "$S/err")"
   rm -f "$S/bin/docker"
 }
+# story V7: node 20 or newer for the pinned Playwright MCP, from nodejs.org into ~/.local/node (as ade's A53)
+server_node_pinned() {   # V7 AC1: node 24.22.3's tarball over https, its pinned sha256 printed; apt asked for neither nodejs nor npm
+  local m a w; for m in x86_64:x64:061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 \
+      aarch64:arm64:261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8; do
+    reset; echo "${m%%:*}" > "$S/arch"; w="${m##*:}"; a="${m#*:}"; a="${a%%:*}"
+    AGENT_SERVER_SHA_FILE= bin/server install --dry-run > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "dry run on $a: $(cat "$S/err")"
+    grep -A1 "^+ curl --proto =https --tlsv1.2 -fsSL -o .* https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-$a.tar.gz$" "$S/out" | grep -qx "  (then its sha256 must be $w)" ||
+      fail "node 24.22.3 for $a over https only, with its pinned sha256: $(cat "$S/out")"
+    grep '^+ sudo apt-get install' "$S/out" | grep -qwE 'nodejs|npm' && fail "apt is asked for neither nodejs nor npm ($a): $(grep apt-get "$S/out")"
+    assert_eq "$(changes)" "" "the dry run changes nothing ($a)"; [ ! -e "$HOME/.local/node" ] || fail "the dry run installed node"
+  done
+  reset; install; assert_eq "$rc" 0 "install: $(cat "$S/err")"
+  grep '^apt-get install' "$S/calls" | grep -qwE 'nodejs|npm' && fail "apt installs neither nodejs nor npm: $(grep apt-get "$S/calls")"
+  # another arch with only node missing: refused before anything changes, as each pinned tool is
+  rm -rf "$HOME/.local/node"; echo riscv64 > "$S/arch"; : > "$S/calls"; install; assert_eq "$rc" 1 "riscv64, only node missing"
+  grep -q 'riscv64' "$S/err" && grep -q 'node' "$S/err" || fail "names the machine and node: $(cat "$S/err")"
+  assert_eq "$(changes)" "" "nothing changes before the arch is known to be served"
+}
+server_node_install() {   # V7 AC2: the verified tarball's bin/node and bin/npx in ~/.local/node; a wrong sha256 installs nothing
+  reset; install; assert_eq "$rc" 0 "install: $(cat "$S/err")"
+  grep -q "^curl --proto =https --tlsv1.2 -fsSL -o .* https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.gz$" "$S/calls" || fail "node from nodejs.org: $(grep curl "$S/calls")"
+  [ -x "$HOME/.local/node/bin/node" ] && [ -x "$HOME/.local/node/bin/npx" ] || fail "node and npx in ~/.local/node: $(ls -R "$HOME/.local" 2>&1)"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "the pinned node"; grep -q '^node: present$' "$S/out" && fail "node was not present"
+  reset; { grep -v '^node-' "$S/pins"; printf 'node-x64 %064d\n' 0; } > "$S/pins.t"; mv "$S/pins.t" "$S/pins"; install
+  assert_eq "$rc" 1 "node does not match its pinned sha256"; grep -q 'nodejs.org.*sha256' "$S/err" || fail "says so: $(cat "$S/err")"
+  [ ! -e "$HOME/.local/node" ] && [ -z "$(ls -a "$HOME/.local" 2>/dev/null | grep node)" ] || fail "an unverified node installs nothing: $(ls -a "$HOME/.local")"
+  grep -q "Pro or Max login" "$S/out" && fail "never done after node failed"; true
+}
+server_node_present() {   # V7 AC3: a node 20 or newer with npx on PATH is left alone; a node 18, or one with no npx, is missing
+  reset; fake_node "$S/n22" 22.11.0; cp "$S/n22/bin/node" "$S/bin/node"; install; assert_eq "$rc" 0 "node 22: $(cat "$S/err")"
+  grep -q 'nodejs.org' "$S/calls" && fail "a node 22 with npx is present: nothing is downloaded: $(grep curl "$S/calls")"
+  grep -q '^node: present$' "$S/out" && [ ! -e "$HOME/.local/node" ] || fail "node 22 is present, none installed: $(cat "$S/out")"
+  reset; fake_node "$S/n18" 18.19.1; cp "$S/n18/bin/node" "$S/bin/node"; install; assert_eq "$rc" 0 "node 18: $(cat "$S/err")"
+  grep -q '^curl .* https://nodejs.org/dist/v24.22.3/' "$S/calls" && [ -x "$HOME/.local/node/bin/node" ] || fail "node 18 counts as missing: $(grep curl "$S/calls")"
+  reset; cp "$S/n22/bin/node" "$S/bin/node"; mv "$S/bin/npx" "$S/npx.keep"; install; mv "$S/npx.keep" "$S/bin/npx"; assert_eq "$rc" 0 "node 22, no npx: $(cat "$S/err")"
+  grep -q '^curl .* https://nodejs.org/dist/v24.22.3/' "$S/calls" && [ -x "$HOME/.local/node/bin/npx" ] || fail "a node with no npx counts as missing: $(grep curl "$S/calls")"
+}
+server_node_swap() {   # V7 AC4: an older ~/.local/node is replaced, nothing left beside it; a bad tarball leaves it as it was
+  local l n
+  reset; fake_node "$HOME/.local/node" 18.19.1; echo old > "$HOME/.local/node/old"; install; assert_eq "$rc" 0 "replace node 18: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "the new node in place"; [ ! -e "$HOME/.local/node/old" ] || fail "the old folder is replaced, not merged"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "nothing left beside ~/.local/node"
+  # a cut-off tarball (with its own sha256, so only the unpacking fails), a node that does not answer v24.22.3, and a
+  # node with no npx beside it
+  for l in cut 24.0.0 nonpx; do
+    if [ "$l" = cut ]; then n="$(wc -c < "$S/dl/node.tar.gz")"; head -c "$((n / 2))" "$S/dl/node.tar.gz" > "$S/dl/node.t"; mv "$S/dl/node.t" "$S/dl/node.tar.gz"
+    elif [ "$l" = nonpx ]; then rm -f "$S/n/node-v24.22.3-linux-x64/bin/npx"; tar -czf "$S/dl/node.tar.gz" -C "$S/n" node-v24.22.3-linux-x64
+    else node_tar "$l"; fi
+    reset; fake_node "$HOME/.local/node" 18.19.1; echo old > "$HOME/.local/node/old"; install; assert_eq "$rc" 1 "$l: the install fails"
+    assert_eq "$(cat "$HOME/.local/node/old" 2>/dev/null)" old "$l: the old node stays"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v18.19.1 "$l: as it was"
+    assert_eq "$(ls -a "$HOME/.local" | grep node)" node "$l: nothing left beside ~/.local/node"; assert_contains "$S/err" "node" "$l: names node"
+    grep -q "Pro or Max login" "$S/out" && fail "$l: never done"
+    node_tar 24.22.3; done; true
+}
+server_npx_node_first() {   # V7 AC5: the Chromium step's npx runs with ~/.local/node/bin first on PATH
+  reset; fake_node "$HOME/.local/node" 24.22.3; install; assert_eq "$rc" 0 "install: $(cat "$S/err")"
+  assert_eq "$(cut -d: -f1 "$S/npx.path" 2>/dev/null)" "$HOME/.local/node/bin" "the Chromium step's npx, the hub's node present"
+  reset; install; assert_eq "$(cut -d: -f1 "$S/npx.path" 2>/dev/null)" "$HOME/.local/node/bin" "the Chromium step's npx, node just installed"
+}
+server_contract_node() {   # V7 AC8: the contract names node's pin and the three places that change together, not apt's nodejs;
+  # V7b AC6: and the links in ~/.local/bin; V7c AC7: made on a rerun too, and a link that cannot be made is a note
+  local c=.ade/context/server.md k
+  for k in '24.22.3' '~/.local/node' 'NODE_VERSION' 'image/versions.env' 'NODE_SHA256_LINUX_' 'A version change changes all three' \
+      '`node`, `npx` and `npm` are linked into `~/.local/bin`' 'a login shell finds them' 'one already there is left alone' \
+      'on a rerun too' 'a link that cannot be made is a note'; do
+    grep -qF -- "$k" "$c" || fail "$c names $k"; done
+  grep -nE 'nodejs([^.]|$)' "$c" && fail "$c no longer names apt's nodejs"; true
+}
+# story V7b: the V7 reviewer's tests of the node swap's edges (as written), then a login shell's node and two more edges
+server_node_tar_fails() {   # tar unpacks the node tarball but exits 2 (a write error on its last file): nothing placed
+  reset; fake_node "$HOME/.local/node" 18.19.1
+  printf '#!/bin/bash\ncase "$1 $2" in "-xzf "*/node.tar.gz) "$S/sys/tar" "$@"; exit 2 ;; esac; exec "$S/sys/tar" "$@"\n' > "$S/bin/tar"; chmod +x "$S/bin/tar"
+  install; rm -f "$S/bin/tar"; assert_eq "$rc" 1 "tar failed: the install fails"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v18.19.1 "tar failed: the old node stays"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "tar failed: nothing beside ~/.local/node"
+}
+server_node_swap_rollback() {   # the last rename fails: the old node is put back, nothing left beside it
+  reset; fake_node "$HOME/.local/node" 18.19.1; echo old > "$HOME/.local/node/old"
+  printf '#!/bin/bash\n[ "$1" = "$HOME/.local/node.ade-new" ] && [ "$2" = "$HOME/.local/node" ] && exit 1\nexec "$S/sys/mv" "$@"\n' > "$S/bin/mv"; chmod +x "$S/bin/mv"
+  install; rm -f "$S/bin/mv"; assert_eq "$rc" 1 "the rename failed: the install fails"
+  assert_eq "$(cat "$HOME/.local/node/old" 2>/dev/null)" old "the old node is put back"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "nothing beside ~/.local/node"
+}
+server_node_links() {   # a ~/.local/node link (dangling, or to an old node) is replaced; what it pointed to is untouched
+  reset; mkdir -p "$HOME/.local"; ln -s "$S/nowhere" "$HOME/.local/node"; install; assert_eq "$rc" 0 "dangling link: $(cat "$S/err")"
+  [ -d "$HOME/.local/node" ] && [ ! -L "$HOME/.local/node" ] || fail "the dangling link is replaced by the folder"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "dangling link: nothing beside"
+  reset; rm -rf "$S/keep"; fake_node "$S/keep" 18.19.1; mkdir -p "$HOME/.local"; ln -s "$S/keep" "$HOME/.local/node"; install
+  assert_eq "$rc" 0 "link to node 18: $(cat "$S/err")"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "link replaced"
+  [ ! -L "$HOME/.local/node" ] && [ -x "$S/keep/bin/node" ] || fail "the link's target is left alone"
+}
+server_node_20() {   # node 20 exactly counts as present
+  reset; rm -rf "$S/n20"; fake_node "$S/n20" 20.0.0; cp "$S/n20/bin/node" "$S/bin/node"; install; assert_eq "$rc" 0 "node 20: $(cat "$S/err")"
+  grep -q 'nodejs.org' "$S/calls" && fail "node 20 is present"; true
+}
+server_node_stale() {   # a killed earlier run left node.ade-new and node.ade-old: cleared, the new node in place
+  reset; fake_node "$HOME/.local/node" 18.19.1; fake_node "$HOME/.local/node.ade-new" 18.0.0; mkdir -p "$HOME/.local/node.ade-old/x"
+  install; assert_eq "$rc" 0 "stale folders: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "stale folders: the new node in place"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "stale folders: nothing beside ~/.local/node"
+}
+server_node_login_path() {   # V7b AC7: node, npx and npm linked into ~/.local/bin, so a login shell finds the hub's node ahead of
+  # apt's; one already there is someone else's and left alone; a second install keeps the links; a node 22 on PATH gets none
+  local b
+  reset; install; assert_eq "$rc" 0 "install: $(cat "$S/err")"
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "~/.local/bin/$b links into ~/.local/node/bin"
+    [ -x "$HOME/.local/bin/$b" ] || fail "~/.local/bin/$b runs"; done
+  rm -rf "$S/apt-node"; fake_node "$S/apt-node" 18.19.1
+  assert_eq "$(PATH="$HOME/.local/bin:$S/apt-node/bin:$PATH"; hash -r; node --version)" v24.22.3 "a login PATH (~/.local/bin before apt's node 18)"
+  reset; mkdir -p "$HOME/.local/bin"; printf '#!/bin/bash\necho mine\n' > "$HOME/.local/bin/node"; chmod +x "$HOME/.local/bin/node"
+  cp "$HOME/.local/bin/node" "$S/mine"; rm -f "$S/theirs"; ln -s "$S/theirs" "$HOME/.local/bin/npm"
+  install; assert_eq "$rc" 0 "someone else's node and npm: $(cat "$S/err")"
+  [ ! -L "$HOME/.local/bin/node" ] || fail "someone else's ~/.local/bin/node is not replaced by a link"
+  assert_eq "$(cat "$HOME/.local/bin/node")" "$(cat "$S/mine")" "someone else's ~/.local/bin/node is left as it was"
+  assert_eq "$(readlink "$HOME/.local/bin/npm")" "$S/theirs" "someone else's ~/.local/bin/npm link is left alone"
+  assert_eq "$(readlink "$HOME/.local/bin/npx")" "$HOME/.local/node/bin/npx" "the missing one, npx, is linked"
+  # a second install that swaps an older node out again keeps the links (they point into ~/.local/node/bin)
+  reset; install; fake_node "$HOME/.local/node" 18.19.1; install; assert_eq "$rc" 0 "a second install: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "the second install swapped node 18 out"
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "a second install keeps ~/.local/bin/$b"; done
+  reset; rm -rf "$S/n22"; fake_node "$S/n22" 22.11.0; cp "$S/n22/bin/node" "$S/bin/node"; install; assert_eq "$rc" 0 "node 22: $(cat "$S/err")"
+  for b in node npx npm; do [ ! -e "$HOME/.local/bin/$b" ] && [ ! -L "$HOME/.local/bin/$b" ] || fail "a node 22 on PATH is the person's own: no ~/.local/bin/$b"; done
+}
+server_node_move_fails() {   # V7b AC8: the move into node.ade-new stops partway (a full disk): the install fails, no
+  # node.ade-new is left, ~/.local/node as it was
+  reset; fake_node "$HOME/.local/node" 18.19.1; echo old > "$HOME/.local/node/old"
+  printf '#!/bin/bash\n[ "$2" = "$HOME/.local/node.ade-new" ] && { mkdir -p "$2/bin"; cp "$1/bin/node" "$2/bin/node"; exit 1; }\nexec "$S/sys/mv" "$@"\n' > "$S/bin/mv"; chmod +x "$S/bin/mv"
+  install; rm -f "$S/bin/mv"; assert_eq "$rc" 1 "the move failed: the install fails"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "the move failed: no node.ade-new left"
+  assert_eq "$(cat "$HOME/.local/node/old" 2>/dev/null)" old "the move failed: ~/.local/node as it was"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v18.19.1 "the move failed: the old node stays"
+}
+server_node_dangling_old() {   # V7b AC9: ~/.local/node is a dangling link and the last rename fails: the link is put back,
+  # nothing beside it
+  reset; rm -rf "$S/nowhere"; mkdir -p "$HOME/.local"; ln -s "$S/nowhere" "$HOME/.local/node"
+  printf '#!/bin/bash\n[ "$1" = "$HOME/.local/node.ade-new" ] && [ "$2" = "$HOME/.local/node" ] && exit 1\nexec "$S/sys/mv" "$@"\n' > "$S/bin/mv"; chmod +x "$S/bin/mv"
+  install; rm -f "$S/bin/mv"; assert_eq "$rc" 1 "the rename failed: the install fails"
+  assert_eq "$(readlink "$HOME/.local/node")" "$S/nowhere" "the dangling link is back at ~/.local/node"
+  assert_eq "$(ls -a "$HOME/.local" | grep node)" node "nothing beside ~/.local/node"
+}
+# story V7c: a link that cannot be made is a note; a rerun links a node already there; an old node left is a note.
+# present_tools: gitleaks, bun and claude on PATH, so only node is installed (none of them writes to ~/.local/bin);
+# absent_tools takes them away again (reset does not)
+present_tools() { local c; for c in gitleaks bun claude; do printf '#!/bin/bash\necho x\n' > "$S/bin/$c"; chmod +x "$S/bin/$c"; done; }
+absent_tools() { rm -f "$S/bin/gitleaks" "$S/bin/bun" "$S/bin/claude"; }
+server_node_links_fail() {   # V7c AC1: ~/.local/bin takes no link, or cannot be made: node in place, the install goes on, a note says so
+  local b; reset; present_tools
+  mkdir -p "$HOME/.local/bin"; chmod 555 "$HOME/.local/bin"; install; chmod 755 "$HOME/.local/bin"
+  assert_eq "$rc" 0 "links refused: $(cat "$S/err")"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "links refused: node in place"
+  for b in node npx npm; do grep -q "could not link ~/.local/bin/$b" "$S/err" || fail "a note names ~/.local/bin/$b: $(cat "$S/err")"; done
+  rm -rf "$HOME/.local"; mkdir -p "$HOME/.local"; : > "$HOME/.local/bin"; install; absent_tools
+  assert_eq "$rc" 0 "no ~/.local/bin: $(cat "$S/err")"; grep -q "could not make ~/.local/bin" "$S/err" || fail "a note: $(cat "$S/err")"
+  assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "no ~/.local/bin: node in place"
+}
+server_node_links_rerun() {   # V7c AC2: V7 placed ~/.local/node and made no links; a rerun says present, downloads nothing, links it
+  local b; reset; present_tools; fake_node "$HOME/.local/node" 24.22.3; install; absent_tools
+  assert_eq "$rc" 0 "rerun: $(cat "$S/err")"; grep -qx 'node: present' "$S/out" || fail "node present: $(cat "$S/out")"
+  grep -q 'nodejs.org' "$S/calls" && fail "a rerun downloads node again: $(grep curl "$S/calls")"
+  for b in node npx npm; do assert_eq "$(readlink "$HOME/.local/bin/$b")" "$HOME/.local/node/bin/$b" "a rerun links ~/.local/bin/$b"; done
+}
+server_node_old_left() {   # V7c AC5: the old node cannot be removed: the new one in place, the install goes on, a note says so
+  reset; present_tools; fake_node "$HOME/.local/node" 18.19.1; chmod 555 "$HOME/.local/node/bin"; install
+  chmod 755 "$HOME/.local/node.ade-old/bin" "$HOME/.local/node/bin" 2>/dev/null; absent_tools
+  assert_eq "$rc" 0 "old node kept: $(cat "$S/err")"; assert_eq "$("$HOME/.local/node/bin/node" --version)" v24.22.3 "the new node in place"
+  grep -q 'could not remove .*node.ade-old; remove it yourself' "$S/err" || fail "a note: $(cat "$S/err")"
+}
 
 ALL="installs_missing_from_fixed_list downloads_verified refuses_root_needs_sudo safety_rows manual_step_printed status_report dry_run_changes_nothing docker_engine"
+ALL="$ALL server_node_pinned server_node_install server_node_present server_node_swap server_npx_node_first server_contract_node"
+ALL="$ALL server_node_tar_fails server_node_swap_rollback server_node_links server_node_20 server_node_stale"
+ALL="$ALL server_node_login_path server_node_move_fails server_node_dangling_old"
+ALL="$ALL server_node_links_fail server_node_links_rerun server_node_old_left"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok

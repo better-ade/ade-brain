@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.0
+
+The agents record what the work taught, a brainstorm ends in a picker, and a hub server's node comes from nodejs.org
+(BR1a, PK1, V7). Also keys of your own, review links, and secret checks that fail closed.
+
+- **What the work taught (BR1a-i):** `bin/learn work` records a work note with a checked source. It waits, unseen,
+  until the person confirms it; confirmed notes become searchable in BR1a-ii.
+- **The learn checks hold (BR1a-h, BR1a-h2, BR1a-h3):** the checks on rules, profile facts and work notes also run on
+  a folded form, so look-alike spellings (marks, fullwidth letters, mixed scripts, other colons) no longer get past. A
+  rule may say "the token:" without giving one, and a lone word after "password:" counts as the password.
+- **A brainstorm ends in a picker (PK1):** `bin/choose` turns a brainstorm's options into one page to pick from, each
+  with its source and diff; `--chat` sends them as one numbered message. A hub rule says when to use it.
+- **A review ask carries a link (RL1):** a hub rule: asking the owner for a review means a link they can open, never
+  a local path.
+- **Keys of your own (K4):** `bin/keys set <name>` stores a key for any service (Fish Audio, ElevenLabs, ...) under its
+  own name; `bin/keys` lists it, name only, and `bin/keys forget <name>` removes it.
+- **Secret checks fail closed (SC1):** a crashed secret check no longer reads as "no secret"; `bin/chat ask` and
+  `bin/choose --chat` refuse the message instead.
+- **The hub's node on Linux comes from nodejs.org (V7, V7b, V7c):** `bin/server` installs node 24.22.3, its sha256
+  pinned, into `~/.local/node` instead of apt's node 18, so the agents' browser starts on a fresh Ubuntu hub. node, npx
+  and npm are linked into `~/.local/bin` for login shells, also on a server set up before.
+
 ## 1.2.0
 
 The brain gets a score, and a hub from before the first release finds the commit it came from (BR2, U7).

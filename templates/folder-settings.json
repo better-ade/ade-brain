@@ -34,14 +34,26 @@
       "Bash(*bin/learn forget*)",
       "Bash(*bin/learn confirm*)",
       "Bash(*learn.py*)",
+      "Bash(*learn/confirmed*)",
+      "Edit(~/.agent-hub/**/learn/**)",
+      "Write(~/.agent-hub/**/learn/**)",
       "Edit(//**/memory/users/**)",
       "Write(//**/memory/users/**)",
       "Edit(//**/ops/access/**)",
-      "Write(//**/ops/access/**)"
+      "Write(//**/ops/access/**)",
+      "Bash(*bin/link*)",
+      "Bash(*bin/invite*)",
+      "Bash(*bin/join*)",
+      "Bash(*.local/hubs*)",
+      "Edit(//**/hubs/**)",
+      "Write(//**/hubs/**)"
     ],
     "deny": [
       "Read(~/.config/ade/browser/**)",
-      "Edit(~/.config/ade/browser/**)"
+      "Edit(~/.config/ade/browser/**)",
+      "Read(//**/.local/hubs/**)",
+      "Edit(//**/.local/hubs/**)",
+      "Write(//**/.local/hubs/**)"
     ]
   },
   "enabledMcpjsonServers": [

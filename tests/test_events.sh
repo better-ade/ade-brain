@@ -209,6 +209,15 @@ for s in "the auth token: refreshed nightly" "rotate the api key: done" "secret 
   bin/notify projects/a "$s" || f "prose refused: $s"; done
 [ "$(count)" = 3 ] || f "prose count: $(count)"
 
+# story SC1: `events.py secret` reads stdin only, so an unset ST never reads as "no secret": exit 0 for a secret,
+# exit 1 with nothing on stderr for a plain text
+CHECK=secret_without_st
+sec() { printf '%s' "$1" | env -u ST H="$HUB" python3 -I bin/events.py secret; }
+for s in "AKIA""QWERTYUIOPASDFGH" "use token=ab12cd34ef?" "password: abc12!"; do
+  sec "$s" 2>/dev/null; rc=$?; [ $rc = 0 ] || f "with ST unset, [$s] exit $rc, want 0 (looks like a secret)"; done
+for s in "Restart web?" "the auth token: refreshed nightly"; do
+  out="$(sec "$s" 2>&1)"; rc=$?; [ $rc = 1 ] && [ -z "$out" ] || f "with ST unset, [$s] exit $rc [$out], want 1 and nothing"; done
+
 CHECK=hooks_never_block_or_hang; setup
 ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 # a hook stdin that never closes: each hook returns well within 2 s, exit 0

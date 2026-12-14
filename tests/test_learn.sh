@@ -56,7 +56,7 @@ repeated: 1
   # pending: written, not loaded
   bin/learn context | grep -q "Run the tests" && fail "a pending entry loaded"
   # the slug is derived safely: no path parts, no dots, only a-z 0-9 -
-  fb --scope hub --rule "../../Etc/Passwd: ÜBER weird!!" --words w --why y --apply a >/dev/null || fail "odd rule refused"
+  fb --scope hub --rule "../../Etc/Passwd ÜBER weird!!" --words w --why y --apply a >/dev/null || fail "odd rule refused"
   assert_eq "$(nfiles)" 2 "one more file"; for x in "$U"/feedback/*; do case "${x##*/}" in *[!a-z0-9.-]*|.*) fail "unsafe slug: $x" ;; esac; done
   [ -f "$U/feedback/etc-passwd-ber-weird.md" ] || fail "slug from the rule: $(ls "$U"/feedback)"
   [ -e memory/Etc ] || [ -e Etc ] && fail "a file outside the feedback folder"
