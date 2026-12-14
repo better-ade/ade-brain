@@ -111,8 +111,9 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
   without a go; `--resume`, `--continue`, `-r`, `-c`; a model not allowed; `HUB` (environment) naming another hub
   than the script's own; `<hub>/.local`, the config dir or its `projects/` resolving outside `<hub>/.local`; the
   checkout's `.claude/settings.json` or `settings.local.json` setting a `provider_scrub_vars` name in `env`. For an `any_model` row also `CLAUDE_CODE_SUBAGENT_MODEL` there; for a row with
-  `not_model` (ollama) also an agent file that names a refused id, or that cannot be read, in any `.claude/agents` from the
-  checkout up to the repository root (`provider_checkout_models_refusal`; a role in `bin/agent` gets the same checks). Missing or empty key: exit 1 with the
+  `not_model` (ollama) also an agent file that names a refused id, or that cannot be read. `provider_checkout_refusal <p> <dir>
+  [added dir ...]` looks in every folder Claude Code reads: the repository root, a worktree's main checkout, and for agents the
+  `--add-dir` repos (engines.md, "What a checkout loads"). A role in `bin/agent` gets the same checks; it adds no folders. Missing or empty key: exit 1 with the
   `bin/secret --set <secret>` hint, before Claude Code starts. Dry runs never read the key.
 - Command: `cd '<dir>' && env -u <each provider_scrub_vars name, and CLAUDE_CODE_SUBAGENT_MODEL for an any_model row> AGENT_FOLDER='<F>'
   CLAUDE_CONFIG_DIR='<hub>/.local/providers/<p>' claude --settings '<merged>'`, no `--remote-control`. A dry run

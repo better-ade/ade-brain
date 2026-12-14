@@ -429,10 +429,12 @@ Model Studio), GLM (Z.ai), MiniMax, OpenRouter and Ollama (a model on this machi
 - OpenRouter and Ollama have no default model: set `HUB_OPENROUTER_MODEL` (`<vendor>/<model>`) or `HUB_OLLAMA_MODEL`
   (`<model>:<tag>`) in `hub.conf`. OpenRouter passes each prompt on to that model's vendor. Requests to
   Ollama go to the server on this machine, never through a proxy. That server can itself run a model on Ollama's servers, so
-  an id tagged `cloud` or `...-cloud` is refused in `hub.conf`, in `--model` and in the checkout's `.claude/agents`. Not
-  seen: `/model` typed in a session, a skill or command in the checkout that names a model, and a cloud model copied to
-  another name (`ollama cp`). `OLLAMA_NO_CLOUD=1` on the Ollama server turns cloud models off. On OpenRouter, an agent file
-  in the checkout that names another vendor's model is not seen either, so that vendor gets that agent's prompts.
+  an id tagged `cloud` or `...-cloud` is refused in `hub.conf`, in `--model`, and in the `.claude/agents` of the checkout
+  and of the repos a session adds.
+- Not seen by the hub: `/model` typed in a session; in the checkout or an added repo, a skill's or command's model,
+  `fallbackModel`, `modelOverrides` and a plugin's agents; a cloud model copied to another name (`ollama cp`); and, on
+  OpenRouter, an agent file that names another vendor's model (that vendor then gets that agent's prompts).
+  `OLLAMA_NO_CLOUD=1` on the Ollama server turns cloud models off, whatever names them.
 
 ## What a hub has
 

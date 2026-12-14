@@ -80,13 +80,29 @@ Why: the table above says Ollama's data "stays on this machine". An id that runs
       names such an id, or that cannot be read, is refused by name. `agent_run_on_ollama`: the same through `bin/agent`.
       The five other providers do not change.
     - Not covered, and the docs say so: `/model` typed in a session; a cloud model copied to another name (`ollama cp`); a
-      skill, command, plugin agent, `fallbackModel` or `modelOverrides` in the checkout; a file changed after the launch; on
-      openrouter, an agent file that names another vendor's model.
+      skill, command, plugin agent, `fallbackModel` or `modelOverrides` in the checkout or an added repo; a file changed after
+      the launch; on openrouter, an agent file that names another vendor's model.
 11. `loopback_never_proxied` and `agent_run_on_ollama` (tests/test_providers.sh): a session or agent on ollama holds
     `127.0.0.1` and `localhost` in `NO_PROXY` and `no_proxy`, added to what the folder's settings or the environment had, so
     a proxy from the environment or the checkout never gets the prompt. The other rows' settings do not change.
 
-So "stays on this machine" in the table above holds for a local model, within what criterion 10 covers.
+**Second fix round.** The re-check found that Claude Code reads more folders than the hub checked. The owner approved one more
+round on 2026-12-14 ("yes please"), limited to criteria 12 to 15 and their docs. All four are in tests/test_providers.sh.
+
+12. `root_settings_checked` (every provider, deepseek included): a credential in `.claude/settings.local.json` at the
+    repository root or a worktree's main checkout is refused when the session starts in a subfolder or the worktree, through
+    `bin/work` and a role. The caller's `GIT_*` variables do not hide it; a `.git` link that cannot be followed is refused.
+13. `main_checkout_models_checked`: on openrouter and ollama, `CLAUDE_CODE_SUBAGENT_MODEL` in those files is refused; on
+    ollama, so is an agent file in the main checkout when the worktree's root has no `.claude/agents`.
+14. `added_repo_agents_checked`: on ollama, an agent file in a repo the hub adds with `--add-dir` is checked like the
+    checkout's own.
+15. `ordinary_checkouts_allowed`: for deepseek, openrouter and ollama, a subfolder, a worktree, a folder with no `.git`, a bare
+    repository's worktree and a submodule stay allowed, whatever characters the path holds.
+
+`sp5_documented` (criterion 9) also checks that README, ADR 0002 and engines.md hold the same list of what is not seen, and
+that engines.md states the two conditions for an ollama go line.
+
+So "stays on this machine" in the table above holds for a local model, within what criteria 10, 13 and 14 cover.
 
 ## Design (the builder may change how, not what)
 - `any_model` is a row field holding the id pattern, so one place decides what an id may be.

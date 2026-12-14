@@ -1077,7 +1077,7 @@ checkout_agent_files_checked() {
   if [ "$(id -u)" != 0 ]; then agent "$R" z 'name: z'; chmod 000 "$A/z.md"; no "no read permission" "cannot be read" "agents/z.md"; chmod 600 "$A/z.md"
     mkdir "$A/shut"; chmod 000 "$A/shut"; no "a folder with no read permission" "cannot be read" "agents/shut"; chmod 700 "$A/shut"; fi
   # ordinary names pass, and so does the id anywhere but in model:
-  for p in openrouter ollama; do [ -n "$(python3() { return 1; }; provider_checkout_models_refusal "$p" "$R")" ] || fail "$p: a check that cannot run lets the checkout through"; done
+  for p in deepseek openrouter ollama; do [ -n "$(python3() { return 1; }; provider_checkout_refusal "$p" "$R")" ] || fail "$p: a check that cannot run lets the checkout through"; done
   rm -rf "$A"; yes "no agents"
   for m in opus sonnet haiku fable inherit '"sonnet"' 'sonnet[1m]' claude-opus-5-5 qwen3-coder:30b gemma4:cloudy my-cloud:7b openai/gpt-5 'opus # best' '' '# none'; do
     agent "$R" z 'name: z' 'description: like gemma4:cloud' "model: $m" 'tools: Read'; echo 'model: gemma4:cloud' >> "$A/z.md"; yes "model: $m"; done
@@ -1127,6 +1127,74 @@ agent_run_on_ollama() {
   [ -f "$S/ar/settings.json" ] || fail "the engine did not run: $out"; grep -q '^HTTPS_PROXY=' "$S/ar/env" || fail "the run had no proxy to avoid"
   for k in NO_PROXY no_proxy; do assert_eq "$(jget "$S/ar/settings.json" "env.$k")" "a.example,127.0.0.1,localhost" "$k"; done
   grep -q 'SUBAGENT_MODEL\|gemma4:cloud' "$S/ar/env" "$S/ar/settings.json" && fail "the engine got the inherited sub-agent model"; return 0
+}
+# SP5 second fix round (AC12 to AC15): the folders Claude Code reads besides the one the session starts in
+mk_repo() { mkdir -p "$1"; git init -q "$1"; git -C "$1" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x; }
+mk_tree() { git -C "$1" worktree add -q "$2" -b "b$RANDOM$RANDOM" 2>/dev/null || fail "no worktree at $2"; }   # <repo> <path>
+gate() { ( set -u; . bin/lib.sh; HUB_OPENROUTER_MODEL="$OR_ID"; HUB_OLLAMA_MODEL="$OL_ID"; provider_checkout_refusal "$@" ) 2>&1; }
+gated() {  # <what> <text the refusal holds> <provider> <dir> [added dir ...]: refused, in one line
+  local w="$1" t="$2" o; shift 2; o="$(gate "$@")"; [ -n "$o" ] || fail "$w: not refused"; assert_eq "$(printf '%s\n' "$o" | grep -c .)" "1" "$w: one line [$o]"
+  printf '%s' "$o" | grep -qF -- "$t" || fail "$w: the refusal lacks [$t]: $o"; printf '%s' "$o" | grep -q 'gemma4\|FAKE-PLANT' && fail "$w: the refusal repeats a value: $o"; return 0; }
+let_by() { local w="$1"; shift; assert_eq "$(gate "$@")" "" "$w: refused"; }   # <what> <provider> <dir> [added dir ...]
+at_checkout() { awk -F'|' -v OFS='|' -v d="$2" '/^\| co \|/{$3=" " d " "} {print}' "$1/ACCESS.md" > "$S/acc" && cp "$S/acc" "$1/ACCESS.md"; }   # <folder> <dir>: its session starts there
+# AC12 (every provider): a key in the local settings at the repository root or the main checkout
+root_settings_checked() {
+  local R W B p d out K=ANTHROPIC_API_KEY; R="$(repo_folder projects/rsc)"; W="$(dirname "$R")/wt"; mk_repo "$R"; mkdir -p "$R/pkg/app"; mk_tree "$R" "$W"; mkdir -p "$W/pkg/app"
+  set_env_block "$R/.claude/settings.local.json" "$K=sk-ant-FAKE-PLANT"
+  for p in deepseek kimi qwen glm minimax openrouter ollama; do
+    for d in "$R/pkg/app" "$R/pkg/app/" "$W" "$W/pkg/app"; do gated "$p from $d" "$R/.claude/settings.local.json sets $K" "$p" "$d"; done; done
+  # through bin/work and a role's run, from a subfolder and from a worktree
+  allow; echo deepseek-api-key > "$SP_STORED"
+  for d in "$R/pkg/app" "$W"; do at_checkout projects/rsc "$d"
+    launch --provider deepseek projects/rsc; assert_eq "$rc" "2" "bin/work from $d: exit ($(cat "$S/work.out"))"; fake_ran && fail "bin/work from $d: the engine ran"; assert_contains "$S/work.out" "$R/.claude/settings.local.json sets $K" "bin/work from $d"
+    assert_eq "$(calls secret)" "0" "bin/work from $d: no key read"
+    out="$( . bin/lib.sh; candidate_refusal deepseek:sonnet "$d" )"; printf '%s' "$out" | grep -q "$K" || fail "a role from $d is not refused: [$out]"; done
+  # the caller's git variables do not hide it, and no git command is needed
+  for d in "$R/pkg/app" "$W"; do ( export GIT_DIR="$S/nowhere" GIT_WORK_TREE="$S" GIT_COMMON_DIR="$S" GIT_CEILING_DIRECTORIES="$R/pkg"; gated "GIT_* set, from $d" "sets $K" deepseek "$d" ) || exit 1
+    ( git() { return 127; }; export -f git; gated "no git, from $d" "sets $K" deepseek "$d" ) || exit 1; done
+  # a bare repository with worktrees: the folder that holds .git counts as the main checkout
+  B="$S/tmp/bare-$RANDOM"; mkdir -p "$B"; git clone -q --bare "$R" "$B/.git"; mk_tree "$B/.git" "$B/w"; let_by "a bare .git" deepseek "$B/w"; set_env_block "$B/.claude/settings.local.json" "$K=sk-ant-FAKE-PLANT"; gated "a bare .git" "sets $K" deepseek "$B/w"
+  # a link it cannot follow hides the main checkout: refused
+  for out in 'gitdir: /nowhere/.git/worktrees/x' 'nonsense' ''; do rm -rf "$S/tmp/broken"; mkdir -p "$S/tmp/broken/sub"; echo "$out" > "$S/tmp/broken/.git"; for p in deepseek ollama; do gated "$p, .git holds [$out]" "$S/tmp/broken/.git cannot be read" "$p" "$S/tmp/broken/sub"; done; done
+  # what Claude Code does not load is no refusal: the root's shared settings.json from a subfolder, and the home folder's local settings
+  rm "$R/.claude/settings.local.json"; set_env_block "$R/.claude/settings.json" "$K=sk-ant-FAKE-PLANT"; let_by "the root's shared settings" deepseek "$R/pkg/app"; let_by "the main checkout's shared settings" deepseek "$W"; gated "started at the root" "sets $K" deepseek "$R"
+  ( export HOME="$S/tmp/h"; mk_repo "$HOME"; mkdir -p "$HOME/code"; set_env_block "$HOME/.claude/settings.local.json" "$K=sk-ant-FAKE-PLANT"; let_by "a home folder under git" deepseek "$HOME/code"; gated "started in the home folder" "sets $K" deepseek "$HOME" ) || exit 1
+}
+# AC13 (openrouter and ollama): the sub-agent variable there, and the main checkout's agents when the worktree has none
+main_checkout_models_checked() {
+  local R W p d v=CLAUDE_CODE_SUBAGENT_MODEL; or_conf "HUB_OPENROUTER_MODEL=$OR_ID" "HUB_OLLAMA_MODEL=$OL_ID"; R="$(repo_folder projects/mcm)"; W="$(dirname "$R")/wt"; mk_repo "$R"; mk_tree "$R" "$W"; mkdir -p "$R/pkg" "$W/pkg"
+  set_env_block "$R/.claude/settings.local.json" "$v=gemma4:cloud"
+  for d in "$R/pkg" "$W" "$W/pkg"; do for p in openrouter ollama; do gated "$p, $v from $d" "$R/.claude/settings.local.json sets $v" "$p" "$d"; done; let_by "deepseek, $v from $d" deepseek "$d"; done
+  rm "$R/.claude/settings.local.json"; agent "$R" z 'name: z' 'model: gemma4:cloud'
+  for d in "$W" "$W/pkg"; do gated "the main checkout's agents from $d" "$R/.claude/agents/z.md: " ollama "$d"; for p in openrouter deepseek; do let_by "$p from $d" "$p" "$d"; done; done
+  at_checkout projects/mcm "$W"; echo openrouter-api-key > "$SP_STORED"; with_go ollama launch --provider ollama projects/mcm; assert_eq "$rc" "2" "bin/work from the worktree ($(cat "$S/work.out"))"; fake_ran && fail "the engine ran"; assert_contains "$S/work.out" "$R/.claude/agents/z.md" "bin/work names the main checkout's file"
+  mkdir -p "$W/.claude/agents"; let_by "a worktree with its own .claude/agents" ollama "$W"; let_by "its subfolder" ollama "$W/pkg"
+}
+# AC14 (ollama): the agents of a repo the hub adds with --add-dir
+added_repo_agents_checked() {
+  local R W p out; or_conf "HUB_OPENROUTER_MODEL=$OR_ID" "HUB_OLLAMA_MODEL=$OL_ID"; R="$(repo_folder projects/owns)"; mk_repo "$R"; bin/new projects/uses >/dev/null
+  awk '{print} /^\|---/ && !d {print "| acme/hub |  | main | Owner | checkout owned by hub |"; print "| co |  | main | Owner | checkout owned by projects/owns |"; d=1}' projects/uses/ACCESS.md > "$S/acc" && cp "$S/acc" projects/uses/ACCESS.md
+  with_go ollama launch --provider ollama projects/uses; assert_eq "$rc" "0" "an ordinary added repo ($(cat "$S/work.out"))"; grep -qF -- "--add-dir '$R'" "$SP_CAP/launcher" || fail "the repo is not added: $(cat "$SP_CAP/launcher")"
+  mkdir -p "$R/.claude/agents/team"; printf -- '---\nname: z\nmodel: gemma4:cloud\n---\nhi\n' > "$R/.claude/agents/team/z.md"
+  with_go ollama launch --provider ollama projects/uses; assert_eq "$rc" "2" "a cloud agent in the added repo ($(cat "$S/work.out"))"; fake_ran && fail "the engine ran"; assert_contains "$S/work.out" "$R/.claude/agents/team/z.md" "the refusal names the file"; grep -q gemma4 "$S/work.out" && fail "the refusal repeats the id"
+  echo openrouter-api-key > "$SP_STORED"; with_go openrouter launch --provider openrouter projects/uses; assert_eq "$rc" "0" "openrouter ($(cat "$S/work.out"))"
+  allow; echo deepseek-api-key > "$SP_STORED"; launch --provider deepseek projects/uses; assert_eq "$rc" "0" "deepseek ($(cat "$S/work.out"))"
+  # more than one, any order, and the starting folder's key comes first; an added repo's settings env is not loaded, so it is no refusal
+  mkdir -p "$S/tmp/plain" "$S/tmp/start"; gated "the last of three" "team/z.md: " ollama "$S/tmp/start" "$S/tmp/plain" "$S/tmp/start" "$R"
+  set_env_block "$S/tmp/start/.claude/settings.json" ANTHROPIC_API_KEY=sk-ant-FAKE-PLANT; gated "the key first" "sets ANTHROPIC_API_KEY" ollama "$S/tmp/start" "$R"
+  rm -rf "$R/.claude" "$S/tmp/start/.claude"; set_env_block "$R/.claude/settings.local.json" ANTHROPIC_API_KEY=sk-ant-FAKE-PLANT CLAUDE_CODE_SUBAGENT_MODEL=gemma4:cloud
+  for p in deepseek openrouter ollama; do let_by "$p, an added repo's settings" "$p" "$S/tmp/start" "$R"; done
+}
+# AC15: ordinary checkouts stay allowed, wherever the session starts and whatever the path looks like
+ordinary_checkouts_allowed() {
+  local T R p d n; T="$S/tmp/ord"; mkdir -p "$T"
+  for n in plain "it's a [x]* \"q\" \$HOME %s é"; do R="$T/$n"; mk_repo "$R"; mkdir -p "$R/pkg/app"; mk_tree "$R" "$R-wt"; mkdir -p "$R-wt/pkg" "$R-nogit/sub"; set_env_block "$R/.claude/settings.local.json" A=b; agent "$R" ok 'name: ok' 'model: sonnet'
+    for p in deepseek openrouter ollama; do for d in "$R" "$R/" "$R/pkg/app" "$R/pkg//app/" "$R-wt" "$R-wt/pkg" "$R-nogit" "$R-nogit/sub"; do let_by "$p from $d" "$p" "$d" "$R" "$R-wt/"; done; done
+    set_env_block "$R/.claude/settings.local.json" ANTHROPIC_API_KEY=sk-ant-FAKE-PLANT; gated "that path, a worktree" "$R/.claude/settings.local.json sets" deepseek "$R-wt/pkg/"; done
+  # a bare repository's worktree, a separate git folder, a submodule (its own root, not the outer repository's)
+  R="$T/plain"; git clone -q --bare "$R" "$T/b.git"; mk_tree "$T/b.git" "$T/b-wt"; git init -q --separate-git-dir "$T/sep.git" "$T/sep"
+  mk_repo "$T/outer"; git -C "$T/outer" -c protocol.file.allow=always submodule add -q "$R" sm 2>/dev/null || fail "no submodule"; set_env_block "$T/outer/.claude/settings.local.json" ANTHROPIC_API_KEY=sk-ant-FAKE-PLANT
+  for p in deepseek openrouter ollama; do for d in b-wt b.git sep outer/sm; do let_by "$p, $d" "$p" "$T/$d"; done; done
 }
 # SP5 AC6
 sp5_gates() {
@@ -1179,7 +1247,13 @@ sp5_documented() {
     "| 2026-12-14 | openrouter |" "| 2026-12-14 | ollama |" "bin/keys set openrouter" HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL; do
     printf '%s\n' "$e" | grep -qF -- "$w" || fail "engines.md's OpenRouter and Ollama section lacks [$w]"; done
   for w in any_model key_fixed HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL openrouter-api-key; do grep -qF -- "$w" "$REPO/.ade/context/providers.md" || fail "providers.md lacks $w"; done
+  # the same list of what the hub does not see, in engines.md, ADR 0002 and the README; and what an ollama go line waits for
+  not_seen() { local w t; t="$(tr '\n' ' ' | tr -s ' ' | grep -o "Not seen by the hub:.*")"; for w in '`/model`' "a skill's or command's model" '`fallbackModel`' '`modelOverrides`' "a plugin's agents" '`ollama cp`' "on OpenRouter, an agent file that names another vendor's model"; do
+    printf '%s' "$t" | grep -qF -- "$w" || fail "$1 does not list [$w] as not seen"; done; }
+  printf '%s\n' "$e" | not_seen engines.md; printf '%s\n' "$a" | not_seen "ADR 0002"
+  for w in "Before ollama gets a go line" "OLLAMA_NO_CLOUD=1 was checked on the server"; do printf '%s\n' "$e" | tr '\n' ' ' | tr -d '`' | tr -s ' ' | grep -qF -- "$w" || fail "engines.md lacks [$w]"; done
   in_a_hub && return 0   # the template's README (story H4)
+  readme_section | not_seen README
   for w in OpenRouter Ollama HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL; do readme_section | grep -qF "$w" || fail "README provider section lacks $w"; done
 }
 # AC45 (m5)
@@ -1213,6 +1287,7 @@ hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused s
 kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go muse_gone doctor_flags_dropped_provider
 glm_minimax_rows glm_minimax_dry_run glm_minimax_no_go providers_documented glm_minimax_recorded
 sp5_rows any_model_pattern openrouter_dry_run ollama_fixed_key no_key_no_word_refused model_unset_refused cloud_ids_refused any_model_agents
-checkout_subagent_model_refused checkout_agent_files_checked loopback_never_proxied agent_run_on_ollama sp5_gates sp5_keys_doctor sp5_documented"
+checkout_subagent_model_refused checkout_agent_files_checked loopback_never_proxied agent_run_on_ollama
+root_settings_checked main_checkout_models_checked added_repo_agents_checked ordinary_checkouts_allowed sp5_gates sp5_keys_doctor sp5_documented"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok

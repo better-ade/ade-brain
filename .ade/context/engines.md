@@ -409,14 +409,38 @@ No key stored, no request sent to either, Ollama not started. All facts from the
 - **Row values:** no model id. `any_model` takes `<model>[:tag]`, and the owner sets `HUB_OLLAMA_MODEL`.
 - **An id tagged `cloud` or `...-cloud` is refused**, in any letter case: the local server would pass the session on to
   Ollama's servers, and the loopback address does not prevent that.
-- **In the checkout**, such an id in an agent file, and `CLAUDE_CODE_SUBAGENT_MODEL` in its settings, are refused before launch.
-- **What the hub does not see:** a model typed with `/model` in the session; a local copy of a cloud model under another name
-  (`ollama cp`), which its id does not show; a model named in the checkout by a skill, a command, a plugin's agent, or the
-  settings `fallbackModel` and `modelOverrides`; a file changed after the launch. On ollama the server's own switch (the row
-  above) covers these; the hub does not check it. On openrouter an agent file that names another vendor's model is not seen
-  either: that vendor then gets that agent's prompts.
+- **In the checkout**, such an id in an agent file, and `CLAUDE_CODE_SUBAGENT_MODEL` in its settings, are refused before launch
+  (the folders: "What a checkout loads", below).
+- **What the hub does not see.** Not seen by the hub: `/model` typed in a session; in the checkout or an added repo, a skill's
+  or command's model, `fallbackModel`, `modelOverrides` and a plugin's agents; a cloud model copied to another name
+  (`ollama cp`), which its id does not show; and, on OpenRouter, an agent file that names another vendor's model (that vendor
+  then gets that agent's prompts). Nor a file changed after the launch. On ollama the server's own switch (the row above)
+  covers all of these; the hub does not check it.
+- **Before ollama gets a go line**, both must hold: the list above is in the README, and the go record in the table below
+  shows that `OLLAMA_NO_CLOUD=1` was checked on the server.
 - **Proxy:** the request is plain http, so the settings carry `NO_PROXY` and `no_proxy` with the loopback address. Claude Code's
   network page (read 2026-12-14, https://code.claude.com/docs/en/network-config) documents `NO_PROXY`; no real engine was run.
+
+### What a checkout loads (every provider; docs read 2026-12-14, no real engine run)
+Claude Code reads more than the folder a session starts in. `provider_checkout_refusal` (bin/lib.sh) checks these before launch:
+
+| File | Where Claude Code reads it | Page |
+|---|---|---|
+| `.claude/settings.json` | the starting folder only | https://code.claude.com/docs/en/settings |
+| `.claude/settings.local.json` | the repository root, or the main checkout for a linked worktree; a file an older version left in the starting folder too. Not in a home folder that is itself the repository root | the same page |
+| `.claude/agents` | every folder from the starting one up to the repository root, with subfolders; the main checkout's when a worktree's root has none | https://code.claude.com/docs/en/sub-agents, https://code.claude.com/docs/en/worktrees |
+| an `--add-dir` repo | its `.claude/agents`; no `env` from its settings | https://code.claude.com/docs/en/permissions |
+
+- **How the folders are found:** from the `.git` entry and its `commondir` file, not with `git`. So inherited `GIT_DIR`,
+  `GIT_WORK_TREE` or `GIT_COMMON_DIR`, a missing git and a folder git refuses (another owner) change nothing.
+- **Fails closed:** a `.git` file that cannot be read, or that points at a folder that is gone (`git worktree repair` mends it).
+- **No refusal:** no `.git` at all (only the starting folder's settings count); a submodule (its own root, with no other
+  checkout); a bare repository's worktree, unless the bare folder is named `.git`: then the folder that holds it is checked.
+- **Refused on purpose, though the docs do not say it loads:** local settings at a worktree's own root when the session starts
+  in a subfolder; local settings at a root another user owns; with no `.git`, agents in any folder above; for an added repo,
+  agents above it or in its main checkout.
+- **Not found:** the main checkout of a repository made with `--separate-git-dir`, seen from a linked worktree. Git does not
+  record it.
 
 ### OpenRouter and Ollama: spike runs and verdicts
 

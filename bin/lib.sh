@@ -280,46 +280,55 @@ provider_config_refusal() {
 # checkout_gate_vars: hub switches a checkout's settings may never set either (story V1): they would move the secret store
 # or the platform the session's hooks run on
 checkout_gate_vars() { echo "AGENT_PLATFORM AGENT_PLATFORM_TEST AGENT_SECRETS_DIR PASSWORD_STORE_DIR HUB_SECRET_STORE HUB_OP_VAULT"; }
-# provider_checkout_refusal <provider> <dir>: the checkout's own settings load below nothing that can unset a key: an
-# Anthropic credential or a backend switch in their env would beat apiKeyHelper and go to the provider (names only, never values)
-provider_checkout_refusal() {
-  local why; why="$(WORK_SCRUB="$(provider_scrub_vars) $(checkout_gate_vars)" python3 - "$2/.claude/settings.json" "$2/.claude/settings.local.json" <<'PY'
-import json, os, sys
-bad = os.environ["WORK_SCRUB"].split()
-for p in sys.argv[1:]:
-    if not os.path.exists(p): continue
-    try: env = (json.load(open(p)) or {}).get("env") or {}
-    except Exception: print("%s is not readable JSON" % p); continue
-    hit = [k for k in bad if k in env]
-    if hit: print("%s sets %s in its env" % (p, " ".join(hit)))
-PY
-)" || why="the checkout's settings could not be checked"
-  [ -z "$why" ] || { echo "$why; a provider session would send that to $1 instead of its key (remove it, or run without --provider)"; return 0; }
-  ! provider_field "$1" any_model >/dev/null || provider_checkout_models_refusal "$1" "$2"
-}
-# checkout_models <dir> <not_model>: what the function below reads, one line each. bash 3.2 miscounts the quotes of a heredoc inside $(...), so it is its own function
-checkout_models() {
-  python3 - "$1" "$2" <<'PY'
+# checkout_scan <provider> <any_model> <not_model> <dir> [added dir ...]: what provider_checkout_refusal reads, a line for each finding: "!"
+# and a reason, or a model id and the agent file that names it. Its own function: bash 3.2 miscounts the quotes of a heredoc in $(...)
+checkout_scan() {
+  WORK_SCRUB="$(provider_scrub_vars) $(checkout_gate_vars)" python3 - "$@" <<'PY'
 import json, os, re, sys
-top, barred = sys.argv[1:]
-def say(m, f): print(m + "\t" + re.sub(r"[\x00-\x1f\x7f]", "?", f))   # a model and its file, or "!" and a reason
-def unread(p): say("!", p + " cannot be read, so the model it names is not known")
-for n in ("settings.json", "settings.local.json"):   # their JSON was checked first
-    p = os.path.join(top, ".claude", n)
-    if os.path.exists(p) and "CLAUDE_CODE_SUBAGENT_MODEL" in ((json.load(open(p)) or {}).get("env") or {}):
-        say("!", p + " sets CLAUDE_CODE_SUBAGENT_MODEL in its env, which would choose a model over hub.conf")
-files, seen, d = [], set(), os.path.realpath(top)
-while barred:
-    a = os.path.join(d, ".claude", "agents")
-    for r, ds, fs in os.walk(a, onerror=lambda e: unread(e.filename), followlinks=True) if os.path.lexists(a) else ():
-        if os.path.realpath(r) in seen: ds[:] = []; continue
-        seen.add(os.path.realpath(r)); files += [os.path.join(r, f) for f in sorted(fs) if f.lower().endswith(".md")]
-    if os.path.lexists(os.path.join(d, ".git")) or d == os.path.dirname(d): break
-    d = os.path.dirname(d)
+(prov, any_model, barred, start), added = sys.argv[1:5], sys.argv[5:]
+def say(m, f): print(m + "\t" + re.sub(r"[\x00-\x1f\x7f]", "?", f))
+def unread(p): say("!", p + " cannot be read, so what the session would load is not known (change it, or run without --provider)")
+def read(p):
+    if not os.path.isfile(p): raise OSError   # a dead link, or a pipe that would block
+    return open(p, encoding="utf-8-sig").read()
+def walk_up(d):   # every folder from d up to its repository root (or /), and the main checkout when that is a linked worktree
+    up = [os.path.realpath(d)]
+    while not os.path.lexists(os.path.join(up[-1], ".git")):
+        if up[-1] == os.path.dirname(up[-1]): return up, None, None
+        up.append(os.path.dirname(up[-1]))
+    g = os.path.join(up[-1], ".git"); main = None
+    if not os.path.isdir(g):
+        try:   # read from the files, not from git: no GIT_* variable, ownership rule or missing git hides it
+            gd = os.path.join(up[-1], re.match(r"gitdir: *(.+)", read(g)).group(1)); c = os.path.join(gd, "commondir")
+            if not os.path.isdir(gd): raise OSError
+            if os.path.lexists(c):   # none in a submodule or a separate git folder: those have no other checkout
+                main = os.path.realpath(os.path.join(gd, read(c).rstrip("\r\n")))
+                if not os.path.isdir(main): raise OSError
+                if os.path.basename(main) == ".git": main = os.path.dirname(main)   # else a bare repository: no checkout, only itself
+        except (OSError, ValueError, AttributeError): unread(g)
+    return up, up[-1], main
+# the env of the settings files Claude Code loads: the shared file where it starts; the local one there (older versions), at the
+# repository root and at the main checkout, but not in a home folder that is under git
+_, root, main = walk_up(start); home = os.path.realpath(os.path.expanduser("~")); seen = set(); envs = []
+for p in [os.path.join(start, ".claude", "settings.json")] + [os.path.join(d, ".claude", "settings.local.json") for d in (start, root, main) if d and (d == start or d != home)]:
+    if os.path.realpath(p) in seen or not os.path.exists(p): continue
+    seen.add(os.path.realpath(p))
+    try: env = (json.load(open(p)) or {}).get("env") or {}; why = " ".join(k for k in os.environ["WORK_SCRUB"].split() if k in env)
+    except Exception: env = {}; why = None
+    if why != "": say("!", "%s %s; a provider session would send that to %s instead of its key (remove it, or run without --provider)" % (p, "is not readable JSON" if why is None else "sets %s in its env" % why, prov))
+    if any_model and "CLAUDE_CODE_SUBAGENT_MODEL" in env: envs.append(p)
+for p in envs: say("!", p + " sets CLAUDE_CODE_SUBAGENT_MODEL in its env, which would choose a model over hub.conf (change it, or run without --provider)")
+# the agent files: every .claude/agents from a folder up to its repository root, and the main checkout's when a worktree's root has none
+files, seen = [], set()
+for top in [start] + added if barred else []:
+    up, root, main = walk_up(top)
+    if main and not os.path.isdir(os.path.join(root, ".claude", "agents")): up.append(main)
+    for a in [os.path.join(d, ".claude", "agents") for d in up]:
+        for r, ds, fs in os.walk(a, onerror=lambda e: unread(e.filename), followlinks=True) if os.path.lexists(a) else ():
+            if os.path.realpath(r) in seen: ds[:] = []; continue
+            seen.add(os.path.realpath(r)); files += [os.path.join(r, f) for f in sorted(fs) if f.lower().endswith(".md")]
 for p in files:
-    try:
-        if not os.path.isfile(p): raise OSError   # a dead link, or a pipe that would block
-        ls = open(p, encoding="utf-8-sig").read().lstrip().split("\n")
+    try: ls = read(p).lstrip().split("\n")
     except (OSError, ValueError): unread(p); continue
     if ls[0].rstrip() != "---": continue
     head = [l for l in ls[1:next((i for i, l in enumerate(ls) if i and l.rstrip() == "---"), len(ls))] if l.strip()]
@@ -329,18 +338,21 @@ for p in files:
         v = k and re.fullmatch(r"""(["']?)([A-Za-z0-9][\w.:/@-]*|)(\[\w*\])?\1(\s+#.*)?|#.*""", k.group(2).strip())
         if v and v.group(2): say(v.group(2), p)
         elif (k and (not v or pad(after) > pad(l))) or (pad(l) == pad(head[0]) and re.match(r"""\s*(\{|\? |<<|"[^"]*\\[^"]*"\s*:)""", l)):
-            say("!", p + " names its model in a form the hub cannot read; write it as model: <name>")
+            say("!", p + " names its model in a form the hub cannot read; write it as model: <name> (change it, or run without --provider)")
 PY
 }
-# provider_checkout_models_refusal <provider> <dir>: an any_model row's model comes from hub.conf, so the checkout may not set the
-# sub-agents' model variable; and where the row refuses some ids (not_model), none of the agent files Claude Code loads (every
-# .claude/agents, with its subfolders, from <dir> up to the repository root) may name one. A file or a model: line that cannot be read is refused too.
-provider_checkout_models_refusal() {
-  local out m f why
-  out="$(checkout_models "$2" "$(provider_field "$1" not_model)")" || { echo "the models the checkout names for its sub-agents could not be checked"; return 0; }
+# provider_checkout_refusal <provider> <dir> [added dir ...]: why a session on <provider> may not start in <dir>, with repos added by --add-dir.
+# - The checkout's own settings load below nothing that can unset a key: an Anthropic credential or a backend switch in their env would beat
+#   apiKeyHelper and go to the provider (names only, never values).
+# - An any_model row's model comes from hub.conf, so those settings may not set the sub-agents' model variable either; and where the row
+#   refuses some ids (not_model), no agent file the session loads may name one. A file that cannot be read is refused too.
+# The folders are the ones Claude Code reads (.ade/context/engines.md, "What a checkout loads"). An added repo's settings env is not loaded.
+provider_checkout_refusal() {
+  local p="$1" out m f why; shift
+  out="$(checkout_scan "$p" "$(provider_field "$p" any_model)" "$(provider_field "$p" not_model)" "$@")" || { echo "the checkout's settings and agent files could not be checked"; return 0; }
   while IFS=$'\t' read -r m f; do
-    if [ "$m" = '!' ]; then echo "$f (change it, or run without --provider)"; return 0; fi
-    [ -z "$m" ] || ! why="$(provider_model_barred "$1" "$m")" || { echo "$f: $why"; return 0; }
+    if [ "$m" = '!' ]; then echo "$f"; return 0; fi
+    [ -z "$m" ] || ! why="$(provider_model_barred "$p" "$m")" || { echo "$f: $why"; return 0; }
   done <<< "$out"
 }
 provider_no_key_reason() { echo "the $1 row in bin/lib.sh has neither a key name nor a fixed word, so it is refused"; }
