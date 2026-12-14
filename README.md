@@ -241,6 +241,7 @@ memory and skills into the right place wherever you run it, and `bin/doctor` say
 | `HUB_AGENT_MODEL` | folder agents (`.claude/agents/*.md`) | `bin/work --agent-model [name=]M`, or edit the agent file |
 | `HUB_SUBAGENT_MODEL` | subagents with no model of their own, in `bin/work` sessions (fallback) | an inherited `CLAUDE_CODE_SUBAGENT_MODEL` (e.g. ADE's) |
 | `HUB_BRIEFING_MODEL` | `bin/briefing` | `AGENT_BRIEFING_MODEL=M bin/briefing` |
+| `HUB_PROACTIVE_MODEL` (default `sonnet`) | `bin/proactive scan` | edit `hub.conf` |
 | `HUB_CLAUDE` | every session the hub starts | `bin/work --claude CMD`, `AGENT_CLAUDE=CMD` |
 
 Focus sessions run as the same install and account as whoever starts them: `bin/work` resolves a bare command on the

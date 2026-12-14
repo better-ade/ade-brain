@@ -61,6 +61,21 @@ if os.environ.get("FAKE_IGNORE_HOOK") == "1":
 mode = os.environ.get("FAKE_MODE", "ready")
 
 
+def hub_hooks(event, data):
+    """FAKE_HUB_HOOKS=1: the hub's own hooks run too, as in the real one (the listing loads the project's settings)"""
+    if os.environ.get("FAKE_HUB_HOOKS") == "1":
+        with open(".claude/settings.json") as f:
+            for m in json.load(f)["hooks"].get(event, []):
+                for h in m["hooks"]:
+                    subprocess.run(["/bin/sh", "-c", h["command"]], input=json.dumps(dict(data, session_id="list-s1", cwd=os.getcwd(),
+                                   hook_event_name=event)).encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=dict(os.environ, CLAUDE_PROJECT_DIR=os.getcwd()))
+            log("hooks", event)
+
+
+hub_hooks("SessionStart", {"source": "startup"})
+
+
 def out(d):
     sys.stdout.write((d if isinstance(d, str) else json.dumps(d)) + "\n")
     sys.stdout.flush()
@@ -81,6 +96,7 @@ while True:
         break
     k += 1
     log("prompts", line.strip())
+    hub_hooks("UserPromptSubmit", {"prompt": "list nothing"})
     st, ts, ms = "connected", tools, servers
     if mode == "late":   # the first init has no connectors, the second has them pending, then they are there
         if k == 1:
@@ -138,7 +154,7 @@ EOF
 chmod +x bin/chat
 
 fresh() { rm -rf "$AGENT_STATE/proactive" .local/hubs/.pending "$FAKE"/argv "$FAKE"/turns "$FAKE"/prompts "$FAKE"/env
-  rm -f "$FAKE_CHAT"/*; default_tools; unset FAKE_MODE FAKE_DECOY FAKE_IGNORE_HOOK FAKE_BAD FAKE_STUBBORN FAKE_CHAT_REF FAKE_CHAT_RC; }
+  rm -f "$FAKE_CHAT"/*; default_tools; unset FAKE_HUB_HOOKS FAKE_MODE FAKE_DECOY FAKE_IGNORE_HOOK FAKE_BAD FAKE_STUBBORN FAKE_CHAT_REF FAKE_CHAT_RC; }
 P() { bin/proactive "$@" </dev/null; }
 agent() { CLAUDECODE=1 bin/proactive "$@" </dev/null; }
 # at_tty <answer> <args...>: bin/proactive at a pseudo-terminal, the answer typed ahead (then the end of input)
@@ -447,8 +463,8 @@ mcp__beta__whoami" "one server"
   fresh; FAKE_CHAT_REF=fghij agent tools --allow >/dev/null 2>&1; assert_eq "$?" 3 "ask"; echo approved > "$FAKE_CHAT/answer.fghij"
   echo mcp__delta__get_note >> "$FAKE/tools"
   out="$(agent tools --allow --ref fghij 2>&1)"; assert_eq "$?" 1 "a changed set: exit [$out]"; assert_eq "$(lst)" absent "a changed set"
-  # usage: anything but tools, or a stray word, exits 2
-  for a in "" scan "tools --bogus" "tools extra" "tools --forget --server alpha" "tools --allow --server" \
+  # usage: anything but a command of its own, or a stray word, exits 2
+  for a in "" "scan extra" "tools --bogus" "tools extra" "tools --forget --server alpha" "tools --allow --server" \
            "tools --allow --server alpha --server beta" "tools --allow --ref"; do
     # shellcheck disable=SC2086
     P $a >/dev/null 2>&1; assert_eq "$?" 2 "usage: [$a]"; done
@@ -608,9 +624,18 @@ mcp__beta__whoami" "two writes at once"
   echo ok
 }
 
+tools_keeps_notes() {   # the hub's hooks run in the read's claude: they must not mark the owner's notes as read (story PA2)
+  fresh; mkdir -p projects/alpha; echo "# alpha" > projects/alpha/STATE.md
+  bin/notify --from projects/alpha main "the build is red" || fail "notify"; assert_eq "$(bin/inbox --count main)" 1 "one unread note"
+  out="$(FAKE_HUB_HOOKS=1 P tools 2>&1)"; assert_eq "$?" 0 "tools: exit [$out]"; grep -q UserPromptSubmit "$FAKE/hooks" || fail "the fake ran no hook"
+  assert_eq "$(bin/inbox --count main)" 1 "the listing read the owner's note"
+  [ ! -e "$AGENT_STATE/update/told.hook" ] || fail "the listing took the day's update notice"
+  echo ok
+}
+
 for t in tools_from_init tools_proposed tools_allow_terminal tools_allow_agent tools_allow_refuses_write tools_forget \
          tools_guarded tools_no_model_turn tools_waits_for_connectors tools_allow_limits tools_run_ends tools_own_hub \
-         tools_list_file; do
+         tools_list_file tools_keeps_notes; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok
