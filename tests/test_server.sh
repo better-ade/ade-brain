@@ -123,6 +123,14 @@ installs_missing_from_fixed_list() {   # AC1
   grep '^apt-get install' "$S/calls" | grep -qwE 'nodejs|npm' && fail "node and npm already on PATH are left alone: $(grep apt-get "$S/calls")"
   rm -f "$S/bin/node" "$S/bin/npm"
 }
+jobs_wait_for_a_person() {   # story CT2: in an agent session the install finishes without the jobs, and says who adds them
+  reset; CLAUDECODE=1 install; assert_eq "$rc" 0 "install in an agent session: $(cat "$S/err" "$S/out")"
+  [ ! -e "$S/units/ade-hub-monitor.timer" ] || fail "an agent session installed the jobs"
+  grep -q '^scheduled jobs: not installed: run bin/schedule install yourself, in a terminal (never an agent session)$' "$S/out" || fail "says who installs them: $(cat "$S/out")"
+  grep -q '^== one manual step' "$S/out" || fail "the manual step is still printed"
+  reset; CLAUDECODE=1 install --dry-run; grep -q "^+ .*bin/schedule install" "$S/out" && fail "the dry run says this session would install them"
+  install; assert_eq "$rc" 0 "a person's rerun: $(cat "$S/err")"; [ -f "$S/units/ade-hub-monitor.timer" ] || fail "a person's rerun installs the jobs"
+}
 downloads_verified() {   # AC1: every download is over https, checked against its pinned sha256, and the tool must be there after
   local t; for t in gitleaks bun claude; do
     reset; printf '%s-x64 %064d\n' "$t" 0 > "$S/pins.t"; grep -v "^$t-" "$S/pins" >> "$S/pins.t"; mv "$S/pins.t" "$S/pins"; install
@@ -439,7 +447,7 @@ server_node_old_left() {   # V7c AC5: the old node cannot be removed: the new on
   grep -q 'could not remove .*node.ade-old; remove it yourself' "$S/err" || fail "a note: $(cat "$S/err")"
 }
 
-ALL="installs_missing_from_fixed_list downloads_verified refuses_root_needs_sudo safety_rows manual_step_printed status_report dry_run_changes_nothing docker_engine"
+ALL="installs_missing_from_fixed_list jobs_wait_for_a_person downloads_verified refuses_root_needs_sudo safety_rows manual_step_printed status_report dry_run_changes_nothing docker_engine"
 ALL="$ALL server_node_pinned server_node_install server_node_present server_node_swap server_npx_node_first server_contract_node"
 ALL="$ALL server_node_tar_fails server_node_swap_rollback server_node_links server_node_20 server_node_stale"
 ALL="$ALL server_node_login_path server_node_move_fails server_node_dangling_old"
