@@ -14,6 +14,11 @@
       "Bash(*ade shot*--tg*)",
       "Bash(*bin/chat answer*)",
       "Bash(*ade chat answer*)",
+      "Bash(*/chat *answer*)",
+      "Bash(*ade chat*answer*)",
+      "Bash(*chat/asks*)",
+      "Edit(~/.agent-hub/**/chat/asks/**)",
+      "Write(~/.agent-hub/**/chat/asks/**)",
       "Bash(*bin/chat to *)",
       "Bash(*ade chat to *)",
       "Edit(**/channels/*/access.json)",
@@ -73,6 +78,7 @@
     "deny": [
       "Read(~/.config/ade/browser/**)",
       "Edit(~/.config/ade/browser/**)",
+      "Edit(~/.agent-hub/**/chat/asks/**)",
       "Read(/.local/hubs/**)",
       "Edit(/.local/hubs/**)",
       "Write(/.local/hubs/**)"
