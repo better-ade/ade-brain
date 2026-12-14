@@ -22,6 +22,14 @@ umask 077
 usage() { echo "usage: bin/proactive scan | list | tools [--allow [--server S | NAME...] | --forget [NAME...]] [--ref R]" >&2; exit 2; }
 py() { python3 -I "$D/proactive.py" "$@"; }
 LIST="$(state_dir)/proactive/tools"
+# on_anthropic <command>: the hub root's claude reads the owner's mail and notes, so it runs on Anthropic's own API only
+# (ADR 0002). A shell or focus session set to another provider (AGENT_FOLDER or not) is refused before claude starts.
+on_anthropic() {
+  local w v all="CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY"
+  all="$all CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"   # each has its own base URL variable
+  w="$(AGENT_FOLDER="" orchestrator_endpoint_warning)"; [ -z "$w" ] || die "$1 refused: $w" 2
+  for v in $all; do [ -z "${!v:-}" ] || die "$1 refused: $v is set: the hub root runs on Anthropic's own API only (ADR 0002)" 2; done
+}
 
 case "${1:-}" in
   scan) [ $# -eq 1 ] || usage
@@ -30,6 +38,7 @@ case "${1:-}" in
     [[ "$T" =~ ^[1-9][0-9]*$ ]] || die "AGENT_TIMEOUT must be a number of seconds" 2
     if [ "${#T}" -gt 3 ] || [ "$T" -gt 570 ]; then T=570; fi   # as bin/agent
     read -r c _ <<< "${HUB_CHANNELS-telegram}"; case " $(channel_types) " in *" $c "*) ;; *) c="" ;; esac
+    on_anthropic scan
     # shellcheck disable=SC2046
     unset $(agent_session_vars)
     folders | py scan "$(claude_cmd)" "$(state_dir)" "$H" "$M" "$T" "$c"; exit $? ;;
@@ -56,6 +65,7 @@ esac
 
 # the connected tools: a hub-root claude with no agent-session variable (as bin/work's launcher) and no ade install
 read_tools() { (
+  on_anthropic tools
   # shellcheck disable=SC2046
   unset $(agent_session_vars); export AGENT_ADE_INSTALL=off
   py read "$(claude_cmd)" </dev/null ) || exit $?; }

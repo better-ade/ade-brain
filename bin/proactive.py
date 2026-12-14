@@ -354,6 +354,15 @@ def outside(path, hub, root=False):
     return None
 
 
+def strays(pat):
+    """why a file pattern could match outside its folder or a dot file it names, else None"""
+    if not isinstance(pat, str) or not pat or ".." in pat or pat.startswith("~"):
+        return "a pattern stays in the hub"
+    if re.search(r"(\A|[/{,!\s\\\[])\.", pat):
+        return "a dot file or folder is not read"
+    return None
+
+
 def refusal(name, given, pol):
     """why the scan may not make this call, else None"""
     if not isinstance(name, str) or not isinstance(given, dict):
@@ -363,13 +372,11 @@ def refusal(name, given, pol):
     if name == "Read":
         return outside(given.get("file_path"), pol["hub"])
     if name == "Grep":
-        return outside(given.get("path"), pol["hub"])
+        return outside(given.get("path"), pol["hub"]) or (None if given.get("glob") is None else strays(given["glob"]))
     if name == "Glob":
         pat, at = given.get("pattern"), given.get("path") or "."
-        if not isinstance(pat, str) or ".." in pat or pat.startswith("~"):
-            return "a pattern stays in the hub"
-        if re.search(r"(\A|[/{,])\.", pat):
-            return "a dot file or folder is not read"
+        if strays(pat):
+            return strays(pat)
         fixed = []   # its folders before the first wildcard
         for x in pat.split("/")[:-1]:
             if re.search(r"[*?\[{\\]", x):
@@ -463,8 +470,15 @@ def prompt(folders, names, hub):
 # the ask's text. The owner's yes is for exactly these words, so a finding's own text is one line of plain characters, and
 # a text that could pass for one of the ask's own lines is dropped.
 BLANK = dict.fromkeys(map(ord, "\u034f\u115f\u1160\u2800\u3164\uffa0"), " ")   # letters, marks, symbols that show as nothing
-OWN_WORDS = re.compile(r"(?<![?&])\b(risk|why|source|leaves\s+the\s+machine)\s*[:=\u02d0\u0589\u05c3\u2236\ua789]"
-                       r"|\breply\s*[12]\b|\b[12]\s+[a-z]{5}\s+to\s+(approve|deny)|\[\s*proactive\b")
+# a word may stand in marks (*risk*:, "risk":), not inside another one (data_source:). In a link, name=value is no label.
+START = r"(?<![^\W_])(?<![^\W_]_)"
+MARKS, DASH = r"[\s*_~`\"']*", r"[-\u2010-\u2015\u2212]+\s*"
+OWN_WORDS = re.compile(START + r"(?!(?<=[?&])[a-z]+=\S)(risk|why|source|leaves\s+the\s+machine)" + MARKS +
+                       r"[:=\u02d0\u0589\u05c3\u2236\ua789]"
+                       r"|" + START + "risk" + MARKS + DASH + r"(low|medium|high)\s*(\Z|[,.;])"
+                       r"|" + START + r"leaves\s+the\s+machine" + MARKS + DASH + r"(yes|no)\b"
+                       r"|" + START + r"reply(\s*[12]\b|[\s:,*_~`\"']*[12]\s+[a-z]{5}\b)"
+                       r"|\b[12]\s+[a-z]{5}\s+to\s+(approve|deny)|\[[\s*_~`]*proactive(?![a-z])")
 
 
 def plain(s):
@@ -606,14 +620,16 @@ def answer(hub, t):
     return said if said in ("approved", "denied") else "asked"
 
 
-def looks_secret(hub, text):
-    """bin/chat ask's own check, before the text is kept anywhere; a check that does not run counts as a secret"""
+def unsafe(hub, text):
+    """bin/chat ask's own check, before the text is kept anywhere. None: clean; "secret": a hit; "check": it did not run"""
     try:
         p = subprocess.run([sys.executable, "-I", os.path.join(hub, "bin", "events.py"), "secret"], input=text.encode("utf-8"),
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
-        return True
-    return p.returncode != 1 or bool(p.stderr)
+        return "check"
+    if p.returncode == 0:
+        return "secret"
+    return "check" if p.returncode != 1 or p.stderr else None
 
 
 def no_channel(state, hub, channel):
@@ -629,23 +645,28 @@ def no_channel(state, hub, channel):
     return "no chat channel is paired (bin/chat setup)"
 
 
-def withheld(t):
-    """t without a word of its text: it looks like a secret"""
+# why no word of a task's text is kept. "secret" is for good; after "check" the next scan that finds the task asks it
+NO_TEXT = {"secret": "it looks like a secret", "check": "the secret check did not run"}
+
+
+def withhold(state, t, why):
+    """save t without a word of its text"""
     for k, _ in LIMITS:
         t.pop(k, None)
-    t.update(state="not sent", reason="secret", ref=None, hash=None)
-    return t
+    t.update(state="not sent", reason=why, ref=None, hash=None)
+    put_task(state, t)
+    say("task %d not sent: %s (its text is not kept)" % (t["n"], NO_TEXT[why]))
 
 
 def ask_owner(hub, t):
-    """send the ask. None: sent, t has its ref; "secret": refused; else why nothing goes through"""
+    """send the ask. None: sent, t has its ref; a word of NO_TEXT: refused; else why nothing goes through"""
     rc, out, err = chat(hub, ["ask"], render(t) + "\n")
     ref = out.strip().split("\n")[-1]
     if rc == 0 and re.match(r"[a-z]{5}\Z", ref):
         t.update(state="asked", ref=ref, reason=None)
         return None
     if rc == 2:
-        return "secret"
+        return "check" if "secret check failed" in err else "secret"
     # in fixed words: what bin/chat printed could hold the question, and this goes to a log when the scan is scheduled
     if "bot token" in err:
         return "the channel has no bot token (bin/keys set <channel>)"
@@ -782,27 +803,28 @@ def keep(state, hub, channel, good, tasks, bad, marked):
     for t in good:
         k = key(t["folder"], t["task"])
         old = known.get(k)
-        if old and not (old["state"] == "not sent" and old.get("reason") == "channel" and all(x in old for x, _ in LIMITS)):
+        why = old.get("reason") if old and old["state"] == "not sent" else None
+        if why == "channel" and all(x in old for x, _ in LIMITS):
+            t = old      # it waited for a channel: the text it was saved with, under its number
+        elif old and why != "check":
             continue
-        if old:      # it waited for a channel: the text it was saved with, under its number
-            t = old
-        else:
-            top += 1
-            t.update(n=top, key=k, created=stamp(), state="not sent", reason="channel", ref=None)
+        else:            # new, or its text was not kept because the secret check did not run: this scan's text
+            top += 0 if old else 1
+            t.update(n=old["n"] if old else top, key=k, created=old.get("created") if old else stamp(), state="not sent",
+                     reason="channel", ref=None)
             known[k] = t
         t["hash"] = digest(render(t))
-        if looks_secret(hub, render(t)):
-            put_task(state, withheld(t))
-            say("task %d not sent: it looks like a secret (its text is not kept)" % t["n"])
+        why = unsafe(hub, render(t))
+        if why:
+            withhold(state, t, why)
             continue
         put_task(state, t)       # saved as not sent first: killed here, it is asked by the next scan
         if down or marked:
             waits += 1
             continue
         why = ask_owner(hub, t)
-        if why == "secret":
-            put_task(state, withheld(t))
-            say("task %d not sent: bin/chat refused it, it looks like a secret (its text is not kept)" % t["n"])
+        if why in NO_TEXT:
+            withhold(state, t, why)
         elif why:
             down = why
             waits += 1
@@ -822,7 +844,7 @@ def listing(state, hub):
         now = answer(hub, t)
         if now in ("denied", "closed"):
             continue
-        text = plain(t["task"]) if "task" in t else "(text withheld: it looks like a secret)"
+        text = plain(t["task"]) if "task" in t else "(text withheld: %s)" % NO_TEXT["check" if t.get("reason") == "check" else "secret"]
         out.append("%d  %s  %s  %s  %s" % (n, plain(t["folder"]), text, plain(now), plain(t.get("ref") or "-")))
     out = out or ["no open tasks"]
     if bad:

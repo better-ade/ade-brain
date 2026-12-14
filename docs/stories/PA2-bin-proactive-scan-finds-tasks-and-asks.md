@@ -71,3 +71,17 @@ The contract is `.ade/context/proactive.md`, "The scan".
 - **A failed run** (time limit, 30 turns, an error) saves nothing, journals nothing and exits 1. `list` shows it.
 - **Files outside `tasks/`:** `proactive/last.json` (the last scan's time, cost and counts) and, as the story says,
   `$(state_dir)/proactive.lock`.
+
+## Fixes from the review (2026-12-15)
+The tests are in `tests/test_proactive_scan.sh`, `tools_on_anthropic` in `tests/test_proactive_tools.sh`.
+- **Anthropic only** (ADR 0002): `scan` and `tools` refuse, exit 2, before claude starts when the environment points
+  claude at another provider. Tests: `scan_on_anthropic`, `tools_on_anthropic`.
+- **A secret check that did not run** still refuses the ask and keeps no text, under its own reason (`check`). The next
+  scan that finds the task asks it, under its old number. Test: `scan_check_failed`.
+- **Imitations of the ask's lines:** the exemption for a link is now only `?name=value` and `&name=value`. Labels in
+  marks, `risk - low`, `[proactive9]` and `reply: 1 <ref>` are caught too. Test: `scan_plain_text`.
+- **`Grep`'s `glob`** is checked as a `Glob` pattern is. Test: `scan_gate`.
+- **Two behaviours that had no test:** the scan waits for `proactive/tasks.lock` (`scan_tasks_lock`), and it removes a
+  killed scan's `.run.*` folder (`scan_leftovers`).
+- **Documented only,** in the contract: what a SIGKILL of the scan leaves, and that a task's folder, source, risk and
+  "leaves the machine" are the model's claims.

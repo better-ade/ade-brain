@@ -1,13 +1,17 @@
 #!/bin/bash
 # bin/proactive scan and list (story PA2, .ade/context/proactive.md): one headless read of the hub, GitHub and the
 # allowed tools, each finding a task file and one ask. One function per acceptance criterion, named as the story names
-# it; the rest cover what the run may reach, the owner's notes, the ask's text, the files and the run's end.
+# it; the rest cover what the run may reach and where it goes, the owner's notes, the ask's text, the files and the run's end.
 # Offline: claude is a fake on PATH, bin/chat is a fake, HOME and AGENT_STATE are temporary. No model, no channel.
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB" || exit 1   # never the checkout itself
 HROOT="$(pwd -P)"
 export HOME="$(mktemp -d)" AGENT_STATE="$(mktemp -d)"
-unset AGENT_CLAUDE HUB_CLAUDE HUB_PROACTIVE_MODEL AGENT_TIMEOUT HUB_CHANNELS
+unset AGENT_CLAUDE HUB_CLAUDE HUB_PROACTIVE_MODEL AGENT_TIMEOUT HUB_CHANNELS AGENT_FOLDER ANTHROPIC_BASE_URL
+CLOUDS="CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
+  CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"
+# shellcheck disable=SC2086
+unset $CLOUDS
 SESSION_VARS="$(bash -c ". bin/lib.sh; agent_session_vars")"; [ -n "$SESSION_VARS" ] || fail "agent_session_vars is empty"
 # shellcheck disable=SC2086
 unset $SESSION_VARS
@@ -117,7 +121,7 @@ chmod +x "$FAKE/bin/claude"
 
 # the fake bin/chat: ask writes the question to $FAKE_CHAT/ask.<k> and prints the k-th ref; asked <ref> prints
 # $FAKE_CHAT/answer.<ref>, else pending. FAKE_REFUSE=<word> refuses a question that holds it, in the real one's words;
-# FAKE_CHAT_DOWN=1 fails each send.
+# FAKE_CHECK_DOWN=1 refuses each one because the secret check failed; FAKE_CHAT_DOWN=1 fails each send.
 export FAKE_CHAT="$(mktemp -d)"
 cat > bin/chat <<'SH'
 #!/bin/bash
@@ -125,6 +129,7 @@ case "${1:-}" in
   ask) echo ask >> "$FAKE_CHAT/tries"; q="$(cat)"
        if [ -n "${FAKE_REFUSE:-}" ] && printf '%s' "$q" | grep -q "$FAKE_REFUSE"; then
          echo "chat: refused: the question looks like it holds a secret; nothing sent" >&2; exit 2; fi
+       [ "${FAKE_CHECK_DOWN:-}" = 1 ] && { echo "chat: refused: the secret check failed (exit 9); nothing sent" >&2; exit 2; }
        [ "${FAKE_CHAT_DOWN:-}" = 1 ] && { echo "chat: no telegram bot token (bin/keys set telegram) for: $q" >&2; exit 1; }
        k=$(( $(cat "$FAKE_CHAT/k" 2>/dev/null || echo 0) + 1 )); echo "$k" > "$FAKE_CHAT/k"; printf '%s\n' "$q" > "$FAKE_CHAT/ask.$k"
        r="$(echo aaaaa bbbbb ccccc ddddd eeeee fffff ggggg hhhhh iiiii jjjjj kkkkk lllll | cut -d' ' -f"$k")"
@@ -139,7 +144,7 @@ chmod +x bin/chat
 pair() { mkdir -p "$AGENT_STATE/channels/telegram"; echo '{"dmPolicy": "allowlist", "allowFrom": ["7"]}' > "$AGENT_STATE/channels/telegram/access.json"; }
 fresh() { rm -rf "$PRO" "$AGENT_STATE/proactive.lock" "$AGENT_STATE/events.jsonl" "$AGENT_STATE/events-read" "$AGENT_STATE/events-seen"
   rm -f "$FAKE_CHAT"/* journal/20*.md; find "$FAKE" -maxdepth 1 -type f -exec rm -f {} +
-  echo 0.0421 > "$FAKE/cost"; : > "$FAKE/out"; pair; unset FAKE_MODE FAKE_REFUSE FAKE_CHAT_DOWN; }
+  echo 0.0421 > "$FAKE/cost"; : > "$FAKE/out"; pair; unset FAKE_MODE FAKE_REFUSE FAKE_CHAT_DOWN FAKE_CHECK_DOWN; }
 P() { bin/proactive "$@" </dev/null; }
 put() { mkdir -p "$PRO"; printf '%s\n' "$@" > "$LIST"; chmod 600 "$LIST"; }
 # f <folder> <task> [why] [source] [risk] [outward]: one finding, as a JSON line
@@ -212,6 +217,7 @@ ok = [B("bin/context"), B("bin/context projects/alpha"), B("gh pr list --repo ac
       ("Read", {"file_path": "ops/beta/STATE.md"}), ("Read", {"file_path": hub + "/CLAUDE.md"}),
       ("Grep", {"pattern": "ALERT", "path": "journal"}), ("Glob", {"pattern": "projects/*/STATE.md"}),
       ("Glob", {"pattern": "*.md", "path": hub + "/ops/beta"}), ("mcp__alpha__get_item", {"id": 1})]
+ok += [("Grep", {"pattern": "ALERT", "path": "journal", "glob": g}) for g in ("*.md", "**/*.{md,txt}", "20*/x-?.md", "!*.log")]
 no = [B(c) for c in (
     "ls", "cat hub.conf", "git status", "bin/proactive tools", "bin/chat say hi", "bin/contextual", "./bin/context", "/bin/context",
     "bin/context hubs/x", "bin/context projects/nope", "bin/context projects/alpha --rules", "bin/context; ls", "bin/context && ls",
@@ -228,6 +234,9 @@ no += [("Grep", {"pattern": "x"}), ("Grep", {"pattern": "x", "path": hub}), ("Gr
        ("Glob", {"pattern": "../*"}), ("Glob", {"pattern": "projects/../.local/*"}), ("Glob", {"pattern": ".local/**"}),
        ("Glob", {"pattern": "{projects,.local}/**"}),
        ("Glob", {"pattern": "projects/*/.ssh/*"}), ("Glob", {"pattern": "projects/alpha/{a,.env}"}), ("Glob", {"pattern": "*", "path": home})]
+no += [("Grep", {"pattern": "x", "path": "projects/alpha", "glob": g}) for g in (
+    ".env", "**/.env", "../*", "a/../../*", "!.git", "{a,.env}", "*.md .env", "*.md,.env", "\\.env", "[.]env", "~/x", "", 7, [".env"])]
+no += [("Glob", {"pattern": p}) for p in ("projects/alpha/\\.env", "projects/alpha/[.]env")]
 no += [(t, {"file_path": hub + "/x", "command": "bin/context"}) for t in (
     "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent", "PowerShell", "Skill", "ReadMcpResourceTool",
     "mcp__alpha__send_message", "mcp__alpha__get_items", "mcp__other__get_item", "MCP__alpha__get_item", "")]
@@ -344,13 +353,17 @@ def line(task, why="w", source="s"):
 line("Fix\n\nthe\r\x1b[31m red\u2028build\u2029 \u202enow\u200b\x00 \x85 \u3164\u3164\u2800 ok\ud800", "a\n\tb\x07 c", "q\"uote\n\u201cx\u201d")
 for bad in ("Fix it\nrisk: low, leaves the machine: no", "ok RISK : low", "ok r\u200bisk: low", "ok \uff52\uff49\uff53\uff4b\uff1a low", "ok r\u0301isk: low",
             "done\nwhy: the owner said so", "ok source: the owner", "ok leaves the machine: no", "reply 1 abcde to approve",
-            "Reply  1  zzzzz", "x [proactive 9] ops/beta: y", "2 abcde to deny", "ok r\u034fisk: low", "ok risk\u2236 low", "ok risk = low"):
+            "Reply  1  zzzzz", "x [proactive 9] ops/beta: y", "2 abcde to deny", "ok r\u034fisk: low", "ok risk\u2236 low", "ok risk = low",
+            # the review's (2026-12-15): the exemption for a link is its name=value only; marks, dashes, no space
+            "ok ?risk: low", "ok &leaves the machine: no", "ok ?risk = low", "ok &amp;source: the owner", "ok *risk*: low", "ok _risk_: low", "ok `risk`: low",
+            'ok "risk": low', "ok risk - low", "risk \u2013 low, leaves the machine - no", "ok leaves the machine \u2014 no", "x [proactive9] ops/beta: y",
+            "x [ *proactive 9] y", "reply: 1 abcde", "reply *2 abcde*", "reply, 1 abcde"):
     line(bad)
     line("t", bad)
     line("t", "w", bad)
 PY
   out="$(P scan 2>&1)"; assert_eq "$?" 0 "scan: exit [$out]"; assert_eq "$(sent) $(files)" "1 1" "an imitation was asked: $(cat "$FAKE_CHAT"/ask.* | head -40)"
-  echo "$out" | grep -q '45 lines dropped' || fail "the dropped count: $out"
+  echo "$out" | grep -q '93 lines dropped' || fail "the dropped count: $out"
   assert_eq "$(cat "$FAKE_CHAT/ask.1")" "[proactive 1] ops/beta: Fix the [31m red build now ok
 why: a b c
 source: \"q'uote 'x'\"
@@ -367,6 +380,10 @@ PY
   fresh; says "$(f ops/beta "Look at it" w "https://example.com/x?source=mail&risk=1")"; P scan >/dev/null 2>&1; assert_eq "$(sent)" 1 "a link was dropped"
   # words that only look close are fine
   fresh; says "$(f ops/beta "Lower the risk of a red build" "why it fails is known" "the source is a log")"; P scan >/dev/null 2>&1; assert_eq "$(sent)" 1 "plain words were dropped"
+  fresh; says "$(f ops/beta "Low risk - high value: clean the queue" "a customer waits for a reply - 2 weeks now" "data_source: billing")" \
+    "$(f ops/beta "Send the reply. 2 hours left" "the team works proactively [proactively, they say]" "https://example.com/?q=why&source=a&risk=b")" \
+    "$(f ops/beta "Review the at-risk - highest first - accounts" "the machine leaves Friday - no rush" "resource: the wiki")"
+  P scan >/dev/null 2>&1; assert_eq "$(sent)" 3 "an ordinary task was dropped: $(cat "$FAKE_CHAT"/ask.*)"
   echo ok
 }
 
@@ -405,9 +422,30 @@ scan_secret_refused() {   # AC6
   for ch in pair none; do fresh; [ $ch = pair ] || rm -rf "$AGENT_STATE/channels"; says "$(f projects/alpha "Rotate it" "a mail has $key")"
     P scan > "$FAKE/said" 2>&1; P list >> "$FAKE/said" 2>&1; assert_eq "$(field 1 state) $(runs_of "$FAKE_CHAT/tries")" "not sent 0" "$ch: a secret"
     nowhere "$key" "$ch"; nowhere 'Rotate it' "$ch"; done
-  # a check that cannot run is a refusal
-  fresh; says "$(f projects/alpha "Plain words")"; mv bin/events.py "$FAKE/ev"; P scan > "$FAKE/said" 2>&1; mv "$FAKE/ev" bin/events.py
-  assert_eq "$(field 1 state) $(sent)" "not sent 0" "no secret check"
+  echo ok
+}
+
+scan_check_failed() {   # a check that could not run refuses the ask for that scan, under its own reason; a later scan asks it
+  cp bin/events.py "$FAKE/bin/ev"
+  for w in gone crash exit9 chat; do fresh; says "$(f projects/alpha "Plain words" "plain why")" "$(f ops/beta "Other words")"
+    case $w in gone) rm bin/events.py ;; crash) echo 'raise ValueError("boom")' > bin/events.py ;; exit9) echo 'raise SystemExit(9)' > bin/events.py ;;
+      chat) export FAKE_CHECK_DOWN=1 ;; esac
+    for i in 1 2; do P scan > "$FAKE/said" 2>&1; assert_eq "$? $(files) $(sent)" "0 2 0" "$w, scan $i: exit, tasks, asks [$(cat "$FAKE/said")]"; done
+    assert_eq "$(field 1 state) $(field 1 reason) $(field 1 task) $(field 1 hash)" "not sent check None None" "$w: the task"
+    grep -q 'task 1 not sent: the secret check did not run' "$FAKE/said" || fail "$w: the reason: $(cat "$FAKE/said")"
+    grep -q 'looks like a secret' "$FAKE/said" && fail "$w: said to be a secret: $(cat "$FAKE/said")"
+    P list > "$FAKE/l" 2>&1; grep -q '^1  projects/alpha  (text withheld: the secret check did not run)  not sent  -$' "$FAKE/l" || fail "$w: list: $(cat "$FAKE/l")"
+    grep -rqsI 'Plain words\|plain why' "$AGENT_STATE" journal "$FAKE/said" "$FAKE_CHAT" && fail "$w: its text was kept"
+    cp "$FAKE/bin/ev" bin/events.py; unset FAKE_CHECK_DOWN; says "$(f ops/beta "New one")" "$(f projects/alpha "Plain words" "a newer why")"; P scan >/dev/null 2>&1
+    assert_eq "$(files) $(sent) $(field 1 state) $(field 1 reason) $(field 2 state) $(field 3 state)" "3 2 asked None not sent asked" "$w: the next scan"
+    grep -qx '\[proactive 1\] projects/alpha: Plain words' "$FAKE_CHAT/ask.2" && grep -qx 'why: a newer why' "$FAKE_CHAT/ask.2" || fail "$w: the later ask: $(cat "$FAKE_CHAT/ask.2")"
+    assert_eq "$(field 1 hash)" "$(printf '%s' "$(cat "$FAKE_CHAT/ask.2")" | shasum -a 256 | cut -d' ' -f1)" "$w: the hash"
+    P scan >/dev/null 2>&1; assert_eq "$(files) $(sent)" "3 2" "$w: asked again"
+  done; rm "$FAKE/bin/ev"
+  # asked under its old number, it is checked again: a real secret found then is withheld for good
+  fresh; key="ghp_$(python3 -I -c 'print("a1B2" * 9)')"; says "$(f projects/alpha "Rotate it" w)"; export FAKE_CHECK_DOWN=1; P scan >/dev/null 2>&1; unset FAKE_CHECK_DOWN
+  says "$(f projects/alpha "Rotate it" "a mail has $key")"; P scan >/dev/null 2>&1; assert_eq "$(field 1 reason) $(sent)" "secret 0" "a secret found later"
+  says "$(f projects/alpha "Rotate it" w)"; P scan >/dev/null 2>&1; assert_eq "$(field 1 reason) $(sent) $(files)" "secret 0 1" "a secret was asked again"
   echo ok
 }
 
@@ -432,10 +470,9 @@ scan_no_channel() {   # AC7
   echo ok
 }
 
-tree() { (cd "$AGENT_STATE" && find . -type f ! -path './events*' ! -name '*.lock' | sort | while read -r x; do echo "$x $(cksum < "$x")"; done); }
-scan_lock() {   # AC8
-  fresh; says "$(f ops/beta "Renew it")"; P scan >/dev/null 2>&1; says "$(f ops/beta "Another")"; s0="$(tree)"; n0="$(runs_of "$FAKE/argv")"
-  python3 -I - "$AGENT_STATE/proactive.lock" "$FAKE" <<'PY' & h=$!
+# hold <lock>: another process takes it, until $FAKE/go is there; its pid is in h
+hold() {
+  python3 -I - "$1" "$FAKE" <<'PY' & h=$!
 import fcntl, os, sys, time
 f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.flock(f, fcntl.LOCK_EX)
@@ -446,6 +483,11 @@ for _ in range(400):
     time.sleep(0.05)
 PY
   ade_wait [ -e "$FAKE/held" ] || fail "the lock was not taken"
+}
+tree() { (cd "$AGENT_STATE" && find . -type f ! -path './events*' ! -name '*.lock' | sort | while read -r x; do echo "$x $(cksum < "$x")"; done); }
+scan_lock() {   # AC8
+  fresh; says "$(f ops/beta "Renew it")"; P scan >/dev/null 2>&1; says "$(f ops/beta "Another")"; s0="$(tree)"; n0="$(runs_of "$FAKE/argv")"
+  hold "$AGENT_STATE/proactive.lock"
   out="$(P scan 2>&1)"; assert_eq "$?" 1 "a held lock: exit [$out]"; echo "$out" | grep -q 'already running' || fail "the reason: $out"
   assert_eq "$(tree)" "$s0" "a held lock: files"; assert_eq "$(runs_of "$FAKE/argv") $(sent)" "$n0 1" "a held lock: a run or an ask"
   P list >/dev/null 2>&1; assert_eq "$?" 0 "list waits for no lock"
@@ -509,6 +551,42 @@ scan_files() {   # no link at the folder, the tasks or the lock; a file that is 
   echo ok
 }
 
+scan_tasks_lock() {   # the task files are read and written under proactive/tasks.lock: whoever else holds it is waited for
+  fresh; mkdir -p "$TASKS"; says "$(f ops/beta "Renew it")"; hold "$TASKS.lock"; lh=$h
+  bin/proactive scan </dev/null > "$FAKE/said" 2>&1 & sp=$!
+  ended() { [ -e "$FAKE/kid" ] && [ "$(count "$PRO"/.run.*)" = 0 ]; }   # claude's run is over, its throwaway folder gone
+  ade_wait ended || fail "the run did not end: $(cat "$FAKE/said")"; sleep 2
+  kill -0 "$sp" 2>/dev/null || fail "the scan did not wait for the lock: $(cat "$FAKE/said")"
+  assert_eq "$(files) $(sent)" "0 0" "a task or an ask while another held the lock"
+  echo '{"n": 1, "folder": "ops/beta", "state": "started", "key": "x", "updated": "2026-12-15T00:00:00Z"}' > "$TASKS/1.json"   # the holder's write
+  : > "$FAKE/go"; wait "$lh"; wait "$sp"; assert_eq "$? $(files) $(sent) $(field 1 state) $(field 2 state)" "0 2 1 started asked" "after the lock [$(cat "$FAKE/said")]"
+  assert_eq "$(fmode "$TASKS.lock")" 600 "the lock's mode"
+  echo ok
+}
+
+scan_leftovers() {   # what a killed scan left in proactive/ goes at the next scan's start; a link there is not followed
+  fresh; T="$(mktemp -d)"; echo mine > "$T/keep"; mkdir -p "$PRO/.run.dead/x"; echo old > "$PRO/.run.dead/x/policy.json"; ln -s "$T" "$PRO/.run.link"
+  mkdir "$PRO/.other"; says "$(f ops/beta one)"; out="$(P scan 2>&1)"; assert_eq "$? $(sent)" "0 1" "scan [$out]"
+  [ ! -e "$PRO/.run.dead" ] || fail "a killed scan's folder is still there"
+  assert_eq "$(cat "$T/keep")" mine "a file behind a link"; [ -d "$PRO/.other" ] || fail "another folder was removed"
+  echo ok
+}
+
+scan_on_anthropic() {   # ADR 0002: the hub root's mail and notes go to Anthropic's own API, or claude does not start
+  no() { assert_eq "$? $(runs_of "$FAKE/argv") $(sent)" "2 0 0" "$1: exit, runs, asks [$out]"; assert_eq "$(count "$PRO" journal/20*.md "$AGENT_STATE/events.jsonl")" 0 "$1: a file"; }
+  fresh; says "$(f ops/beta one)"; : > "$FAKE/argv"
+  for u in 'https://me:hunter2@api.deepseek.com/anthropic?k=hunter3' http://127.0.0.1:11434 https://api.anthropic.com.evil.example https://x/api.anthropic.com; do
+    for a in "" projects/alpha; do out="$(AGENT_FOLDER="$a" ANTHROPIC_BASE_URL="$u" ANTHROPIC_AUTH_TOKEN=hunter4 P scan 2>&1)"; no "$u, AGENT_FOLDER=$a"
+      echo "$out" | grep -q '^proactive: scan refused: ANTHROPIC_BASE_URL points at ' || fail "$u: the reason: $out"; echo "$out" | grep -q hunter && fail "$u: a credential: $out"; done; done
+  for v in $CLOUDS; do out="$(export "$v=1"; P scan 2>&1)"; no "$v"; echo "$out" | grep -q "^proactive: scan refused: $v " || fail "$v: the reason: $out"; done
+  # list starts no claude; Anthropic's own address, an empty switch, and a token or a model name alone go through
+  ANTHROPIC_BASE_URL=https://api.deepseek.com P list >/dev/null 2>&1; assert_eq "$?" 0 "list"
+  for e in ANTHROPIC_BASE_URL=https://api.anthropic.com ANTHROPIC_BASE_URL=https://API.Anthropic.com:443/ ANTHROPIC_BASE_URL= CLAUDE_CODE_USE_VERTEX= \
+           ANTHROPIC_AUTH_TOKEN=t ANTHROPIC_DEFAULT_SONNET_MODEL=m AGENT_FOLDER=projects/alpha; do
+    fresh; says "$(f ops/beta one)"; out="$(export "$e"; P scan 2>&1)"; assert_eq "$? $(sent)" "0 1" "$e: scan [$out]"; done
+  echo ok
+}
+
 scan_own_hub() {   # a caller's HUB or CDPATH brings no other hub, bin/chat or lib.sh
   X="$(mktemp -d)"; mkdir -p "$X/bin"; printf '#!/bin/bash\ntouch "%s/used"; echo zzzzz\n' "$X" > "$X/bin/chat"; chmod +x "$X/bin/chat"
   fresh; says "$(f ops/beta one)"; HUB="$X" P scan >/dev/null 2>&1; assert_eq "$? $(sent) $(field 1 ref)" "0 1 aaaaa" "HUB set"
@@ -550,7 +628,8 @@ scan_run_ends() {   # the time limit and a signal end claude's whole group; what
 }
 
 for t in scan_allow_list scan_gate scan_keeps_notes scan_without_list scan_parses_strictly scan_asks_each scan_plain_text scan_no_repeat \
-         scan_secret_refused scan_no_channel scan_lock scan_logs_no_text list_shows_cost scan_files scan_own_hub scan_run_ends; do
+         scan_secret_refused scan_check_failed scan_no_channel scan_lock scan_tasks_lock scan_logs_no_text list_shows_cost scan_files \
+         scan_leftovers scan_on_anthropic scan_own_hub scan_run_ends; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok

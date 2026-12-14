@@ -7,7 +7,8 @@
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB" || exit 1   # never the checkout itself
 export HOME="$(mktemp -d)" AGENT_STATE="$(mktemp -d)"
-unset AGENT_CLAUDE HUB_CLAUDE
+unset AGENT_CLAUDE HUB_CLAUDE AGENT_FOLDER ANTHROPIC_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX \
+  CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD
 SESSION_VARS="$(bash -c ". bin/lib.sh; agent_session_vars")"; [ -n "$SESSION_VARS" ] || fail "agent_session_vars is empty"
 # shellcheck disable=SC2086
 unset $SESSION_VARS
@@ -633,9 +634,23 @@ tools_keeps_notes() {   # the hub's hooks run in the read's claude: they must no
   echo ok
 }
 
+tools_on_anthropic() {   # as the scan (ADR 0002): no claude at the hub root while the environment points it at another provider
+  fresh; put mcp__alpha__get_item; s0="$(cksum < "$LIST")"; : > "$FAKE/argv"
+  for e in ANTHROPIC_BASE_URL=https://me:hunter2@api.deepseek.com/anthropic CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1; do
+    for a in "" projects/alpha; do for o in "" --allow "--allow mcp__alpha__list_items"; do
+      # shellcheck disable=SC2086
+      out="$(export "$e" AGENT_FOLDER="$a"; P tools $o 2>&1)"; assert_eq "$? $(runs_of "$FAKE/argv")" "2 0" "$e, AGENT_FOLDER=$a, tools $o: exit, runs [$out]"
+      echo "$out" | grep -q "^proactive: tools refused: ${e%%=*} " || fail "$e: the reason: $out"; echo "$out" | grep -q hunter && fail "$e: a credential: $out"; done; done; done
+  assert_eq "$(cksum < "$LIST")" "$s0" "the list"; assert_eq "$(ls "$FAKE_CHAT")" "" "an ask was sent"
+  out="$(ANTHROPIC_BASE_URL=https://api.anthropic.com P tools 2>&1)"; assert_eq "$?" 0 "Anthropic's own address [$out]"
+  # --forget starts no claude: it still gets as far as the question
+  out="$(ANTHROPIC_BASE_URL=https://api.deepseek.com P tools --forget 2>&1)"; echo "$out" | grep -q 'refused: ANTHROPIC' && fail "forget: $out"
+  echo ok
+}
+
 for t in tools_from_init tools_proposed tools_allow_terminal tools_allow_agent tools_allow_refuses_write tools_forget \
          tools_guarded tools_no_model_turn tools_waits_for_connectors tools_allow_limits tools_run_ends tools_own_hub \
-         tools_list_file tools_keeps_notes; do
+         tools_list_file tools_keeps_notes tools_on_anthropic; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok
