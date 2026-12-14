@@ -217,7 +217,7 @@ provider_config_refusal() {
 }
 # checkout_gate_vars: hub switches a checkout's settings may never set either (story V1): they would move the secret store
 # or the platform the session's hooks run on
-checkout_gate_vars() { echo "AGENT_PLATFORM AGENT_PLATFORM_TEST AGENT_SECRETS_DIR PASSWORD_STORE_DIR HUB_SECRET_STORE"; }
+checkout_gate_vars() { echo "AGENT_PLATFORM AGENT_PLATFORM_TEST AGENT_SECRETS_DIR PASSWORD_STORE_DIR HUB_SECRET_STORE HUB_OP_VAULT"; }
 # provider_checkout_refusal <provider> <dir>: the checkout's own settings load below nothing that can unset a key: an
 # Anthropic credential or a backend switch in their env would beat apiKeyHelper and go to the provider (names only, never values)
 provider_checkout_refusal() {
@@ -501,11 +501,11 @@ method_repo() { echo "${AGENT_METHOD_REPO:-https://github.com/better-ade/ade-met
 # the template (ade-brain) a hub takes its releases from (story U1, ADR 0008); .ade/template.json's repo wins in bin/update
 template_repo() { echo "${AGENT_TEMPLATE_REPO:-https://github.com/better-ade/ade-brain}"; }
 # the keys only the committed hub.conf sets (never the environment, never .local/hub.conf)
-hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_PASTE_GUARD $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
+hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
 # hub.conf (written by bin/init): who this agent is and what it can reach. Names and locations only, never secrets.
-# AGENT_* environment variables override it (tests use them). Provider choice, role tables, hub ownership, HUB_AGENT_ANTHROPIC_KEY
-# and HUB_PASTE_GUARD (bin/paste-guard, story K2) come only from hub.conf.
-unset HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_PASTE_GUARD
+# AGENT_* environment variables override it (tests use them). Provider choice, role tables, hub ownership, HUB_AGENT_ANTHROPIC_KEY,
+# HUB_PASTE_GUARD (bin/paste-guard, story K2) and HUB_OP_VAULT (the 1password store, story OP1) come only from hub.conf.
+unset HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD
 for _v in $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); do unset "$_v"; done; unset _v   # role tables and browser profile switches too
 unset HUB_ADE_INSTALL   # story T1: the ade install switch comes from hub.conf / .local/hub.conf only
 unset HUB_UPDATE   # story U1: auto|ask|off comes from hub.conf / .local/hub.conf only
@@ -743,28 +743,66 @@ systemd_user_dir() { echo "${AGENT_SYSTEMD_USER_DIR:-${XDG_CONFIG_HOME:-$HOME/.c
 systemd_user() { systemctl --user "$@"; }
 # linger_on: user units run without a login session (a server); asks loginctl once
 linger_on() { local u; u="$(id -un)"; loginctl show-user "$u" -p Linger 2>/dev/null | grep -qx 'Linger=yes' || loginctl enable-linger "$u"; }
-# Secrets (bin/secret, bin/keys): HUB_SECRET_STORE in hub.conf (keychain|pass|file; never the environment), default
-# keychain on macOS and file on Linux: the store never switches by itself when pass appears. The file store lives under
+# Secrets (bin/secret, bin/keys): HUB_SECRET_STORE in hub.conf (keychain|pass|file|1password; never the environment),
+# default keychain on macOS and file on Linux: the store never switches by itself when pass appears. The file store lives under
 # ~/.config/ade/secrets/<service>/ (dirs 0700, files 0600, no loose parent up to $HOME; bin/doctor calls it the weaker
 # store). A value only ever moves on stdin or in this shell's variables: never an argument of another program, the
-# environment or a log.
+# environment or a log. The 1password store (story OP1) only reads: op writes the value straight to the caller's stdout.
 secret_store() { case "${HUB_SECRET_STORE:-}" in
     "") if [ "$(platform)" = macos ]; then echo keychain; else echo file; fi ;;
-    keychain|pass|file) echo "$HUB_SECRET_STORE" ;; *) echo invalid ;; esac; }
-secret_store_label() { case "$(secret_store)" in keychain) echo "the Keychain" ;; pass) echo "pass" ;; file) echo "the file store ($(secret_file_root))" ;; *) echo "no store" ;; esac; }
+    keychain|pass|file|1password) echo "$HUB_SECRET_STORE" ;; *) echo invalid ;; esac; }
+secret_store_label() { case "$(secret_store)" in keychain) echo "the Keychain" ;; pass) echo "pass" ;; file) echo "the file store ($(secret_file_root))" ;;
+  1password) echo "1Password (vault ${HUB_OP_VAULT:-})" ;; *) echo "no store" ;; esac; }
 pass_dir() { echo "${PASSWORD_STORE_DIR:-$HOME/.password-store}"; }
 secret_file_root() { echo "${AGENT_SECRETS_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/ade/secrets}"; }
 # secret_name_ok <name>: a store key, never a path
 secret_name_ok() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+# The 1password store (story OP1, .ade/context/platform.md): HUB_OP_VAULT in hub.conf names the vault (a hub policy
+# variable, like HUB_SECRET_STORE). An entry is the Password item ade.<service>.<name>, field password, read with
+# op read "op://<vault>/ade.<service>.<name>/password"; bin/secret never sets or deletes there. Every op call runs under
+# the deadline HUB_OP_TIMEOUT, stdin closed, its stderr dropped. The one check of a call is op vault list (op whoami says
+# "not signed in" even when the app integration works).
+# op_vault_ok <name>: a vault a secret reference can carry: letters, digits, spaces, . _ -, up to 128, starting with a
+# letter or digit and not ending in a space (as ade-secrets S10); a vault with another name is named by its id
+op_vault_ok() { local re='^[A-Za-z0-9]([A-Za-z0-9 ._-]{0,126}[A-Za-z0-9._-])?$'; [[ "$1" =~ $re ]]; }
+op_title() { printf 'ade.%s.%s\n' "$(keychain_service)" "$1"; }
+# op_secs: HUB_OP_TIMEOUT, whole seconds 1 to 300 (unset or empty: 30); exit 1 and nothing printed for anything else
+op_secs() { local t="${HUB_OP_TIMEOUT:-30}" re='^[0-9]{1,3}$'; [[ "$t" =~ $re ]] && [ "$((10#$t))" -ge 1 ] && [ "$((10#$t))" -le 300 ] && echo "$((10#$t))"; }
+# _op <args...>: one op call under the deadline: its stdout as it is, its stderr dropped. 124: past the deadline (killed)
+_op() { timeout "$(op_secs)" op "$@" </dev/null 2>/dev/null; }
+# _op_failed <rc>: what a failed op call means, on stderr (never op's own words); returns 5
+_op_failed() { if [ "$1" = 124 ]; then echo "secret: 1Password did not answer in $(op_secs) s" >&2
+  else echo "secret: 1Password is locked or not signed in: unlock the app, approve the prompt, run again" >&2; fi; return 5; }
+# _op_strings <key...>: from an op JSON list on stdin, the <key> strings of each top-level object (printable ASCII), one a line
+_op_strings() { python3 -I -c 'import json, re, sys
+try: d = json.load(sys.stdin)
+except Exception: d = []
+for o in (d if isinstance(d, list) else []):
+    for k in sys.argv[1:]:
+        v = o.get(k) if isinstance(o, dict) else None
+        if isinstance(v, str) and re.fullmatch(r"[ -~]+", v): print(v)' "$@"; }
+# op_check: op vault list answers in time and lists HUB_OP_VAULT (by name or id). 0; else a message on stderr and 2 (a
+# bad HUB_OP_TIMEOUT), 5 (locked, not signed in, no answer in time) or 1 (no such vault)
+op_check() { local out rc
+  op_secs >/dev/null || { echo "secret: HUB_OP_TIMEOUT takes whole seconds, 1 to 300" >&2; return 2; }
+  out="$(_op vault list --format json)"; rc=$?; [ "$rc" = 0 ] || { _op_failed "$rc"; return; }
+  out="$(printf '%s' "$out" | _op_strings name id)"
+  printf '%s\n' "$out" | grep -qxF -- "${HUB_OP_VAULT:-}" || { echo "secret: no vault named ${HUB_OP_VAULT:-}" >&2; return 1; }; }
+# _op_titles: the item titles in the vault (op item list: titles and ids, never a value); 5 and a message when op fails
+_op_titles() { local out rc; out="$(_op item list --vault "$HUB_OP_VAULT" --format json)"; rc=$?
+  [ "$rc" = 0 ] || { _op_failed "$rc"; return; }; printf '%s' "$out" | _op_strings title; }
 # secret_store_refusal: why the store cannot be used (empty = it can): no security on macOS; a file store folder that is
 # not 0700 and the user's (it is made 0700 when missing); a service name that is not a plain name
 secret_store_refusal() {
   local st d x why; st="$(secret_store)"
   case "$st" in
-    invalid) echo "HUB_SECRET_STORE=${HUB_SECRET_STORE:-} in hub.conf: it must be keychain, pass or file"; return 0 ;;
+    invalid) echo "HUB_SECRET_STORE=${HUB_SECRET_STORE:-} in hub.conf: it must be keychain, pass, file or 1password"; return 0 ;;
     keychain) [ "$(platform)" = macos ] || { echo "HUB_SECRET_STORE=keychain: the Keychain is macOS only (use pass or file)"; return 0; }
       command -v security >/dev/null || echo "needs the macOS Keychain (the security command)"; return 0 ;;
     pass) command -v pass >/dev/null 2>&1 && [ -f "$(pass_dir)/.gpg-id" ] || { echo "HUB_SECRET_STORE=pass, but pass is not installed and initialised (pass init <gpg-id>)"; return 0; }
+      secret_name_ok "$(keychain_service)" || echo "the service name '$(keychain_service)' is not a plain name"; return 0 ;;
+    1password) command -v op >/dev/null 2>&1 || { echo "HUB_SECRET_STORE=1password, but the op command is not installed"; return 0; }
+      op_vault_ok "${HUB_OP_VAULT:-}" || { echo "HUB_SECRET_STORE=1password needs HUB_OP_VAULT in hub.conf"; return 0; }
       secret_name_ok "$(keychain_service)" || echo "the service name '$(keychain_service)' is not a plain name"; return 0 ;;
   esac
   secret_name_ok "$(keychain_service)" || { echo "the service name '$(keychain_service)' is not a plain name"; return 0; }
@@ -779,22 +817,32 @@ secret_store_refusal() {
   done
 }
 _secret_path() { case "$(secret_store)" in pass) echo "ade/$(keychain_service)/$1" ;; file) echo "$(secret_file_root)/$(keychain_service)/$1" ;; esac; }
-# secret_get <name>: the value on stdout; exit 1 when not stored (or, in the file store, when the file is not 0600)
+# secret_get <name>: the value on stdout; exit 1 when not stored (or, in the file store, when the file is not 0600). The
+# 1password store says why on stderr itself: 1 not stored or no such vault, 5 locked or no answer in time, 2 a bad deadline
 secret_get() {
-  local p v; p="$(_secret_path "$1")"
+  local p v r t; p="$(_secret_path "$1")"
   case "$(secret_store)" in
     keychain) security find-generic-password -s "$(keychain_service)" -a "$1" -w 2>/dev/null ;;
     pass) v="$(pass show "$p" 2>/dev/null)" || return 1; printf '%s\n' "${v%%$'\n'*}" ;;
     file) [ -f "$p" ] || return 1
       [ "$(file_low9 "$p")" = 600 ] && [ "$(file_owner "$p")" = "$(id -u)" ] || { echo "secret: $p must be a 0600 file of yours: chmod 600 $p" >&2; return 1; }
       printf '%s\n' "$(cat "$p")" ;;
+    1password) op_check || return
+      _op read "op://$HUB_OP_VAULT/$(op_title "$1")/password"; r=$?; [ "$r" != 0 ] || return 0
+      [ "$r" != 124 ] || { _op_failed "$r"; return; }
+      # a failed read: the item list tells a missing item from one that is there but could not be read
+      t="$(_op_titles)" || return
+      if printf '%s\n' "$t" | grep -qxF -- "$(op_title "$1")"; then echo "secret: could not read $1 from 1Password ($(op_title "$1"), field password)" >&2
+      else echo "secret: $1 not stored (add $(op_title "$1") in 1Password)" >&2; fi; return 1 ;;
   esac
 }
 secret_has() {
+  local t
   case "$(secret_store)" in
     keychain) security find-generic-password -s "$(keychain_service)" -a "$1" >/dev/null 2>&1 ;;
     pass) [ -f "$(pass_dir)/$(_secret_path "$1").gpg" ] ;;
     file) [ -f "$(_secret_path "$1")" ] ;;
+    1password) op_check || return; t="$(_op_titles)" || return; printf '%s\n' "$t" | grep -qxF -- "$(op_title "$1")" ;;
   esac
 }
 # secret_put <name> <value>: store or replace (a shell function's argument: no process sees it), then read it back
@@ -806,6 +854,7 @@ secret_put() {
       printf 'add-generic-password -U -s %s -a %s -w %s\n' "$(q "$(keychain_service)")" "$(q "$1")" "$(q "$2")" | security -i >/dev/null 2>&1 ;;
     pass) printf '%s\n' "$2" | pass insert -m -f "$p" >/dev/null 2>&1 ;;
     file) t="$p.tmp.$$"; rm -f "$t"; ( set -C; umask 077; printf '%s' "$2" > "$t" ) 2>/dev/null && chmod 600 "$t" && mv -f "$t" "$p" || { rm -f "$t"; return 1; } ;;
+    1password) return 1 ;;   # never written from here: the person adds the item in the 1Password app (bin/secret says so)
   esac
   [ "$(secret_get "$1" 2>/dev/null)" = "$2" ]
 }
@@ -814,11 +863,13 @@ secret_forget() {
     keychain) security delete-generic-password -s "$(keychain_service)" -a "$1" >/dev/null 2>&1 ;;
     pass) secret_has "$1" && pass rm -f "$(_secret_path "$1")" >/dev/null 2>&1 ;;
     file) [ -f "$(_secret_path "$1")" ] && rm -f "$(_secret_path "$1")" ;;
+    1password) return 1 ;;   # never deleted from here
   esac
 }
-# secret_names: the names stored for this hub's service (never values)
+# secret_names: the names stored for this hub's service (never values). The 1password store returns op_check's or
+# _op_titles's failure (with its message); the others always return 0
 secret_names() {
-  local d
+  local d t n p
   case "$(secret_store)" in
     # one item per "keychain:" record; its "acct" comes before its "svce", so read the item whole; exact service match
     keychain) security dump-keychain 2>/dev/null | awk -v s="$(keychain_service)" '
@@ -829,6 +880,8 @@ secret_names() {
       END { out() }' | sort -u ;;
     pass) d="$(pass_dir)/ade/$(keychain_service)"; [ -d "$d" ] && for f in "$d"/*.gpg; do [ -f "$f" ] && basename "$f" .gpg; done | sort ;;
     file) d="$(secret_file_root)/$(keychain_service)"; [ -d "$d" ] && for f in "$d"/*; do [ -f "$f" ] && basename "$f"; done | grep -v '\.tmp\.[0-9]*$' | sort ;;
+    1password) op_check || return; t="$(_op_titles)" || return; p="ade.$(keychain_service)."
+      printf '%s\n' "$t" | while IFS= read -r n; do case "$n" in "$p"?*) n="${n#"$p"}"; secret_name_ok "$n" && printf '%s\n' "$n" ;; esac; done | sort -u ;;
   esac
   return 0
 }
