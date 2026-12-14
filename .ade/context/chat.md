@@ -167,6 +167,18 @@
 - **Owner's Allow:** `.claude/settings.json` (hub root) `permissions.ask` holds `Bash(*bin/chat answer*)`,
   `Bash(*bin/chat to *)` (and the `ade chat` forms): recording an answer and sending as main raise a permission prompt,
   which the plugin shows the paired owner as Allow / Deny. `asked`, `agents`, `status`, `forward` do not.
+- **An answer is guarded in every session** (story CH4): the hub root's settings and every focus folder's
+  (`templates/folder-settings.json`) hold `Bash(*/chat *answer*)`, `Bash(*ade chat*answer*)`, `Bash(*chat/asks*)`,
+  `Edit(~/.agent-hub/**/chat/asks/**)` and `Write(~/.agent-hub/**/chat/asks/**)` in `permissions.ask`. They cover
+  `bin/chat answer` by its path, however it is spaced or quoted, and a command or tool that names the asks folder.
+  `--sender` is the caller's word, so it guards nothing by itself.
+  - A redirect into an answer file (`echo approved > .../asks/x.answer`) matches no ask rule: Claude Code does not
+    match one against a redirect's target. Both files also deny `Edit(~/.agent-hub/**/chat/asks/**)`, which blocks it.
+    So an agent's Edit and Write tools are refused there too, not asked about; `bin/chat answer` still asks.
+  - A folder made before this: `bin/doctor` names the missing rules, `bin/new --settings <folder>` adds them.
+  - They match a command's text, so any `bin/chat` command with "answer" after the verb asks too (`bin/chat say "the
+    answer is ..."`). A command built from variables, or a script that writes the file, is not caught: an agent runs as
+    the person's own user.
 - **Stdin only:** `to --sender <id> <agent>`, `ask` and `answer --sender <id>` read the owner's text from stdin (a
   quoted heredoc); an argument or an empty stdin exits 2. `to` and `answer` join lines with spaces; `ask` keeps the
   question's lines (story BR1a-2: trailing spaces cut, leading blank lines dropped), and `answer` journals only the
