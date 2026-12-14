@@ -342,6 +342,7 @@ elif [ "$PROV" = anthropic ]; then
   cmd="cd $(sq "$dir") && AGENT_FOLDER='$F' $CL --settings $(sq "$MS")$EXTRA"; MSHOW=0
 else
   SEC="$(provider_field "$PROV" secret)"; CD="$H/.local/providers/$PROV"; SCRUB="$(provider_scrub_vars)"
+  ! provider_field "$PROV" any_model >/dev/null || SCRUB="$SCRUB CLAUDE_CODE_SUBAGENT_MODEL"   # such a row's models come from hub.conf (story SP5)
   why="$(provider_config_refusal "$PROV")"; [ -z "$why" ] || { echo "work: $why" >&2; exit 2; }
   why="$(provider_checkout_refusal "$PROV" "$dir")"; [ -z "$why" ] || { echo "work: $why" >&2; exit 2; }
   # fail closed: Claude Code never starts against another provider without its key (it would send the Anthropic login there)

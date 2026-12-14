@@ -30,7 +30,8 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
   `owner_only` 1.
 - ollama: `http://127.0.0.1:11434`, `key_fixed` `ollama`, `any_model` `<model>[:tag]`, `owner_only` 1. Loopback only: no
   setting moves it to another machine. `not_model` refuses an id tagged `cloud` or `...-cloud`, in any letter case: it runs on
-  Ollama's servers. A copy of one under another name (`ollama cp`) cannot be told apart by its id (engines.md).
+  Ollama's servers. What the hub does not see (`/model`, `ollama cp`, an openrouter agent file that names another vendor):
+  engines.md, "What the hub does not see".
 - kimi, qwen, glm and minimax: values from the vendors' Claude Code guides (engines.md); no live run yet. No row carries a
   `[1m]` suffix: Claude Code drops it before it sends the id (engines.md, "The `[1m]` suffix").
 - `provider_feature_go <p> <focus|agents|delegation|effort|remote>`: exit 0 = go. deepseek: focus, agents, delegation,
@@ -52,6 +53,7 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
   like `--model`. An `any_model` row has no default: `HUB_OPENROUTER_MODEL` or `HUB_OLLAMA_MODEL` must hold a full id (not an
   alias), or the provider is refused, also with `--model`. `HUB_OPENROUTER_SMALL_MODEL` and `HUB_OLLAMA_SMALL_MODEL` are
   optional and fall back to it. These four are ignored in the environment; a refusal names the setting, never the bad id.
+  `.local/hub.conf` is read after `hub.conf`, so it can set `HUB_OPENROUTER_MODEL` too (one machine's choice of vendor).
   A sub-agent in such a session may name a slot alias or an id `hub.conf` set, nothing else.
 - `HUB_MODEL` and `HUB_AGENT_MODEL` are not passed to a provider session.
 
@@ -108,9 +110,11 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
 - Refused (exit 2): not allowed; no row; owner-only in a client hub; a command other than plain `claude`; a feature
   without a go; `--resume`, `--continue`, `-r`, `-c`; a model not allowed; `HUB` (environment) naming another hub
   than the script's own; `<hub>/.local`, the config dir or its `projects/` resolving outside `<hub>/.local`; the
-  checkout's `.claude/settings.json` or `settings.local.json` setting a `provider_scrub_vars` name in `env`. Missing or empty key: exit 1 with the
+  checkout's `.claude/settings.json` or `settings.local.json` setting a `provider_scrub_vars` name in `env`. For an `any_model` row also `CLAUDE_CODE_SUBAGENT_MODEL` there; for a row with
+  `not_model` (ollama) also an agent file that names a refused id, or that cannot be read, in any `.claude/agents` from the
+  checkout up to the repository root (`provider_checkout_models_refusal`; a role in `bin/agent` gets the same checks). Missing or empty key: exit 1 with the
   `bin/secret --set <secret>` hint, before Claude Code starts. Dry runs never read the key.
-- Command: `cd '<dir>' && env -u <each provider_scrub_vars name> AGENT_FOLDER='<F>'
+- Command: `cd '<dir>' && env -u <each provider_scrub_vars name, and CLAUDE_CODE_SUBAGENT_MODEL for an any_model row> AGENT_FOLDER='<F>'
   CLAUDE_CONFIG_DIR='<hub>/.local/providers/<p>' claude --settings '<merged>'`, no `--remote-control`. A dry run
   (`WORK_DRY=1`) prints the command, then the merged settings JSON, and keeps no file.
 - Merged settings (mktemp, mode 600, removed by the launcher's trap, or by `bin/work`'s own trap on any exit before
@@ -121,7 +125,8 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
   (the row's `opus` value, so `/model fable` or an agent's `model: fable` never sends an Anthropic id to a vendor; story
   SP2), `ANTHROPIC_SMALL_FAST_MODEL`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`. Never `CLAUDE_CODE_SUBAGENT_MODEL`,
-  never a key.
+  never a key. For ollama also `NO_PROXY` and `no_proxy`: what the folder's settings and the environment hold, plus
+  `127.0.0.1` and `localhost` (or `*` alone), so a proxy from either, or from the checkout, never gets the prompt.
 - Config dir `<hub>/.local/providers/<p>` holds memory links like `bin/setup`'s:
   `projects/<encode_path hub>/memory -> <hub>/memory`, `projects/<encode_path dir>/memory -> <hub>/<F>/memory`.
 - Agents: front matter `provider:` absent or equal stays in `--agents`; another provider is left out, with

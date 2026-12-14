@@ -294,7 +294,54 @@ for p in sys.argv[1:]:
     if hit: print("%s sets %s in its env" % (p, " ".join(hit)))
 PY
 )" || why="the checkout's settings could not be checked"
-  [ -z "$why" ] || echo "$why; a provider session would send that to $1 instead of its key (remove it, or run without --provider)"
+  [ -z "$why" ] || { echo "$why; a provider session would send that to $1 instead of its key (remove it, or run without --provider)"; return 0; }
+  ! provider_field "$1" any_model >/dev/null || provider_checkout_models_refusal "$1" "$2"
+}
+# checkout_models <dir> <not_model>: what the function below reads, one line each. bash 3.2 miscounts the quotes of a heredoc inside $(...), so it is its own function
+checkout_models() {
+  python3 - "$1" "$2" <<'PY'
+import json, os, re, sys
+top, barred = sys.argv[1:]
+def say(m, f): print(m + "\t" + re.sub(r"[\x00-\x1f\x7f]", "?", f))   # a model and its file, or "!" and a reason
+def unread(p): say("!", p + " cannot be read, so the model it names is not known")
+for n in ("settings.json", "settings.local.json"):   # their JSON was checked first
+    p = os.path.join(top, ".claude", n)
+    if os.path.exists(p) and "CLAUDE_CODE_SUBAGENT_MODEL" in ((json.load(open(p)) or {}).get("env") or {}):
+        say("!", p + " sets CLAUDE_CODE_SUBAGENT_MODEL in its env, which would choose a model over hub.conf")
+files, seen, d = [], set(), os.path.realpath(top)
+while barred:
+    a = os.path.join(d, ".claude", "agents")
+    for r, ds, fs in os.walk(a, onerror=lambda e: unread(e.filename), followlinks=True) if os.path.lexists(a) else ():
+        if os.path.realpath(r) in seen: ds[:] = []; continue
+        seen.add(os.path.realpath(r)); files += [os.path.join(r, f) for f in sorted(fs) if f.lower().endswith(".md")]
+    if os.path.lexists(os.path.join(d, ".git")) or d == os.path.dirname(d): break
+    d = os.path.dirname(d)
+for p in files:
+    try:
+        if not os.path.isfile(p): raise OSError   # a dead link, or a pipe that would block
+        ls = open(p, encoding="utf-8-sig").read().lstrip().split("\n")
+    except (OSError, ValueError): unread(p); continue
+    if ls[0].rstrip() != "---": continue
+    head = [l for l in ls[1:next((i for i, l in enumerate(ls) if i and l.rstrip() == "---"), len(ls))] if l.strip()]
+    pad = lambda l: len(l) - len(l.lstrip())
+    for l, after in zip(head, head[1:] + [""]):
+        k = re.match(r"""\s*(["']?)model\1\s*:(.*)""", l)
+        v = k and re.fullmatch(r"""(["']?)([A-Za-z0-9][\w.:/@-]*|)(\[\w*\])?\1(\s+#.*)?|#.*""", k.group(2).strip())
+        if v and v.group(2): say(v.group(2), p)
+        elif (k and (not v or pad(after) > pad(l))) or (pad(l) == pad(head[0]) and re.match(r"""\s*(\{|\? |<<|"[^"]*\\[^"]*"\s*:)""", l)):
+            say("!", p + " names its model in a form the hub cannot read; write it as model: <name>")
+PY
+}
+# provider_checkout_models_refusal <provider> <dir>: an any_model row's model comes from hub.conf, so the checkout may not set the
+# sub-agents' model variable; and where the row refuses some ids (not_model), none of the agent files Claude Code loads (every
+# .claude/agents, with its subfolders, from <dir> up to the repository root) may name one. A file or a model: line that cannot be read is refused too.
+provider_checkout_models_refusal() {
+  local out m f why
+  out="$(checkout_models "$2" "$(provider_field "$1" not_model)")" || { echo "the models the checkout names for its sub-agents could not be checked"; return 0; }
+  while IFS=$'\t' read -r m f; do
+    if [ "$m" = '!' ]; then echo "$f (change it, or run without --provider)"; return 0; fi
+    [ -z "$m" ] || ! why="$(provider_model_barred "$1" "$m")" || { echo "$f: $why"; return 0; }
+  done <<< "$out"
 }
 provider_no_key_reason() { echo "the $1 row in bin/lib.sh has neither a key name nor a fixed word, so it is refused"; }
 # provider_key_ok <provider>: fail closed, since Claude Code without a key sends the Anthropic login to the provider.
@@ -334,7 +381,7 @@ ANTHROPIC_DEFAULT_HAIKU_MODEL=$(provider_field "$p" haiku)
 ANTHROPIC_SMALL_FAST_MODEL=$5
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1" WORK_SCRUB="$(provider_scrub_vars)" python3 - "$1" "$2" "$(provider_key_helper "$H" "$p" "$4" "$5")" <<'PY'
-import json, os, sys
+import json, os, re, sys
 src, dst, helper = sys.argv[1:4]
 if not helper: sys.exit(2)   # refused: the reason is on stderr
 s = json.load(open(src))
@@ -343,6 +390,10 @@ env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)   # agents' own model: values resolv
 for k in os.environ["WORK_SCRUB"].split(): env.pop(k, None)
 for l in os.environ["WORK_PENV"].splitlines():
     k, _, v = l.partition("="); env[k] = v
+if env["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:"):   # a server on this machine (ollama): never through a proxy
+    have = " ".join(str(e.get(k) or "") for e in (env, os.environ) for k in ("NO_PROXY", "no_proxy"))
+    hosts = list(dict.fromkeys(h for h in re.split(r"[,\s]+", have) + ["127.0.0.1", "localhost"] if h))
+    env["NO_PROXY"] = env["no_proxy"] = "*" if "*" in hosts else ",".join(hosts)   # "*" counts only when it is alone
 s["env"] = env; s["apiKeyHelper"] = helper; s["skipWebFetchPreflight"] = True
 json.dump(s, open(dst, "w"), indent=2)
 PY

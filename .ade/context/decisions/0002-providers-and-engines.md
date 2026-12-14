@@ -69,8 +69,10 @@ extent necessary to prevent abuse". The API Additional Terms were not read. Mini
 2026-12-08 or 2026-12-14, so storage, retention and training are unknown. Links: `.ade/context/engines.md`, "GLM and
 MiniMax". OpenRouter: a prompt goes to OpenRouter and then to the chosen model's vendor, under that vendor's terms; its
 own terms were not read. Ollama: the session goes to the server on this machine, and an id Ollama tags as a cloud
-model (`:cloud`, `...-cloud`) is refused, since it runs on Ollama's servers. A local copy of one under another name
-(`ollama cp`) cannot be told apart by its id.
+model (`:cloud`, `...-cloud`) is refused, since it runs on Ollama's servers. The checkout's agent
+files are checked for one too, and the request never goes through a proxy. Not seen: a model typed with `/model`, a local
+copy under another name (`ollama cp`), a skill or command in the checkout that names one, and, on OpenRouter, an agent file
+that names another vendor's model.
 Meta: not reviewed (not offered).
 
 ### Role routing and the orchestrator

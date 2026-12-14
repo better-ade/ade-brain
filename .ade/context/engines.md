@@ -409,9 +409,14 @@ No key stored, no request sent to either, Ollama not started. All facts from the
 - **Row values:** no model id. `any_model` takes `<model>[:tag]`, and the owner sets `HUB_OLLAMA_MODEL`.
 - **An id tagged `cloud` or `...-cloud` is refused**, in any letter case: the local server would pass the session on to
   Ollama's servers, and the loopback address does not prevent that.
-- **What the id cannot show:** a local copy of a cloud model under another name (`ollama cp`) cannot be told apart by its id.
-  Nor does the hub see a model typed with `/model` in the session, or one named by an agent file in the checkout. The
-  server's own switch (the row above) covers these; the hub does not check it.
+- **In the checkout**, such an id in an agent file, and `CLAUDE_CODE_SUBAGENT_MODEL` in its settings, are refused before launch.
+- **What the hub does not see:** a model typed with `/model` in the session; a local copy of a cloud model under another name
+  (`ollama cp`), which its id does not show; a model named in the checkout by a skill, a command, a plugin's agent, or the
+  settings `fallbackModel` and `modelOverrides`; a file changed after the launch. On ollama the server's own switch (the row
+  above) covers these; the hub does not check it. On openrouter an agent file that names another vendor's model is not seen
+  either: that vendor then gets that agent's prompts.
+- **Proxy:** the request is plain http, so the settings carry `NO_PROXY` and `no_proxy` with the loopback address. Claude Code's
+  network page (read 2026-12-14, https://code.claude.com/docs/en/network-config) documents `NO_PROXY`; no real engine was run.
 
 ### OpenRouter and Ollama: spike runs and verdicts
 

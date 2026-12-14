@@ -74,7 +74,19 @@ Why: the table above says Ollama's data "stays on this machine". An id that runs
     - Main and small model alike: `hub.conf`, `--model`, a role, a sub-agent's model, `bin/work`, `bin/agent`, and
       `provider_settings_write` on its own (which writes no file).
     - Still accepted: "cloud" in the name part only, and a tag such as `cloudy`. OpenRouter ids are not touched.
-    - Not covered: a copy of a cloud model under another name (`ollama cp`) cannot be told apart by its id.
+    - The checkout may not choose one either. `checkout_subagent_model_refused`: on openrouter and ollama, a checkout whose
+      `.claude/settings.json` or `settings.local.json` sets `CLAUDE_CODE_SUBAGENT_MODEL` is refused, and an inherited one is
+      dropped. `checkout_agent_files_checked`: on ollama, an agent file (subfolders, and up to the repository root) that
+      names such an id, or that cannot be read, is refused by name. `agent_run_on_ollama`: the same through `bin/agent`.
+      The five other providers do not change.
+    - Not covered, and the docs say so: `/model` typed in a session; a cloud model copied to another name (`ollama cp`); a
+      skill, command, plugin agent, `fallbackModel` or `modelOverrides` in the checkout; a file changed after the launch; on
+      openrouter, an agent file that names another vendor's model.
+11. `loopback_never_proxied` and `agent_run_on_ollama` (tests/test_providers.sh): a session or agent on ollama holds
+    `127.0.0.1` and `localhost` in `NO_PROXY` and `no_proxy`, added to what the folder's settings or the environment had, so
+    a proxy from the environment or the checkout never gets the prompt. The other rows' settings do not change.
+
+So "stays on this machine" in the table above holds for a local model, within what criterion 10 covers.
 
 ## Design (the builder may change how, not what)
 - `any_model` is a row field holding the id pattern, so one place decides what an id may be.
