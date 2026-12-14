@@ -254,6 +254,20 @@ browser_macos_login_window() {   # macOS: login opens a real Chromium window on 
   grep -q "bin/server install" "$S/err" && fail "bin/server install is Ubuntu's advice, not a Mac's: $(cat "$S/err")"
   rm -f "$S/close-browser"; conf '# none'; AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login 2> "$S/err"; assert_eq "$?" 2 "profile mode off: still refused"
 }
-ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
+browser_macos_login_fails_closed() {   # macOS: a Chromium that fails, or hands the page to another one, is never "saved"
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=1'; rm -rf "$HOME/Library"; ( umask 077; mkdir -p "$P_ACME" ); rm -f "$P_ACME/SingletonLock"
+  local M="$HOME/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" stay
+  mkdir -p "$(dirname "$M")"; printf '#!/bin/bash\nexit 21\n' > "$M"; chmod +x "$M"
+  AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "Chromium failed: $(cat "$S/out")"
+  assert_contains "$S/err" "Chromium stopped with an error" "says Chromium failed"; grep -q "is saved" "$S/out" && fail "a failed Chromium saved nothing: $(cat "$S/out")"
+  # an agent's Chromium took the profile after the check (its lock names another live process): ours exits 0, or stays
+  for stay in 0 30; do
+    printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\n[ %s = 0 ] || exec sleep %s\n' "$$" "$stay" "$stay" > "$M"
+    AGENT_PLATFORM=macos HUB_BROWSER_VIEW_MINUTES=0.1 bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "another Chromium has the page (stay $stay): $(cat "$S/out")"
+    assert_contains "$S/err" "do not sign in" "says not to sign in there"; grep -q "is saved" "$S/out" && fail "nothing was saved: $(cat "$S/out")"
+    alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; done
+  rm -rf "$HOME/Library"
+}
+ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok

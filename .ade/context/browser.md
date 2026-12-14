@@ -35,8 +35,9 @@ each folder's MCP server and says where its browser state and files live. `ade b
   password; otherwise it stops everything, prints no password and exits 1. Enter, closing the browser, or
   `HUB_BROWSER_VIEW_MINUTES` (default 10) ends the view and every process it started; the temp folder is removed.
 - `login` on macOS uses no Xvfb, VNC or tunnel: after the same checks (profile mode, URL, minutes, profile not open) it
-  installs a missing Chromium, opens a real window on the folder's profile, and ends when the window is closed or
-  `HUB_BROWSER_VIEW_MINUTES` runs out. A stopped login closes its Chromium.
+  installs a missing Chromium, opens a real window on the folder's profile, and ends when that Chromium is quit (Cmd-Q)
+  or `HUB_BROWSER_VIEW_MINUTES` runs out. A stopped login closes its Chromium. It exits 1 when Chromium stops with an
+  error, and when another Chromium (an agent's) took the page: then it says not to sign in there.
 - `install` installs Chromium when it is missing (no OS packages; on Ubuntu `bin/server install` adds those).
 - `forget <folder>` deletes the profile (cache included); refused (exit 1) when the profile root or the profile is a
   link, or while its `SingletonLock` names a live process.
