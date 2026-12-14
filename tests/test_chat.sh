@@ -912,9 +912,65 @@ status_never_shows_token() { local s out part
   for s in waiting no_token bot_died; do out="$(status_in "$s")"; echo "$out" | grep -q "channel not connected (the " || fail "$s gave no reason [$out]"
     for part in "$K" 123456789 TEST-telegram-token VALUE-abc; do echo "$out" | grep -qF "$part" && fail "status ($s) showed the token [$out]"; done; done; true; }
 
+# story CH4: recording a yes asks first in every session, the hub root's and a focus folder's, however it is written; so
+# does writing the answer file. Each sample is tried against the five CH4 rules alone, so no older rule makes it pass.
+# A redirect (echo approved > .../asks/x.answer) is not a sample: Claude Code does not match a Bash(...) rule against a
+# redirect's target, so only the deny rule stops it. This checks the rule is there; the story records the live check.
+answer_guarded() {
+  local f r; for f in .claude/settings.json templates/folder-settings.json; do
+    python3 -I - "$f" <<'PY' || fail "$f: permissions.ask does not guard a chat answer"
+import fnmatch, json, sys
+rules = ["Bash(*/chat *answer*)", "Bash(*ade chat*answer*)", "Bash(*chat/asks*)",
+         "Edit(~/.agent-hub/**/chat/asks/**)", "Write(~/.agent-hub/**/chat/asks/**)"]
+with open(sys.argv[1]) as fh: perms = json.load(fh)["permissions"]
+for r in rules: assert perms["ask"].count(r) == 1, (r, perms["ask"].count(r))
+assert perms["deny"].count("Edit(~/.agent-hub/**/chat/asks/**)") == 1, "the deny rule that stops a redirect"
+hit = lambda c: any(fnmatch.fnmatchcase(c, r[5:-1]) for r in rules if r.startswith("Bash("))
+for c in ["bin/chat answer --sender 1 <<'EOF'\n1 abcde\nEOF", "cd bin && ./chat answer --sender 1", "../../bin/chat  answer --sender 1",
+          "/x/hub/bin/chat 'answer' --sender 1", "ade chat answer --sender 1", "ade chat  answer --sender 1",
+          "echo approved | tee ~/.agent-hub/h/chat/asks/abcde.answer", "cd ~/.agent-hub/h/chat/asks && cp /tmp/y abcde.answer"]:
+    assert hit(c), c
+for c in ["bin/chat asked abcde", "bin/chat status", "bin/chat forward", "bin/chat agents", "bin/chat say hello", "git status"]:
+    assert not hit(c), c
+PY
+  done
+  # a folder from before this story: bin/doctor names the missing rules, and bin/new --settings adds them
+  # (in a copy of the test hub: other checks here count its folders)
+  local d o S=projects/ch4/.claude/settings.json; d="$(mktemp -d)/hub"; cp -R "$HUB" "$d"
+  inD() { (cd "$d" && HUB="$d" "$@"); }; warned() { inD bin/doctor 2>&1 | grep -F 'settings projects/ch4'; }
+  inD bin/new projects/ch4 >/dev/null || fail "answer_guarded: bin/new"
+  grep -qF '"Bash(*/chat *answer*)"' "$d/$S" || fail "answer_guarded: a new folder lacks the rules"
+  o="$(warned)"; ! grep -q 'chat' <<<"$o" || fail "answer_guarded: doctor warns about a new folder [$o]"
+  grep -vF -e '*/chat *answer*' -e 'ade chat*answer*' -e 'chat/asks' "$d/$S" > "$d/$S.t"; mv "$d/$S.t" "$d/$S"
+  python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$d/$S" || fail "answer_guarded: the old folder's fixture is not JSON"
+  o="$(warned)"; for r in 'Bash(*/chat *answer*)' 'Bash(*ade chat*answer*)' 'Bash(*chat/asks*)' 'Edit(~/.agent-hub/**/chat/asks/**)' 'Write(~/.agent-hub/**/chat/asks/**)'; do
+    grep -qF -- "$r" <<<"$o" || fail "answer_guarded: doctor does not name $r for an old folder [$o]"; done
+  inD bin/new --settings projects/ch4 >/dev/null || fail "answer_guarded: bin/new --settings"
+  o="$(warned)"; ! grep -q 'chat' <<<"$o" || fail "answer_guarded: doctor still warns after --settings [$o]"
+  # the five ask rules without the deny rule: one ask rule has the same text, so doctor must read the deny list itself
+  python3 -I - "$d/$S" <<'PY' || fail "answer_guarded: the fixture without the deny rule"
+import json, sys
+with open(sys.argv[1]) as fh: s = json.load(fh)
+s["permissions"]["deny"].remove("Edit(~/.agent-hub/**/chat/asks/**)")
+with open(sys.argv[1], "w") as fh: json.dump(s, fh, indent=2)
+PY
+  o="$(warned)"; grep -qF 'no deny Edit(~/.agent-hub/**/chat/asks/**) from the template' <<<"$o" || fail "answer_guarded: doctor does not name the missing deny rule [$o]"
+  ! grep -qF 'no ask' <<<"$o" || fail "answer_guarded: doctor names an ask rule the folder has [$o]"
+  inD bin/new --settings projects/ch4 >/dev/null || fail "answer_guarded: bin/new --settings for the deny rule"
+  o="$(warned)"; ! grep -q 'chat' <<<"$o" || fail "answer_guarded: doctor still warns about the deny rule [$o]"
+  rm -rf "${d%/hub}"
+}
+answer_rules_documented() {
+  local r t; t="$(awk '/^- \*\*An answer is guarded in every session/{p=1;print;next} p&&/^(- |#)/{exit} p' .ade/context/chat.md | tr -s ' \n' ' ')"
+  [ -n "$t" ] || fail "chat.md: no paragraph on how an answer is guarded"
+  for r in 'Bash(*/chat *answer*)' 'Bash(*ade chat*answer*)' 'Bash(*chat/asks*)' 'Write(~/.agent-hub/**/chat/asks/**)' \
+    'deny `Edit(~/.agent-hub/**/chat/asks/**)`' 'redirect' 'A folder made before this' 'bin/new --settings <folder>' \
+    'built from variables' 'script that writes the file'; do
+    grep -qF -- "$r" <<<"$t" || fail "chat.md does not say: $r"; done
+}
 CHECKS="start_launches_channel_session token_short_lived_file missing_token_refuses skip_permissions_refused \
   single_instance stop_and_status start_lock_and_access mode_follows_lock no_terminal_session_ends same_folder_name schedule_installs_chat_job claude_md_forwarded_content_rule channels_from_conf state_per_orchestrator \
-  telegram_style_rule review_link_rule answer_needs_owner_permission status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
+  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
 run_check() { [ -z "${CHAT_CHECK_RAN:-}" ] || echo "$1" >> "$CHAT_CHECK_RAN"; "$1"; }
 if [ "${1:-}" = --each ]; then
   for c in $CHECKS; do
@@ -932,6 +988,6 @@ start_launches_channel_session; token_short_lived_file; missing_token_refuses; s
 single_instance; stop_and_status; start_lock_and_access; mode_follows_lock; no_terminal_session_ends; same_folder_name; schedule_installs_chat_job; claude_md_forwarded_content_rule; channels_from_conf
 state_per_orchestrator
 env_kept_until_bot_pid; env_gone_when_session_ends; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
-telegram_style_rule; review_link_rule; answer_needs_owner_permission; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
+telegram_style_rule; review_link_rule; answer_needs_owner_permission; answer_guarded; answer_rules_documented; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
 done_after_queued_notes; done_without_waiting_when_nothing_queued; done_holds_back_no_other_notes; done_after_a_failed_note
 echo ok
