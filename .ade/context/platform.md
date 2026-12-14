@@ -45,6 +45,34 @@ The same hub runs on macOS and on Linux (Ubuntu, a VPS). Every macOS-only call i
   removed on install otherwise; `HUB_AUTO_SYNC=0` removes sync. Install runs `systemctl --user daemon-reload`, turns
   lingering on (`loginctl enable-linger`, once), `enable --now` each unit; uninstall `disable --now` and removes the files;
   status prints `loaded|absent <unit>` from `is-active`.
+- ADE Computer (story CT1): a container with no user service manager, marked by `/etc/ade-computer-image` (its image
+  writes it; `AGENT_COMPUTER_IMAGE` names another file only with `AGENT_PLATFORM_TEST=1`). When `daemon-reload` fails and
+  the marker is there, install removes the units, writes the jobs to `<state dir>/schedule/run` (one name per line, 0600,
+  replaced whole), prints `schedule: the ADE Computer runs these jobs: ... (bin/schedule run)`, exit 0, and says in a second
+  line when no runner is on. Refused there with exit 2, changing nothing: a briefing time over 23 or 59, and a hub whose
+  name another hub has (uninstall too). Exit 1: the record cannot be written or removed. `status` also lists as `absent`
+  a job turned on since the install (not chat). Where systemd works, install removes `schedule/run`.
+  - `bin/schedule run`: the foreground runner the computer's start script keeps. It reads `schedule/run` every 5 s (known
+    names only), so install, `bin/chat stop` and uninstall need no signal. The units' times, commands, PATH, TERM and
+    logs, in a clean environment: `clean_env_names`, `TZ`, `AGENT_STATE`, and what the image sets (`DISPLAY`,
+    `PLAYWRIGHT_BROWSERS_PATH`, `DISABLE_AUTOUPDATER`, `ADE_NO_AUTO_UPDATE`, `ADE_NO_CLAUDE_UPDATE`).
+  - `schedule/last-<job>` keeps a job's last time, written before it starts: none = wait for the next time; older = run
+    once (`Persistent=true`); a missed briefing only later that same weekday, never the next day; a job still running
+    skips that time. A time or log that cannot be written: no start, said once.
+  - Times are in the runner's zone: UTC in a container unless `TZ` is passed to it.
+  - One runner per hub (`schedule/lock`, `sync_lock_take`); one that no longer owns the lock ends. Exit 2, one line,
+    nothing started: an agent session, root, macOS, another hub's name (`hub-path`), no record, a live runner. Exit 1:
+    the state folder cannot be written. Exit 0: TERM, INT, HUP, QUIT, uninstall, or the hub's folder moved or `hub-path`
+    names another hub.
+  - It ends its children first (TERM, 10 s, then KILL): jobs by process group, with the groups their processes lead
+    (`timeout`); chat by its own pid and `chat/lock/session.pid`, as the watcher that deletes the channel's `.env` must
+    outlive the session. `schedule/chat.pid` names the runner's session: after a KILL of the runner the next one, or
+    uninstall, ends it, and deletes an `.env` whose session is gone (`chat_env_sweep`).
+  - For the computer's start script: the hubs are the state folders with a `schedule/run`, each one's folder in its
+    `hub-path`. Look for them all the time, as install can come long after the boot, and start a runner as the user, never
+    as root. After exit 2 wait before the next try. Stop a runner with TERM and allow it 15 s. Its own lines go to its
+    output (say `<state dir>/logs/schedule.log`). It keeps the code it started with until it is started again.
+  - `schedule_runs <job>`: a live runner has the job (status, `bin/chat test`); chat counts as absent once it gave up.
 
 ## Focus sessions (`bin/work`) in tmux
 - `AGENT_TERMINAL=tmux` (default on Linux; any platform on request, ade-cli A6 `ade ui`): the session name is `--name N`,
