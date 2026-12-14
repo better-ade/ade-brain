@@ -7,8 +7,8 @@ folders' code checkouts, repos_of) and LEARN_OUTSIDE (1 when the command runs ou
 No model is ever called. Exit 0 done, 1 refused / not found / not confirmed, 2 usage.
 A capture is pending until the person confirms it at their own terminal (bin/learn confirm); only confirmed entries load.
 A confirmation is a line in <state>/learn/confirmed.<user> holding the sha256 of what loads (see rule_hash, fact_hash,
-learncheck.work_hash). Work notes (story BR1a-i): `bin/learn work`, memory/users/<user>/work/<slug>.md; never loaded or
-indexed in this story. The value checks live in bin/learncheck.py."""
+learncheck.work_hash). Work notes (story BR1a-i): `bin/learn work`, memory/users/<user>/work/<slug>.md; never loaded;
+confirmed ones are searchable (bin/brain, story BR1a-ii). The value checks live in bin/learncheck.py."""
 import datetime, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, unicodedata
 
 # python3 -I leaves this script's folder off sys.path (3.11+: -P): learncheck sits beside it
