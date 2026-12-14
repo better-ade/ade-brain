@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/schedule install|uninstall|status: the hub's scheduled jobs: the morning briefing (weekdays at
+# bin/schedule install|uninstall|status|run: the hub's scheduled jobs: the morning briefing (weekdays at
 # HUB_BRIEFING_HOUR:HUB_BRIEFING_MINUTE local time), monitor (bin/monitor every 30 minutes), sync (bin/sync --auto
 # every 30 minutes; not installed, and removed on install, when hub.conf has HUB_AUTO_SYNC=0) and chat (bin/chat start,
 # kept alive; installed only when hub.conf has HUB_CHAT=telegram and this hub owns its name, hub_name_claim; removed on
@@ -9,6 +9,13 @@
 # ade-<hub>-<job>.service plus .timer (chat: a service that restarts) in ~/.config/systemd/user (AGENT_SYSTEMD_USER_DIR),
 # lingering on so they run without a login; never as root (exit 2); a hub name units cannot carry exits 2; a unit that
 # fails to enable fails the install (exit 1). The recover job is launchd's only (no Linux unit yet).
+# An ADE Computer (story CT1): a container with no user service manager, its image marked by /etc/ade-computer-image. When
+# systemctl --user fails there, install records the jobs in <state dir>/schedule/run instead of writing units, and status
+# and uninstall follow that record. run is the foreground runner the computer's start script keeps: the recorded jobs at
+# the units' times, with the units' commands, PATH and logs, in a clean environment, until TERM, INT, HUP or QUIT, or
+# until uninstall removes the record, the hub's folder moves, or another hub takes its name. It exits 2, starting nothing,
+# in an agent session, as root, on macOS, for a hub whose name another hub claims, with nothing recorded, and while
+# another runner of this hub lives; 1 when the state folder cannot be written.
 # Re-run install after pulling new jobs into the hub.
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
 ALL="briefing monitor sync chat"; [ "$(platform)" != macos ] || ALL="$ALL recover"; LOGS="$(state_dir)/logs"
@@ -17,6 +24,15 @@ if [ "${HUB_AUTO_SYNC:-1}" = 0 ]; then OFF="sync"; else JOBS="$JOBS sync"; fi
 if [ "$(platform)" = linux ]; then
   [ "$(id -u)" != 0 ] || { echo "schedule: never as root; create a user for the hub (adduser) and run it as that user" >&2; exit 2; }
   [[ "$(hub_name)" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "schedule: the hub name '$(hub_name)' cannot name a systemd unit; set HUB_NAME in hub.conf (A-Za-z0-9._-)" >&2; exit 2; }
+fi
+# run's refusals: one line each, before anything is said or written about the other jobs (story CT1)
+RUN="$(state_dir)/schedule/run"; LOCK="$(state_dir)/schedule/lock"
+if [ "${1:-}" = run ]; then no() { echo "schedule: $*" >&2; exit 2; }
+  [ $# -eq 1 ] || no "run takes no argument"
+  ! in_agent_session || no "run starts sessions and unattended jobs: never from an agent session"
+  [ "$(platform)" = linux ] || no "run is for an ADE Computer; on macOS launchd runs the jobs (bin/schedule install)"
+  [ -f "$RUN" ] || no "no jobs are recorded for this hub: run bin/schedule install on the ADE Computer first"
+  o="$(hub_name_claim)" || no "the hub name $(hub_name) is already used by the hub at $o; set HUB_NAME in hub.conf"
 fi
 # the state folder, Keychain service and labels belong to the first hub with this name: a clashing hub gets no chat and
 # no recover job (bin/recover would act on the other hub's state)
@@ -49,15 +65,19 @@ fi
 # Linux: systemd user units; chat is a kept-running service, the others a oneshot service and its timer. Every value is
 # escaped for systemd (% and $), every argument and Environment= assignment quoted whole.
 U="$(systemd_user_dir)"; P="ade-$(hub_name)"; HR="${HUB_BRIEFING_HOUR:-8}"; MI="${HUB_BRIEFING_MINUTE:-0}"
-[[ "$HR" =~ ^[0-9]{1,2}$ && "$MI" =~ ^[0-9]{1,2}$ ]] || { echo "schedule: HUB_BRIEFING_HOUR and HUB_BRIEFING_MINUTE must be numbers" >&2; exit 2; }
+# (with the jobs recorded on an ADE Computer only install reads the time here: the runner falls back, brief_time)
+[[ "$HR" =~ ^[0-9]{1,2}$ && "$MI" =~ ^[0-9]{1,2}$ ]] || { [ "${1:-status}" != install ] && [ -f "$RUN" ]; } || { echo "schedule: HUB_BRIEFING_HOUR and HUB_BRIEFING_MINUTE must be numbers" >&2; exit 2; }
 unit() { if [ "$1" = chat ]; then echo "$P-chat.service"; else echo "$P-$1.timer"; fi; }
 dq() { printf '"%s"' "$(systemd_escape "$1" | sed 's/["\\]/\\&/g')"; }
+# a job is `/bin/bash <hub>/bin/<job>` with this argument, this PATH and, for chat, this TERM: the units and run share them
+job_arg() { case "$1" in sync) echo --auto ;; chat) echo start ;; esac; }
+JOB_PATH="$HOME/.local/node/bin:$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"; CHAT_TERM=xterm-256color
 service() {
-  local cmd; case "$1" in sync) cmd="$(dq "$H/bin/sync") --auto" ;; chat) cmd="$(dq "$H/bin/chat") start" ;; *) cmd="$(dq "$H/bin/$1")" ;; esac
+  local cmd a; cmd="$(dq "$H/bin/$1")"; a="$(job_arg "$1")"; [ -z "$a" ] || cmd="$cmd $a"
   printf '[Unit]\nDescription=ADE hub %s: %s\n\n[Service]\n' "$(hub_name)" "$1"
-  if [ "$1" = chat ]; then printf 'Type=simple\nRestart=always\nRestartSec=30\nEnvironment="TERM=xterm-256color"\n'; else printf 'Type=oneshot\n'; fi
+  if [ "$1" = chat ]; then printf 'Type=simple\nRestart=always\nRestartSec=30\nEnvironment="TERM=%s"\n' "$CHAT_TERM"; else printf 'Type=oneshot\n'; fi
   printf 'WorkingDirectory=%s\nEnvironment=%s\nExecStart=/bin/bash %s\nStandardOutput=append:%s\nStandardError=append:%s\n' \
-    "$(systemd_escape "$H")" "$(dq "PATH=$HOME/.local/node/bin:$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin")" "$cmd" \
+    "$(systemd_escape "$H")" "$(dq "PATH=$JOB_PATH")" "$cmd" \
     "$(systemd_escape "$LOGS/$1.log")" "$(systemd_escape "$LOGS/$1.log")"
   [ "$1" != chat ] || printf '\n[Install]\nWantedBy=default.target\n'
 }
@@ -67,19 +87,143 @@ timer() {
 }
 remove() { [ -e "$U/$P-$1.service" ] || [ -e "$U/$P-$1.timer" ] || return 0
   [ "${SCHEDULE_DRY:-}" = 1 ] || systemd_user disable --now "$(unit "$1")" >/dev/null 2>&1; rm -f "$U/$P-$1.service" "$U/$P-$1.timer"; echo "removed $(unit "$1")"; }
+# The runner (story CT1). Each turn, every TICK seconds, it reads the record, so install, bin/chat stop and uninstall need
+# no signal. P_<job> is the pid of the job's child while it runs; every child leads its own process group (set -m).
+# IMAGE_ENV: what the computer's image sets with ENV; a child of the runner is no login shell, so it gets them here.
+IMAGE_ENV="DISPLAY PLAYWRIGHT_BROWSERS_PATH DISABLE_AUTOUPDATER ADE_NO_AUTO_UPDATE ADE_NO_CLAUDE_UPDATE"
+CHILD="$(state_dir)/schedule/chat.pid"; ENDING=""; TICK=5; STOP=0; CWAIT=0; NOLOG=""; NOMARK=""; P_briefing=""; P_monitor=""; P_sync=""; P_chat=""
+job_pid() { eval "printf '%s' \"\$P_$1\""; }
+job_start() { local j="$1" a v; set -- env -i "PATH=$JOB_PATH"; a="$(job_arg "$j")"
+  for v in $(clean_env_names) TZ AGENT_STATE $IMAGE_ENV; do [ -z "${!v:-}" ] || set -- "$@" "$v=${!v}"; done
+  [ "$j" != chat ] || set -- "$@" "TERM=$CHAT_TERM" AGENT_CHAT_SERVICE=1
+  set -- "$@" /bin/bash "$H/bin/$j"; [ -z "$a" ] || set -- "$@" "$a"
+  set -m; ( cd "$H" && exec "$@" ) </dev/null >>"$LOGS/$j.log" 2>&1 & eval "P_$j=$!"; set +m
+  [ "$j" != chat ] || { echo "$P_chat" > "$CHILD"; } 2>/dev/null; }
+# said <message>: a line of the runner's. In a subshell: bash 3.2 keeps a line it could not write (its reader is gone) and
+# puts it in front of what the next $(...) prints, so the runner would misread its own lock and end
+said() { ( echo "schedule: $*" >&2 ); }
+# job_reap: the children that ended; a failure is only said
+job_reap() { local j p r run; run=" $(jobs -rp | tr '\n' ' ')"
+  for j in $ALL; do p="$(job_pid "$j")"; [ -n "$p" ] || continue; case "$run" in *" $p "*) continue ;; esac
+    wait "$p"; r=$?; eval "P_$j="; [ "$j" != chat ] || { CWAIT=30; rm -f "$CHILD"; }
+    [ "$r" = 0 ] || said "$j ended with exit $r ($LOGS/$j.log)"; done; }
+# job_ids <job>: what its signals go to. A job: its process group, and those that its processes lead (timeout makes its
+# own). chat: its own pid, as bin/chat stop does, not its group: the watcher that deletes the channel's .env (the bot token)
+# is in it and must outlive the session; and the session itself where util-linux script holds it (session.pid, bin/chat).
+job_ids() { local p s; p="$(job_pid "$1")"; [ -n "$p" ] || return 0
+  if [ "$1" = chat ]; then printf ' %s' "$p"; s="$(cat "$(state_dir)/chat/lock/session.pid" 2>/dev/null)"
+    case "$s" in ''|"$p"|*[!0-9]*) ;; *) ! chat_session_is "$s" || printf ' %s' "$s" ;; esac; return 0; fi
+  printf ' -%s' "$p"; ps -A -o pid= -o ppid= -o pgid= | awk -v r="$p" '{p[$1]=$2; g[$1]=$3}
+    END {for (x in p) {y=x+0; n=0; while (y!=r && y>1 && n++<99) y=p[y]+0; if (y==r && g[x]>1 && g[x]!=r) s[g[x]]=1}; for (k in s) printf " -%s", k}'; }
+# jobs_end <job>...: TERM, up to 10 s, then KILL. A stop asked for meanwhile ends the wait: the runner's own end comes
+# next, with every job and what was still ending (ENDING).
+jobs_end() { local j p n=0 was="$STOP" ids="$ENDING" on; ENDING=""
+  for j in "$@"; do ids="$ids$(job_ids "$j")"; done; [ -n "$ids" ] || return 0; kill -TERM -- $ids 2>/dev/null
+  while :; do on=""; for p in $ids; do ! kill -0 -- "$p" 2>/dev/null || on="$on $p"; done
+    [ -n "$on" ] || return 0; [ "$was" = "$STOP" ] || { ENDING="$on"; return 0; }
+    [ "$n" -lt 10 ] || break; n=$((n + 1)); sleep 1; done
+  for p in $on; do case "$p" in -*|"$P_chat") ;; *) on="$on -$p" ;; esac; done   # the session under script leads its group
+  for j in "$@"; do on="$on$(job_ids "$j")"; done; kill -KILL -- $on 2>/dev/null; }
+# chat_left: the session that a runner killed outright left behind ends (a person's own never: CHILD names a runner's)
+chat_left() { P_chat="$(cat "$CHILD" 2>/dev/null)"; case "$P_chat" in ''|*[!0-9]*) ;; *) if chat_ours "$P_chat"; then jobs_end chat; [ "$STOP" = 0 ] || jobs_end chat; fi ;; esac
+  P_chat=""; rm -f "$CHILD"; chat_env_sweep; }
+# job_ready <job>: its log can be written (the folder is made again if it is gone). job_mark <job> <value>: its last time
+# is kept. Both come before a start, and a job that fails either waits: it would start unlogged, or again on every turn.
+# Said once, until it works again.
+job_ready() { if { mkdir -p "$LOGS" && chmod 700 "$LOGS" && : >> "$LOGS/$1.log"; } 2>/dev/null; then NOLOG=""; return 0; fi
+  [ -n "$NOLOG" ] || said "cannot write in $LOGS: jobs wait until it can be written"; NOLOG=1; return 1; }
+job_mark() { if ( umask 077; echo "$2" > "$LAST-$1.new" && mv -f "$LAST-$1.new" "$LAST-$1" ) 2>/dev/null; then NOMARK=""; return 0; fi
+  [ -n "$NOMARK" ] || said "cannot write in ${LAST%/*}: jobs wait until it can be written"; NOMARK=1; return 1; }
+# job_due <job>: its time has come and this start is recorded. As systemd's Persistent=true: with no record of a last
+# time it waits for the next one, and a time missed while no runner lived runs once; the briefing only later that same
+# day (yesterday's is no use, and today's would be a second one). A job still running is not started again, and that time
+# is not made up. NOW, DOW (1 = Monday), HH, MM, SS and DAY are this turn's local time.
+job_due() { local last slot; last="$(cat "$LAST-$1" 2>/dev/null)"
+  if [ "$1" = briefing ]; then   # once a weekday, from the set time on; "-": waiting for a first time
+    slot=0; [ $((10#$HH * 60 + 10#$MM)) -lt $((10#$HR * 60 + 10#$MI)) ] || slot="$DAY"
+    if [ -z "$last" ]; then if [ "$slot" = 0 ]; then slot="-"; fi; job_mark "$1" "$slot"; return 1; fi
+    [ "$DOW" -le 5 ] && [ "$slot" != 0 ] && [ "$slot" != "$last" ] || return 1
+  else   # the half hour that began last, :00 or :30, in epoch seconds; a record far ahead is a clock set back since
+    slot=$((NOW - (10#$MM % 30) * 60 - 10#$SS)); case "$last" in *[!0-9]*) last="" ;; esac
+    if [ -z "$last" ] || [ "$last" -gt $((slot + 3600)) ]; then job_mark "$1" "$slot"; return 1; fi
+    [ "$slot" -gt "$last" ] || return 1
+  fi
+  if [ -n "$(job_pid "$1")" ]; then job_mark "$1" "$slot"; return 1; fi
+  job_ready "$1" && job_mark "$1" "$slot"; }
+# chat_held: a session (or another bin/chat) of this hub that this runner did not start has the channel: a person's
+chat_held() { local f p; for f in chat.pid lock/pid; do p="$(awk 'NR==1{print $1}' "$(state_dir)/chat/$f" 2>/dev/null)"
+    case "$p" in ''|*[!0-9]*) ;; *) ! chat_ours "$p" || return 0 ;; esac; done; return 1; }
+# chat_keep: chat started again 30 s after it ends. bin/chat start alone counts the quick restarts and gives up (story
+# R1); chat/gave-up is only obeyed, and install clears it
+chat_keep() { [ -z "$P_chat" ] || return 0
+  if [ -e "$(state_dir)/chat/gave-up" ]; then CWAIT=0; elif chat_held; then CWAIT=30
+  elif [ "$CWAIT" -gt 0 ]; then CWAIT=$((CWAIT - TICK)); elif job_ready chat; then job_start chat; fi; }
+# brief_time: the set time as hub.conf has it now, read when the record changes (install). One that never comes is said,
+# and the last good one stays (8:00 at first)
+brief_ok() { [[ "$1" =~ ^[0-9]{1,2}$ && "$2" =~ ^[0-9]{1,2}$ ]] && [ $((10#$1)) -le 23 ] && [ $((10#$2)) -le 59 ]; }
+brief_time() { local h m; brief_ok "$HR" "$MI" || { HR=8; MI=0; }
+  read -r h m < <(unset HUB_BRIEFING_HOUR HUB_BRIEFING_MINUTE; . "$H/bin/lib.sh" 2>/dev/null; echo "${HUB_BRIEFING_HOUR:-8} ${HUB_BRIEFING_MINUTE:-0}")
+  if brief_ok "$h" "$m"; then HR="$h"; MI="$m"; else said "HUB_BRIEFING_HOUR must be 0 to 23 and HUB_BRIEFING_MINUTE 0 to 59; the briefing runs at $((10#$HR)):$(printf %02d "$((10#$MI))") until bin/schedule install"; fi; }
+# hub_here: the hub is still in this folder, and its name still this hub's. hub_name_claim gives the name to a hub at
+# a new path once this folder is gone; that hub's runner needs the lock. Looked at twice: an update replaces the file.
+hub_here() { local o; [ -f "$H/bin/schedule" ] || { sleep 1; [ -f "$H/bin/schedule" ]; } || return 1
+  o="$(cat "$(state_dir)/hub-path" 2>/dev/null)"; [ -z "$o" ] || [ "$o" = "$ME" ]; }
+runner() { local rec seen="" i j s; LAST="$(state_dir)/schedule/last"; ME="$(cd "$H" && pwd -P)"
+  { mkdir -p "$LOGS" && chmod 700 "$LOGS"; } 2>/dev/null || { echo "schedule: cannot write in $LOGS" >&2; exit 1; }
+  sync_lock_take "$LOCK" 0 || { [ -d "$LOCK" ] || { echo "schedule: cannot write in ${LOCK%/*}" >&2; exit 1; }
+    echo "schedule: a runner already runs this hub's jobs (pid $(cat "$LOCK/pid" 2>/dev/null))" >&2; exit 2; }
+  trap 'STOP=1' TERM INT HUP QUIT; trap : PIPE   # a closed log pipe ends nothing (trapped, not ignored: jobs start without it)
+  said "running this hub's jobs: $(tr '\n' ' ' < "$RUN")(pid $$)" 2>&1; chat_left
+  while :; do
+   while [ "$STOP" = 0 ] && [ -f "$RUN" ]; do
+    hub_here || { said "the hub's folder $ME moved or another hub has its name: this runner ends"; STOP=1; break; }
+    [ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { said "this runner lost its lock ($LOCK): it ends"; STOP=1; break; }
+    job_reap; i="$(file_inode "$RUN") $(file_mtime "$RUN")"; [ "$i" = "$seen" ] || { seen="$i"; brief_time; }
+    rec=$'\n'"$(cat "$RUN" 2>/dev/null)"$'\n'; read -r NOW DOW HH MM SS DAY < <(date '+%s %u %H %M %S %Y-%m-%d')
+    for j in $ALL; do [ "$STOP" = 0 ] || break
+      case "$rec" in *$'\n'"$j"$'\n'*) ;; *) [ "$j" != chat ] || { [ -z "$P_chat" ] || jobs_end chat; CWAIT=0; }; continue ;; esac
+      if [ "$j" = chat ]; then chat_keep; elif [ -n "${DAY:-}" ] && job_due "$j"; then job_start "$j"; fi; done
+    [ "$STOP" = 0 ] || break
+    sleep "$TICK" & s=$!; wait "$s"; kill "$s" 2>/dev/null
+   done
+   # uninstall: the children end first; an install meanwhile put the record back, and no other runner would come
+   job_reap; jobs_end $ALL; [ "$STOP" = 0 ] && [ -f "$RUN" ] || break
+  done
+  jobs_end $ALL; rm -f "$CHILD"   # a TERM during that wait cut it short
+  sync_lock_release "$LOCK"; exit 0; }
+# enabling chat again ends an earlier crash-loop stop (bin/chat start, story R1)
+chat_again() { case " $JOBS " in *" chat "*) rm -f "$(state_dir)/chat/service-starts" "$(state_dir)/chat/service-quick" "$(state_dir)/chat/gave-up" ;; esac; }
+# an ADE Computer (story CT1): the jobs are recorded, its start script runs bin/schedule run. A refusal changes nothing:
+# a second hub with this name (the record is the first one's), or a time that never comes (no systemd refuses it here).
+computer_install() { local j
+  [ -z "$CLASH" ] || { echo "schedule: nothing recorded: the jobs of $(hub_name) are that hub's" >&2; exit 2; }
+  brief_ok "$HR" "$MI" || { echo "schedule: HUB_BRIEFING_HOUR must be 0 to 23 and HUB_BRIEFING_MINUTE 0 to 59; nothing recorded" >&2; exit 2; }
+  printf '%s\n' $JOBS | schedule_record 2>/dev/null || { echo "schedule: cannot write $RUN" >&2; exit 1; }
+  chat_again; for j in $ALL; do rm -f "${U:?}/${P:?}-${j:?}.service" "${U:?}/${P:?}-${j:?}.timer"; done
+  echo "schedule: the ADE Computer runs these jobs: $JOBS (bin/schedule run)"
+  schedule_on || echo "schedule: no runner is on now: the jobs start when bin/schedule run does (the computer's start script runs it; with an older image, run it in a terminal)"; exit 0; }
 case "${1:-status}" in
+  run) runner ;;
   install) mkdir -p "$LOGS" "$U" && chmod 700 "$LOGS" || exit 1
-           # enabling chat again ends an earlier crash-loop stop (bin/chat start, story R1)
-           case " $JOBS " in *" chat "*) rm -f "$(state_dir)/chat/service-starts" "$(state_dir)/chat/service-quick" "$(state_dir)/chat/gave-up" ;; esac
+           if [ "${SCHEDULE_DRY:-}" != 1 ] && ade_computer && ! systemd_user daemon-reload >/dev/null 2>&1; then computer_install; fi
+           chat_again
            for j in $JOBS; do service "$j" > "$U/$P-$j.service"; [ "$j" = chat ] || timer "$j" > "$U/$P-$j.timer"; done
            for j in $OFF; do remove "$j"; done
            if [ "${SCHEDULE_DRY:-}" = 1 ]; then for j in $JOBS; do echo "wrote $U/$(unit "$j")"; done; exit 0; fi
            systemd_user daemon-reload || { echo "schedule: systemctl --user failed (no user session bus? turn lingering on, then log in again)" >&2; exit 1; }
+           rm -f "$RUN"   # systemd runs the jobs here: a runner left from before ends
            linger_on || echo "schedule: could not turn lingering on (loginctl enable-linger $(id -un)); the jobs run only while you are logged in" >&2
            rc=0; for j in $JOBS; do if systemd_user enable --now "$(unit "$j")" >/dev/null; then echo "installed $(unit "$j")"
              else echo "schedule: could not enable $(unit "$j")" >&2; rc=1; fi; done; exit "$rc" ;;
-  uninstall) for j in $ALL; do remove "$j"; done; [ "${SCHEDULE_DRY:-}" = 1 ] || systemd_user daemon-reload >/dev/null 2>&1; true ;;
-  status) for j in $ALL; do case " $OFF " in *" $j "*) continue ;; esac; [ "$j" != chat ] || [ -e "$U/$P-chat.service" ] || continue
+  uninstall) if [ -e "$RUN" ]; then
+               o="$(hub_name_claim)" || { echo "schedule: the recorded jobs are those of the hub at $o, which has the name $(hub_name): nothing removed" >&2; exit 2; }
+               rm -f "$RUN" 2>/dev/null || { echo "schedule: cannot remove $RUN: the jobs run on" >&2; exit 1; }
+               schedule_on || chat_left; echo "removed the ADE Computer's jobs (a running bin/schedule run ends)"; fi
+             for j in $ALL; do remove "$j"; done; [ "${SCHEDULE_DRY:-}" = 1 ] || systemd_user daemon-reload >/dev/null 2>&1; true ;;
+  status) # recorded on an ADE Computer: those jobs, and one turned on since (chat may be off by bin/chat stop)
+          if [ -f "$RUN" ]; then for j in $ALL; do if schedule_runs "$j"; then echo "loaded  $j"; elif schedule_recorded "$j"; then echo "absent  $j"
+              elif [ "$j" != chat ]; then case " $JOBS " in *" $j "*) echo "absent  $j" ;; esac; fi; done; exit 0; fi
+          for j in $ALL; do case " $OFF " in *" $j "*) continue ;; esac; [ "$j" != chat ] || [ -e "$U/$P-chat.service" ] || continue
             systemd_user is-active "$(unit "$j")" >/dev/null 2>&1 && echo "loaded  $(unit "$j")" || echo "absent  $(unit "$j")"; done ;;
-  *) echo "usage: bin/schedule install|uninstall|status" >&2; exit 2 ;;
+  *) echo "usage: bin/schedule install|uninstall|status|run" >&2; exit 2 ;;
 esac

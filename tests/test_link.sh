@@ -301,8 +301,9 @@ PY
 
 # story HS3a-2: bin/link --refresh. A git that counts each fetch of a link (in $C/fetches) and takes a second over it.
 counting_git() { C="$(mktemp -d)"
-  printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"; sleep 1 ;; esac\nexec "%s" "$@"\n' \
-    "$C" "$REALGIT" > "$C/git"; chmod +x "$C/git"; : > "$C/fetches"; }
+  # while $C/hold exists, each fetch also waits on it (at most 30 s), so a test can keep a refresh running
+  printf '#!/bin/bash\ncase "$*" in *.local/hubs/*" fetch "*) echo "$*" >> "%s/fetches"; sleep 1; i=0; while [ -e "%s/hold" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done ;; esac\nexec "%s" "$@"\n' \
+    "$C" "$C" "$REALGIT" > "$C/git"; chmod +x "$C/git"; : > "$C/fetches"; }
 dead_pid() { bash -c 'exit 0' & local p=$!; wait $p; echo $p; }
 # hanging_git: a git whose every fetch hangs (in $HG)
 hanging_git() { HG="$(mktemp -d)"
@@ -311,10 +312,11 @@ hanging_git() { HG="$(mktemp -d)"
 hs3a2_lock() {
   fresh_hub; counting_git
   for n in ana bo; do bin/link $n "$URL" --yes </dev/null >/dev/null || fail "link $n"; done
-  : > "$C/fetches"
+  : > "$C/fetches"; : > "$C/hold"   # the first refresh's fetches wait on $C/hold, so the two always overlap
   PATH="$C:$PATH" bin/link --refresh </dev/null >/dev/null 2>&1 & p1=$!
-  PATH="$C:$PATH" bin/link --refresh </dev/null >/dev/null 2>&1 & p2=$!
-  wait $p1; r1=$?; wait $p2; r2=$?; assert_eq "$r1 $r2" "0 0" "two refreshes at once: exits"
+  i=0; until [ -s "$C/fetches" ] || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done   # it holds the refresh lock now
+  PATH="$C:$PATH" bin/link --refresh </dev/null >/dev/null 2>&1; r2=$?
+  rm -f "$C/hold"; wait $p1; r1=$?; assert_eq "$r1 $r2" "0 0" "two refreshes at once: exits"
   for n in ana bo; do assert_eq "$(grep -c "hubs/$n/" "$C/fetches")" 1 "two refreshes at once: $n fetched"; done
   # a lock left by a dead pid is cleared and the link fetched; a lock whose pid is alive is skipped and kept
   : > "$C/fetches"; sleep 30 & live=$!
