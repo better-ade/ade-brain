@@ -402,12 +402,16 @@ No key stored, no request sent to either, Ollama not started. All facts from the
 | Base URL (in the `ollama` row) | the page says `http://localhost:11434`; the row says `http://127.0.0.1:11434`, the same server without a name lookup | https://docs.ollama.com/api/anthropic-compatibility |
 | Auth | `ANTHROPIC_AUTH_TOKEN=ollama`, "required but ignored" | the same page |
 | Version | the pages read name no minimum. Story SP5 recorded 0.14 and later on 2026-12-09; not confirmed | none found |
-| Cloud models | a local server that is signed in to Ollama also runs cloud models, by id (`gemma4:cloud`, `kimi-k2.7-code:cloud`) | the same page; https://docs.ollama.com/integrations/claude-code |
+| Cloud models | a local server that is signed in to Ollama also runs cloud models, by id (`gemma4:cloud`, `kimi-k2.7-code:cloud`) | the same page; https://docs.ollama.com/integrations/claude-code; https://docs.ollama.com/cloud/models |
+| Turning cloud off | `OLLAMA_NO_CLOUD=1` on the server, or `"disable_ollama_cloud": true` in `~/.ollama/server.json`, then a restart | https://docs.ollama.com/faq |
 | Not supported | `tool_choice`, prompt caching, token counting | the same page |
 
 - **Row values:** no model id. `any_model` takes `<model>[:tag]`, and the owner sets `HUB_OLLAMA_MODEL`.
-- **An id that ends in `:cloud` sends the session to Ollama's servers.** The loopback address does not prevent that, and the
-  row accepts such an id. Only a local model keeps the code on this machine.
+- **An id tagged `cloud` or `...-cloud` is refused**, in any letter case: the local server would pass the session on to
+  Ollama's servers, and the loopback address does not prevent that.
+- **What the id cannot show:** a local copy of a cloud model under another name (`ollama cp`) cannot be told apart by its id.
+  Nor does the hub see a model typed with `/model` in the session, or one named by an agent file in the checkout. The
+  server's own switch (the row above) covers these; the hub does not check it.
 
 ### OpenRouter and Ollama: spike runs and verdicts
 
@@ -421,7 +425,7 @@ No key stored, no request sent to either, Ollama not started. All facts from the
 `HUB_OLLAMA_MODEL` set in `hub.conf`; then `bin/agent --live-test openrouter:sonnet` and `bin/agent --live-test
 ollama:sonnet` (the slot alias: `--live-test` takes no id with a `:` tag). It also answers:
 - OpenRouter: is the key accepted in both headers, and does the session start with `ANTHROPIC_API_KEY` absent, not empty?
-- Ollama: which version is needed, and does a model that fits the machine manage Claude Code's tool calls?
+- Ollama, started with `OLLAMA_NO_CLOUD=1`: which version is needed, and does a model that fits the machine manage Claude Code's tool calls?
 
 ## Owner decisions this spike surfaces (not decided here)
 

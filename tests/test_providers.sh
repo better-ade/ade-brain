@@ -985,6 +985,49 @@ model_unset_refused() {
   done
   echo deepseek-api-key > "$SP_STORED"
 }
+# SP5 AC10: an ollama id that runs on Ollama's servers is refused on every path, with the reason and without the id
+cloud_ids_refused() {
+  local id out v why="runs on Ollama's servers, not on this machine"; or_conf; . bin/lib.sh
+  for id in gemma4:cloud gpt-oss:120b-cloud x:Cloud x:CLOUD x:7b-cLoUd; do
+    provider_model_ok ollama "$id" && fail "ollama accepted $id"; provider_model_ok openrouter "a/$id" || fail "openrouter refused a/$id"; done
+  for id in x:cloudy x:cloud-7b x:mycloud cloud my-cloud my-cloud:7b cloud:latest; do provider_model_ok ollama "$id" || fail "ollama refused the local id $id"; done
+  said() { assert_eq "$(printf '%s\n' "$out" | grep -c .)" "1" "$1: one line [$out]"; printf '%s' "$out" | grep -qF -- "$why" || fail "$1: the refusal says why [$out]"; }
+  quiet() { printf '%s' "$out" | grep -qiF -- "$id" && fail "$1: the refusal repeats the id [$out]"; return 0; }
+  bin/new projects/cl5 >/dev/null; rm -rf "$SP_CAP"
+  for id in gemma4:cloud gpt-oss:120b-Cloud; do
+    for v in HUB_OLLAMA_MODEL HUB_OLLAMA_SMALL_MODEL; do   # hub.conf: the main and the small model
+      if [ "$v" = HUB_OLLAMA_MODEL ]; then or_conf "$v=$id" "HUB_ROLE_X=ollama:sonnet"; else or_conf "HUB_OLLAMA_MODEL=$OL_ID" "$v=$id" "HUB_ROLE_X=ollama:sonnet"; fi
+      out=$(with_go ollama dry --provider ollama projects/demo 2>&1); assert_eq "$?" "2" "$v: bin/work"; said "$v: bin/work"; quiet "$v: bin/work"
+      printf '%s' "$out" | grep -qE "$v( |:)" || fail "bin/work names $v [$out]"
+      out=$(with_go ollama refusal ollama:sonnet); said "$v: candidate_refusal"; quiet "$v: candidate_refusal"
+      out=$(with_go ollama role); assert_eq "$?" "2" "$v: bin/agent [$out]"; printf '%s' "$out" | grep -qF "$why" || fail "$v: bin/agent says why [$out]"; quiet "$v: bin/agent"
+    done
+    or_conf "HUB_OLLAMA_MODEL=$OL_ID" "HUB_ROLE_X=ollama:$id"   # an id typed, or in a role
+    out=$(with_go ollama dry --provider ollama --model "$id" projects/demo 2>&1); assert_eq "$?" "2" "--model: bin/work"; said --model; quiet --model
+    out=$(with_go ollama refusal "ollama:$id"); said "a role: candidate_refusal"; quiet "a role: candidate_refusal"
+    out=$(with_go ollama role); assert_eq "$?" "2" "a role: bin/agent [$out]"; printf '%s' "$out" | grep -qF "$why" || fail "a role: bin/agent says why [$out]"
+    agent projects/cl5 a 'name: a' 'description: d' "model: $id"   # a sub-agent's own model
+    out=$(with_go ollama dry --provider ollama projects/cl5 2>&1); assert_eq "$?" "2" "a sub-agent's model"; said "a sub-agent"; quiet "a sub-agent"
+    agent projects/cl5 a 'name: a' 'description: d'
+    out=$(with_go ollama dry --provider ollama --agent-model "$id" projects/cl5 2>&1); assert_eq "$?" "2" "--agent-model"; said --agent-model; quiet --agent-model
+    for v in main small slot; do   # the last place every id passes
+      printf '{}' > "$S/src.json"; rm -f "$S/dst.json"
+      out=$( HUB_OLLAMA_MODEL="$OL_ID"; m="$OL_ID"; s="$OL_ID"; case "$v" in main) m="$id" ;; small) s="$id" ;; *) HUB_OLLAMA_MODEL="$id" ;; esac
+        provider_settings_write "$S/src.json" "$S/dst.json" ollama "$m" "$s" 2>&1 ); assert_eq "$?" "2" "provider_settings_write, $v"; said "provider_settings_write, $v"; quiet "provider_settings_write, $v"
+      [ ! -e "$S/dst.json" ] || fail "settings were written with a cloud id as $v"; done
+  done
+  fake_ran && fail "an engine ran"; return 0
+}
+# SP5: in a row with no id of its own, a sub-agent may name a slot or an id hub.conf set, and nothing else
+any_model_agents() {
+  local p id m out; bin/new projects/am5 >/dev/null; or_conf "HUB_OPENROUTER_MODEL=$OR_ID" "HUB_OLLAMA_MODEL=$OL_ID"
+  for p in openrouter ollama; do id="$OR_ID"; [ "$p" = openrouter ] || id="$OL_ID"
+    for m in opus sonnet haiku "$id"; do agent projects/am5 a 'name: a' 'description: d' "model: $m"
+      out=$(with_go "$p" dry --provider "$p" projects/am5 2>&1) || fail "$p: a sub-agent on $m is refused: $out"; done
+    for m in or an id like other/model claude-opus-5-5; do agent projects/am5 a 'name: a' 'description: d' "model: $m"
+      out=$(with_go "$p" dry --provider "$p" projects/am5 2>&1); assert_eq "$?" "2" "$p: a sub-agent on $m [$out]"; done
+  done
+}
 # SP5 AC6
 sp5_gates() {
   . bin/lib.sh; local p f out row set=("HUB_OPENROUTER_MODEL=$OR_ID" "HUB_OLLAMA_MODEL=$OL_ID")
@@ -1069,6 +1112,6 @@ helper_pins_hub_and_service merged_settings_removed_after_launch agents_no_go_re
 hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused suite_hermetic_and_clean
 kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go muse_gone doctor_flags_dropped_provider
 glm_minimax_rows glm_minimax_dry_run glm_minimax_no_go providers_documented glm_minimax_recorded
-sp5_rows any_model_pattern openrouter_dry_run ollama_fixed_key no_key_no_word_refused model_unset_refused sp5_gates sp5_keys_doctor sp5_documented"
+sp5_rows any_model_pattern openrouter_dry_run ollama_fixed_key no_key_no_word_refused model_unset_refused cloud_ids_refused any_model_agents sp5_gates sp5_keys_doctor sp5_documented"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok

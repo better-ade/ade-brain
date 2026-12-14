@@ -127,7 +127,8 @@ fi
 # terms (why a client hub may not use it: the vendor's data terms, in one clause; story SP2).
 # kimi and qwen (story SP2), glm and minimax (story SP4): from each vendor's Claude Code guide (.ade/context/engines.md); no live run yet.
 # openrouter and ollama (story SP5) carry no model id: any_model (a pattern) says what an id looks like, and the owner sets
-# HUB_<P>_MODEL in hub.conf. key_fixed: the word the helper prints in place of a stored key (ollama ignores it; not a secret).
+# HUB_<P>_MODEL in hub.conf. not_model (a pattern) and not_model_why: ids the row refuses all the same, and the reason.
+# key_fixed: the word the helper prints in place of a stored key (ollama ignores it; not a secret).
 # A row with neither secret nor key_fixed is refused.
 providers() { echo "deepseek kimi qwen glm minimax openrouter ollama"; }
 provider_field() {
@@ -179,6 +180,8 @@ provider_field() {
     ollama:model|ollama:opus|ollama:sonnet|ollama:haiku) provider_conf_model ollama main ;;
     ollama:small) provider_conf_model ollama small ;;
     ollama:any_model) echo '^[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9._-]+)?$' ;;
+    ollama:not_model) echo ':([A-Za-z0-9._-]*-)?[Cc][Ll][Oo][Uu][Dd]$' ;;   # Ollama's own names for the models it hosts
+    ollama:not_model_why) echo "a cloud model runs on Ollama's servers, not on this machine; use a local model" ;;
     ollama:owner_only) echo 1 ;;
     ollama:terms) echo "no client has approved running its code through a local model server" ;;
     gemini:secret) echo "gemini-api-key" ;;
@@ -208,10 +211,14 @@ provider_feature_go() {
   esac
 }
 provider_no_go_reason() { echo "provider $1 has no go for $2 (S0 item 21, .ade/context/engines.md)"; }
+# provider_model_barred <provider> <model>: prints why the row refuses this id, never the id; 1 = it does not
+provider_model_barred() { local re; re="$(provider_field "$1" not_model)" && [[ "$2" =~ $re ]] || return 1
+  provider_field "$1" not_model_why || echo "the $1 row refuses this model id"; }
 # provider_model_ok <provider> <model>: a slot alias, or an id: one from the row, or any of the row's any_model form (at
 # most 100 characters, no ".."; matched in the C locale, where a-z takes ASCII letters only)
 provider_model_ok() {
   case "$2" in opus|sonnet|haiku) return 0 ;; esac
+  ! provider_model_barred "$1" "$2" >/dev/null || return 1
   local re; re="$(provider_field "$1" any_model)" && { ( LC_ALL=C; [ "${#2}" -le 100 ] && [[ "$2" != *..* && "$2" =~ $re ]] ); return; }
   local s; for s in model opus sonnet haiku small; do [ "$(provider_field "$1" "$s")" = "$2" ] && return 0; done; return 1
 }
@@ -249,7 +256,7 @@ provider_conf_models_refusal() {
     v="$(provider_model_var "$1")"; [ -n "${!v:-}" ] || { echo "$v is not set in hub.conf; set it to the $1 model id to use"; return 0; }
     for v in "$v" "$(provider_small_var "$1")"; do m="${!v:-}"
       case "$m" in opus|sonnet|haiku|fable) ;; *) [ -z "$m" ] || provider_model_ok "$1" "$m" || m=bad; [ "$m" = bad ] || continue ;; esac
-      echo "$v in hub.conf is not a $1 model id ($(provider_field "$1" any_model))"; return 0
+      m="$(provider_model_barred "$1" "${!v}")" && echo "$v in hub.conf: $m" || echo "$v in hub.conf is not a $1 model id ($(provider_field "$1" any_model))"; return 0
     done; return 0
   fi
   for v in "$(provider_model_var "$1")" "$(provider_small_var "$1")"; do
@@ -303,6 +310,7 @@ provider_key_helper() {
   local p="$2" s
   for s in "$3" "$4" "$(provider_field "$p" opus)" "$(provider_field "$p" sonnet)" "$(provider_field "$p" haiku)"; do
     ( LC_ALL=C; [ "${#s}" -le 100 ] && [[ "$s" =~ ^[][A-Za-z0-9._:/-]+$ ]] ) || { echo "a $p model id is empty or has characters no model id has; no settings written" >&2; return 1; }
+    ! provider_model_barred "$p" "$s" >&2 || return 1
   done
   if s="$(provider_fixed_key "$p")"; then echo "echo $s"; return; fi
   s="$(provider_field "$p" secret)"; [ -n "$s" ] || { provider_no_key_reason "$p" >&2; return 1; }
@@ -550,7 +558,7 @@ candidate_refusal() {
   why="$(provider_own_hub_refusal)"; [ -z "$why" ] || { echo "$why"; return 0; }
   [ "$(claude_cmd)" = claude ] || { echo "$p needs plain claude, not '$(claude_cmd)' (a wrapper could send the run elsewhere)"; return 0; }
   provider_feature_go "$p" delegation || { provider_no_go_reason "$p" delegation; return 0; }
-  provider_model_ok "$p" "$m" || { echo "$m is not a $p model ($(provider_models "$p"))"; return 0; }
+  provider_model_ok "$p" "$m" || { provider_model_barred "$p" "$m" || echo "$m is not a $p model ($(provider_models "$p"))"; return 0; }
   why="$(provider_conf_models_refusal "$p")"; [ -z "$why" ] || { echo "$why"; return 0; }
   why="$(provider_config_refusal "$p")"; [ -z "$why" ] || { echo "$why"; return 0; }
   if [ -n "$dir" ]; then why="$(provider_checkout_refusal "$p" "$dir")"; [ -z "$why" ] || { echo "$why"; return 0; }; fi

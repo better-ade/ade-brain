@@ -68,7 +68,9 @@ GLM (Z.ai): read 2026-12-14 (a reading, not legal advice): business user data is
 extent necessary to prevent abuse". The API Additional Terms were not read. MiniMax: its data terms could not be read on
 2026-12-08 or 2026-12-14, so storage, retention and training are unknown. Links: `.ade/context/engines.md`, "GLM and
 MiniMax". OpenRouter: a prompt goes to OpenRouter and then to the chosen model's vendor, under that vendor's terms; its
-own terms were not read. Ollama: nothing leaves this machine, unless the model id names a cloud model (`...:cloud`).
+own terms were not read. Ollama: the session goes to the server on this machine, and an id Ollama tags as a cloud
+model (`:cloud`, `...-cloud`) is refused, since it runs on Ollama's servers. A local copy of one under another name
+(`ollama cp`) cannot be told apart by its id.
 Meta: not reviewed (not offered).
 
 ### Role routing and the orchestrator

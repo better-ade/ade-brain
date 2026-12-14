@@ -66,6 +66,16 @@ Bearer: `.ade/context/engines.md:65-66` records that `apiKeyHelper` sends both `
 9. `sp5_documented` (tests/test_providers.sh): every name `providers` prints is in the `## Ids` section of `providers.md`
    and in the README's provider section and key lists; ADR 0002 records the decision; `engines.md` records the read.
 
+### Added 2026-12-14 by the coordinator, after the build (not part of the text the owner approved)
+Why: the table above says Ollama's data "stays on this machine". An id that runs on Ollama's servers breaks that.
+
+10. `cloud_ids_refused` (tests/test_providers.sh): for ollama, an id whose tag is `cloud` or ends in `-cloud`, in any letter
+    case, is refused with one line that says why and does not repeat the id.
+    - Main and small model alike: `hub.conf`, `--model`, a role, a sub-agent's model, `bin/work`, `bin/agent`, and
+      `provider_settings_write` on its own (which writes no file).
+    - Still accepted: "cloud" in the name part only, and a tag such as `cloudy`. OpenRouter ids are not touched.
+    - Not covered: a copy of a cloud model under another name (`ollama cp`) cannot be told apart by its id.
+
 ## Design (the builder may change how, not what)
 - `any_model` is a row field holding the id pattern, so one place decides what an id may be.
 - `key_fixed` is a row field holding the word the helper prints. A row with neither `secret` nor `key_fixed` still fails

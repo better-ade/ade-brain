@@ -14,7 +14,9 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
   `terms` (one clause on the vendor's data terms, which `provider_hub_refusal` quotes; story SP2).
   Story SP5 adds two: `any_model` (an extended regex: the row has no model id of its own and takes any id that matches,
   at most 100 characters, no `..`) and `key_fixed` (a word, `a-z` only, that `apiKeyHelper` echoes in place of a stored
-  key; not a secret). A row has `secret` or a usable `key_fixed`; with neither, every path refuses it
+  key; not a secret). `not_model` (a regex) and `not_model_why` are optional: ids the row refuses although they match
+  `any_model`, and the reason. `provider_model_barred <p> <m>` prints that reason, never the id (1 = not refused); every path that
+  takes an id uses it: `hub.conf`, `--model`, a role, a sub-agent's model, and `provider_settings_write`. A row has `secret` or a usable `key_fixed`; with neither, every path refuses it
   (`provider_fixed_key`, `provider_no_key_reason`).
 - deepseek: `https://api.deepseek.com/anthropic`, `deepseek-api-key`, main/sonnet/haiku/small `deepseek-flash`, opus
   `deepseek-v4-pro`, `owner_only` 1.
@@ -27,7 +29,8 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
 - openrouter: `https://openrouter.ai/api` (never `/api/v1`), `openrouter-api-key`, `any_model` `<vendor>/<model>[:tag]`,
   `owner_only` 1.
 - ollama: `http://127.0.0.1:11434`, `key_fixed` `ollama`, `any_model` `<model>[:tag]`, `owner_only` 1. Loopback only: no
-  setting moves it to another machine. A model id Ollama runs in its cloud (`...:cloud`) still leaves this machine (engines.md).
+  setting moves it to another machine. `not_model` refuses an id tagged `cloud` or `...-cloud`, in any letter case: it runs on
+  Ollama's servers. A copy of one under another name (`ollama cp`) cannot be told apart by its id (engines.md).
 - kimi, qwen, glm and minimax: values from the vendors' Claude Code guides (engines.md); no live run yet. No row carries a
   `[1m]` suffix: Claude Code drops it before it sends the id (engines.md, "The `[1m]` suffix").
 - `provider_feature_go <p> <focus|agents|delegation|effort|remote>`: exit 0 = go. deepseek: focus, agents, delegation,
@@ -49,6 +52,7 @@ same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions
   like `--model`. An `any_model` row has no default: `HUB_OPENROUTER_MODEL` or `HUB_OLLAMA_MODEL` must hold a full id (not an
   alias), or the provider is refused, also with `--model`. `HUB_OPENROUTER_SMALL_MODEL` and `HUB_OLLAMA_SMALL_MODEL` are
   optional and fall back to it. These four are ignored in the environment; a refusal names the setting, never the bad id.
+  A sub-agent in such a session may name a slot alias or an id `hub.conf` set, nothing else.
 - `HUB_MODEL` and `HUB_AGENT_MODEL` are not passed to a provider session.
 
 ## Roles (`bin/roles`, `bin/agent`)

@@ -428,7 +428,8 @@ Model Studio), GLM (Z.ai), MiniMax, OpenRouter and Ollama (a model on this machi
   Meta is not offered.
 - OpenRouter and Ollama have no default model: set `HUB_OPENROUTER_MODEL` (`<vendor>/<model>`) or `HUB_OLLAMA_MODEL`
   (`<model>:<tag>`) in `hub.conf`. OpenRouter passes each prompt on to that model's vendor. Ollama is reached only on this
-  machine, but an id that ends in `:cloud` runs on Ollama's servers.
+  machine, and an id tagged `cloud` or `...-cloud` is refused, because that model runs on Ollama's servers. A cloud model
+  copied to another name (`ollama cp`) cannot be told apart by its id; `OLLAMA_NO_CLOUD=1` on the Ollama server turns them all off.
 
 ## What a hub has
 
