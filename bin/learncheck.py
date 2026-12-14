@@ -77,6 +77,7 @@ SESSION = re.compile(r"[A-Za-z0-9-]{1,64}")
 NONCE = re.compile(r"[0-9a-f]{16}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 COMMIT_SOURCE = re.compile(r"commit:([A-Za-z0-9._-]{1,100})@([0-9a-f]{40})")
+COMMIT_ID = re.compile(r"(commit:(?:[A-Za-z0-9._-]{1,100}@)?)[0-9a-f]{7,40}")   # a source as typed: the id may be short
 PATH_SOURCE = re.compile(r"(.+):([1-9][0-9]{0,6})")
 
 
@@ -177,6 +178,14 @@ def work_value(text):
     return None
 
 
+def source_value(src):
+    """work_value for a source. In a commit source the id itself is left out (story BR1a-h4): one that starts with ten
+    or more digits reads as a phone number. That is no way in for a real number: bin/learn.py stores a commit source only
+    when git resolves the id to a commit of the scope's checkouts, and again before the person confirms it."""
+    m = COMMIT_ID.fullmatch(src)
+    return work_value(m.group(1) if m else src)
+
+
 def source_shape(src):
     """The reason a stored source has the wrong shape, or None: commit:<repo>@<full sha>, or <relative path>:<line>."""
     if src.startswith("commit:"):
@@ -226,8 +235,8 @@ def parse_work(text, folders):
         raise Invalid("first is not a YYYY-MM-DD date")
     if not re.fullmatch(r"[1-9][0-9]{0,5}", fm["repeated"]):
         raise Invalid("repeated is not a count")
-    for name in ("note", "source"):
-        why = work_value(fm[name])
+    for name, value in (("note", work_value), ("source", source_value)):
+        why = value(fm[name])
         if why:
             raise Invalid(f"{name} {why}")
     why = source_shape(fm["source"])

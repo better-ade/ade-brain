@@ -183,6 +183,9 @@ notes searchable.
     the work patterns or (at record time) gitleaks, or a git-ignored file (`git check-ignore`), is refused. A checkout
     that contains the hub is never a source. A commit counts only when its full sha starts with the given one (a
     sha-like tag or branch pointing elsewhere is refused).
+    The checks below skip the id of a commit source, and nothing else in it (`source_value`, story BR1a-h4): an id that
+    starts with ten or more digits reads as a phone number (about 1 in 280 ids cut to 12 characters). A number that is no
+    commit of the scope's checkouts is refused by the rule above.
   - Anything else is refused, "owner" included (the person's own words go through `bin/learn feedback`). A checked
     source proves the reference exists, not that the note is true.
 - **Checks at record time**, on the note and the source string: L1's `cheap` and `tripwire`, then the work patterns

@@ -144,6 +144,57 @@ br1_source() {
   echo ok
 }
 
+# fixed_commit <repo> <n>: a commit object made of fixed bytes, so its id is always the same (no random id, no hook)
+fixed_commit() { git -C "$1" mktree </dev/null >/dev/null
+  printf 'tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor %s\ncommitter %s\n\nFixed commit %s\n' \
+    "Dev One <dev@example.invalid> 1700000000 +0000" "Dev One <dev@example.invalid> 1700000000 +0000" "$2" \
+    | git -C "$1" hash-object -t commit -w --stdin; }
+
+# story BR1a-h4: a commit id can start with 12 digits, or with 00 and 10 more; it is not a phone number
+h4_digit_commit_ids() {
+  fresh
+  D1="$(fixed_commit "$C" 530)"; D2="$(fixed_commit "$C" 23715)"
+  assert_eq "$D1" 415620648097a78b917568eb7ca1f33e0d59cf25 "setup: the first 12 characters are digits"
+  assert_eq "$D2" 009094134084d48a79b4cf1649e847b371a844a5 "setup: 00 and 10 digits (the full id matched too)"
+  i=0
+  for id in "$D1" "$D2"; do
+    for s in "commit:acme-code@${id:0:12}" "commit:${id:0:12}" "commit:acme-code@${id:0:10}" "commit:acme-code@$id"; do
+      i=$((i + 1)); note="Digit source note number $i"
+      out=$(w "$note" --source "$s" --scope projects/acme 2>&1) || fail "refused a good source $s: $out"
+      assert_eq "$(fmv "$(slug_of "$note")" source)" "commit:acme-code@$id" "stored source of $s"
+    done
+  done
+  assert_eq "$(nwork)" 8 "every digit id is stored"
+  assert_eq "$(bin/learn pending)" "8 work notes waiting (projects/acme)" "the stored ids load (parse_work), none is invalid"
+  out=$(at_tty y bin/learn confirm "work:$(slug_of "Digit source note number 8")")
+  echo "$out" | grep -qF "confirmed 1, rejected 0" || fail "confirm: $out"
+  echo ok
+}
+
+h4_phones_still_refused() {
+  fresh
+  D1="$(fixed_commit "$C" 530)"
+  git -C "$C" tag 4155550134 "$CSHA"   # a tag named like a phone number: a ref, but no commit id starts with it
+  # after the @ (or commit:), digits that are no commit of this scope's checkouts; beta cannot cite acme's commit
+  for s in commit:acme-code@4155550134 commit:4155550134 commit:acme-code@415555013400 commit:acme-code@00442079460958 \
+    "commit:beta-code@${D1:0:12}"; do
+    refused "a number that is no commit [$s]" w "A fine note" --source "$s" --scope projects/acme; done
+  refused "another scope's commit" w "A fine note" --source "commit:${D1:0:12}" --scope projects/beta
+  # a phone number in any other part of the source, or the commit's own digits in the note: refused as a phone number
+  phone() { out=$(w "$1" --source "$2" --scope projects/acme 2>&1); echo "$out" | grep -qF "the $3 looks like a phone number" \
+    || fail "not refused as a phone number [$1] [$2]: $out"; refused "[$1] [$2]" w "$1" --source "$2" --scope projects/acme; }
+  for s in "commit:4155550134@${D1:0:12}" "commit:acme-code@${D1:0:12} 4155550134" "commit:4155550134 @${D1:0:12}" \
+    "commit:acme-code@+${D1:0:12}" "commit:acme-code@(415)5550134" "projects/acme/4155550134/x:1" \
+    "acme-code@${D1:0:12}" "${D1:0:12}" "projects/acme/@${D1:0:12}/x:1"; do phone "A fine note" "$s" source; done
+  for v in "Call ${D1:0:12} first" "Fixed in acme-code@${D1:0:12}" "commit:acme-code@${D1:0:12}"; do phone "$v" "$SRC" note; done
+  git -C "$C" tag -d 4155550134 >/dev/null
+  echo ok
+}
+
+for t in h4_digit_commit_ids h4_phones_still_refused; do
+  ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
+done
+
 br1_bounds() {
   fresh
   NOW_FILES=0 refused "301 characters" w "$(python3 -c 'print("x" * 301)')" --source "$SRC"
