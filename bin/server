@@ -260,6 +260,7 @@ case "${1:-}" in
     # reader that stops early (grep -q) fails bin/schedule's next write, which then garbles its next systemctl call
     st="$("$H/bin/schedule" status 2>/dev/null)"
     if ! case $'\n'"$st" in *$'\n'absent*) true ;; *) false ;; esac; then echo "scheduled jobs: installed (bin/schedule install refreshes them)"
+    elif in_agent_session; then echo "scheduled jobs: not installed: run bin/schedule install yourself, in a terminal (never an agent session)"   # story CT2
     else run "$H/bin/schedule" install || { echo "server: bin/schedule install failed" >&2; exit 1; }; fi
     echo "== one manual step, over SSH on this machine"
     echo "  (log in again first: a new SSH session finds node and claude in ~/.local/bin)"
