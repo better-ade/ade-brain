@@ -3,7 +3,7 @@
 `bin/keys share` seals keys from this hub's secret store (`bin/lib.sh` `secret_*`, `.ade/context/platform.md`) with
 `age` to one person; `bin/keys receive` opens the block into the recipient's own store. No server of ours; with
 `--link` (story I6) the sealed block travels as a one-time secret on a Onetime Secret instance (see "One-time link").
-Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`; KP1: `kp1_*`), `tests/e2e_keys.sh` (AC9; I5 AC7),
+Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`; KP1: `kp1_*`; KP2: `kp2_*`), `tests/e2e_keys.sh` (AC9; I5 AC7),
 `tests/test_keys_link.sh` (I6 AC1-5), `tests/e2e_keys_link.sh` (I6 AC6).
 
 ## Commands
@@ -13,13 +13,17 @@ Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`; KP1: `kp1_*`), `tests/e2e_
     `age1<name>1…` is refused) or a GitHub user name (`^[A-Za-z0-9][A-Za-z0-9-]*$`,
     at most 39, not a file or folder in the current folder). Anything else (a path, `./k`, `projects/x/key.pub`) exits 2, nothing
     sealed. A recipients file is never taken.
+  - The recipient as shown (`sealing to the age key …`, the `[y/N]` question, the `sealed … for …` lines): up to 80
+    characters whole (an X25519 key, a GitHub user name); longer (a post-quantum key) as its first 40 characters, `…`,
+    then its last 24 (story KP2), never the whole key. age always gets the whole key.
   - GitHub keys (`github_keys`): `https://github.com/<user>.keys` (`curl --proto '=https,file' --proto-redir '=https'
     --tlsv1.2 --max-filesize 1048576 -m 20 … -- <url>`). Only `ssh-ed25519`
     and `ssh-rsa` lines are used; an `ssh-rsa` key under 2048 bits (size from `ssh-keygen -lf -`) or one ssh-keygen cannot
     read is skipped with a note on stderr. None left: exit 1, nothing on stdout. Tests: with
     `AGENT_PLATFORM_TEST=1`, only `AGENT_GITHUB_KEYS_URL` (a plain path or a URL, `{user}` replaced by the user name);
     unset, `github_keys` fails and nothing is fetched.
-  - Names: a `key_tools` tool (mapped by `key_secret`) or a stored secret name; `--all` adds every `secret_names`. A name
+  - Names: a typed name is a `key_tools` tool (mapped by `key_secret`) or a stored secret name; `--all` adds every
+    `secret_names` exactly as stored, never mapped (a secret of your own may have a tool's bare name). Each is sealed once. A name
     that is neither (or not stored) exits 1 and is not repeated. None given: exit 2.
   - Shows each recipient key's fingerprint (`ssh-keygen -lf -`) on stderr and asks `[y/N]`, the answer read from stdin;
     anything but y/yes exits 1, nothing printed.

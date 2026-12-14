@@ -10,8 +10,8 @@
 ## Providers (story SP)
 
 Claude Code stays the CLI; only the endpoint changes (`ANTHROPIC_BASE_URL` from the `bin/lib.sh` table). DeepSeek ships;
-GLM ships disabled (no go in S0 item 21); Meta is not offered. Findings: `.ade/context/engines.md`. Contract:
-`.ade/context/providers.md`.
+Kimi, Qwen, GLM, MiniMax, OpenRouter and Ollama ship disabled (no go line until a live run); Meta is not offered. Findings:
+`.ade/context/engines.md`. Contract: `.ade/context/providers.md`.
 
 ### Credential option
 
@@ -36,7 +36,12 @@ Owner rule, 2026-11-09: **DeepSeek may be enabled only in the owner's own, non-c
 - In a client hub, `bin/work --provider deepseek` (or `HUB_PROVIDER=deepseek`) exits 2 naming this ADR, even when
   `HUB_PROVIDERS_ALLOWED` lists deepseek, and `bin/doctor` flags such an allowlist. Anthropic sessions are unaffected.
 - The row field `owner_only` in `bin/lib.sh` carries the rule, so S3a's `bin/agent` applies the same check.
-- GLM: no decision (disabled). A future provider gets its own owner decision before it ships.
+- **GLM and MiniMax added, owner-only, off until tested (owner, 2026-12-08); GLM's 2026-11-29 drop reversed** (story
+  SP4). Muse stays dropped. Neither row has a go line until a live run with the owner's key.
+- **OpenRouter and Ollama added, owner-only, off until tested (owner, 2026-12-09, "provider agnostic but primarily
+  claude", pick A)** (story SP5). The orchestrator stays on Anthropic. Neither row has a go line until a live run. Whether a
+  client hub may use Ollama is open.
+- A future provider gets its own owner decision before it ships.
 
 ### Vendor API terms
 
@@ -58,7 +63,18 @@ DeepSeek: reviewed 2026-11-09 from DeepSeek's own documents (a reading, not lega
 - Consequence: client code and confidential notes must not go to `api.deepseek.com`; hence the owner rule above. The terms
   can change with 7 days' notice (Platform ToS §11.1); re-check before relying on this.
 
-GLM (z.ai): not reviewed for SP (disabled). Meta: not reviewed (not offered).
+GLM (Z.ai): read 2026-12-14 (a reading, not legal advice): business user data is "generally processed in Singapore", kept
+"only to the extent necessary to provide the API Services" (no number of days), and not used to train models "except to the
+extent necessary to prevent abuse". The API Additional Terms were not read. MiniMax: its data terms could not be read on
+2026-12-08 or 2026-12-14, so storage, retention and training are unknown. Links: `.ade/context/engines.md`, "GLM and
+MiniMax". OpenRouter: a prompt goes to OpenRouter and then to the chosen model's vendor, under that vendor's terms; its
+own terms were not read. Ollama: the session goes to the server on this machine, and an id Ollama tags as a cloud
+model (`:cloud`, `...-cloud`) is refused, since it runs on Ollama's servers. The agent files of
+the checkout and of the repos a session adds are checked for one too, and the request never goes through a proxy. Not seen
+by the hub: `/model` typed in a session; in the checkout or an added repo, a skill's or command's model, `fallbackModel`,
+`modelOverrides` and a plugin's agents; a cloud model copied to another name (`ollama cp`); and, on OpenRouter, an agent
+file that names another vendor's model.
+Meta: not reviewed (not offered).
 
 ### Role routing and the orchestrator
 

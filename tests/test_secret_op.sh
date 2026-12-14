@@ -231,6 +231,13 @@ keys_set_line() {   # AC9
   [ ! -s "$STORE" ] || fail "stored in the Keychain"; [ ! -e "$HOME/.config/ade/secrets" ] || fail "stored in the file store"
   clean "bin/keys set" "$S/err"
 }
+keys_own_note() {   # SP4 review: a secret under a tool's bare name is named; here it is removed in the app, not by --forget
+  conf; reset_op; item Private ade.hub.minimax "$VAL"
+  bin/keys > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "bin/keys lists"
+  assert_contains "$S/out" "stored as minimax: bin/secret minimax reads it, remove it in the 1Password app" "the list's note"
+  bin/keys forget minimax > "$S/out2" 2> "$S/err2"; assert_contains "$S/err2" "remove it in the 1Password app" "forget's note"
+  clean "the note" "$S/out" "$S/err" "$S/out2" "$S/err2"; rm -f "$O/items/Private/ade.hub.minimax"; reset_op
+}
 doctor_op() {   # AC10
   conf; reset_op
   out="$(PATH="$S/bin:$NOOP" DOCTOR_OFFLINE=1 bin/doctor 2>&1)"; assert_eq "$?" 0 "doctor exits 0"
@@ -247,7 +254,7 @@ doctor_op() {   # AC10
   clean "doctor op missing" - <<< "$out"; reset_op
 }
 
-ALL="store_accepted get_by_reference has_list_names_only set_and_forget_refuse no_value_anywhere failures deadline agent_session keys_set_line doctor_op"
+ALL="store_accepted get_by_reference has_list_names_only set_and_forget_refuse no_value_anywhere failures deadline agent_session keys_set_line keys_own_note doctor_op"
 for t in ${@:-$ALL}; do "$t"; done
 [ ! -e "$O/unexpected" ] || fail "unexpected op calls: $(cat "$O/unexpected")"
 echo ok

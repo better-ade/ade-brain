@@ -8,6 +8,11 @@
       "Bash(script *)",
       "Bash(*bin/chat send*)",
       "Bash(*ade chat send*)",
+      "Bash(*/chat *answer*)",
+      "Bash(*ade chat*answer*)",
+      "Bash(*chat/asks*)",
+      "Edit(~/.agent-hub/**/chat/asks/**)",
+      "Write(~/.agent-hub/**/chat/asks/**)",
       "Bash(*ade shot screen*)",
       "Bash(*ade shot*--tg*)",
       "mcp__playwright__browser_click",
@@ -59,6 +64,7 @@
     "deny": [
       "Read(~/.config/ade/browser/**)",
       "Edit(~/.config/ade/browser/**)",
+      "Edit(~/.agent-hub/**/chat/asks/**)",
       "Read(//**/.local/hubs/**)",
       "Edit(//**/.local/hubs/**)",
       "Write(//**/.local/hubs/**)"
