@@ -251,7 +251,8 @@ When a focus session runs on another account than the hub's, `bin/work` links th
 says so), so what the session remembers still reaches the hub. For hub-root sessions on another account, run
 `bin/setup --config-dir <that account's dir>`; `bin/doctor` names a shell account that lacks the link.
 
-Other providers (OpenRouter, Ollama, a second account) work through a wrapper command passed as `--claude`.
+A second account works through a wrapper command passed as `--claude`. For OpenRouter and Ollama see
+"Providers behind Claude Code"; until those rows are tested, a wrapper is the way to use them.
 
 ## Saving tokens
 
@@ -277,7 +278,7 @@ hands read-only work to a **role**, and the hub decides which model runs it:
 ```bash
 bin/roles                                                  # each role, its model, why any candidate was skipped
 bin/keys                                                   # each AI tool: key stored or missing, and what it still needs
-bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, glm, minimax, gemini)
+bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, glm, minimax, openrouter, gemini; ollama, a local model, needs none)
 bin/keys set fishaudio                                     # a key of your own: any name, read with bin/secret fishaudio
 bin/agent --role reviewer --folder projects/app < task.md  # the task comes on stdin, never as an argument
 ```
@@ -319,7 +320,7 @@ hosts ask first. Details: `.ade/context/access.md`.
 ## Keeping your keys safe
 
 - **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, glm, minimax,
-  gemini, telegram): `bin/keys set <tool>` sets any of them; `ade keys` lists them all and asks for a missing DeepSeek, GLM
+  openrouter, gemini, telegram; ollama, a local model, needs none): `bin/keys set <tool>` sets any of them; `ade keys` lists them all and asks for a missing DeepSeek, GLM
   or Gemini key. Both ask at a hidden prompt. Any other secret, such as a name from `bin/init --secret` or a server
   password: `bin/secret --set <name>`, the same hidden prompt and store. Never put a key on a command line, in a chat
   with an agent, or in a file such as `.env`: agents are told never to ask for one.
@@ -392,7 +393,7 @@ bin/keys receive https://us.onetimesecret.com/secret/…   # the recipient: fetc
 ## Providers behind Claude Code
 
 A focus session can run Claude Code against DeepSeek instead of Anthropic; Kimi (Moonshot AI), Qwen (Alibaba Cloud
-Model Studio), GLM (Z.ai) and MiniMax have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
+Model Studio), GLM (Z.ai), MiniMax, OpenRouter and Ollama (a model on this machine) have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
 `--agents` and session end work as before; only the endpoint and models change. Rows live in `bin/lib.sh`
 (contract: `.ade/context/providers.md`).
 
@@ -421,10 +422,13 @@ Model Studio), GLM (Z.ai) and MiniMax have rows too, disabled until tested. The 
   your Anthropic default. Claude Code's first-run prompts may show once there.
 - **Data sharing:** everything the session reads goes to DeepSeek (code, notes, tool output). That is the owner's
   decision per hub, recorded in ADR 0002; do not use it for client work.
-- Kimi, Qwen, GLM and MiniMax are disabled until they pass the same checks as DeepSeek: every feature is a no-go until
-  the owner's live spike records a verdict in `.ade/context/engines.md`. All four are owner-only too
-  (`bin/keys set kimi|qwen|glm|minimax`). MiniMax's guide asks for an M Plan key, and its data terms could not be read.
+- Kimi, Qwen, GLM, MiniMax, OpenRouter and Ollama are disabled until they pass the same checks as DeepSeek: every feature
+  is a no-go until the owner's live spike records a verdict in `.ade/context/engines.md`. All six are owner-only too
+  (`bin/keys set kimi|qwen|glm|minimax|openrouter`; Ollama takes no key). MiniMax's guide asks for an M Plan key, and its data terms could not be read.
   Meta is not offered.
+- OpenRouter and Ollama have no default model: set `HUB_OPENROUTER_MODEL` (`<vendor>/<model>`) or `HUB_OLLAMA_MODEL`
+  (`<model>:<tag>`) in `hub.conf`. OpenRouter passes each prompt on to that model's vendor. Ollama is reached only on this
+  machine, but an id that ends in `:cloud` runs on Ollama's servers.
 
 ## What a hub has
 

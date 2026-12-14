@@ -122,7 +122,10 @@ fi
 # owner_only (1 = only in a hub with HUB_OWNED_BY_OWNER=1; owner rule 2026-11-09, ADR 0002; a row without it is owner-only too),
 # terms (why a client hub may not use it: the vendor's data terms, in one clause; story SP2).
 # kimi and qwen (story SP2), glm and minimax (story SP4): from each vendor's Claude Code guide (.ade/context/engines.md); no live run yet.
-providers() { echo "deepseek kimi qwen glm minimax"; }
+# openrouter and ollama (story SP5) carry no model id: any_model (a pattern) says what an id looks like, and the owner sets
+# HUB_<P>_MODEL in hub.conf. key_fixed: the word the helper prints in place of a stored key (ollama ignores it; not a secret).
+# A row with neither secret nor key_fixed is refused.
+providers() { echo "deepseek kimi qwen glm minimax openrouter ollama"; }
 provider_field() {
   case "$1:$2" in
     deepseek:base_url) echo "https://api.deepseek.com/anthropic" ;;
@@ -158,12 +161,36 @@ provider_field() {
     minimax:model|minimax:opus|minimax:sonnet|minimax:haiku|minimax:small) echo "MiniMax-M4" ;;
     minimax:owner_only) echo 1 ;;
     minimax:terms) echo "MiniMax's API data terms could not be read, so where it keeps prompts and whether it trains on them is unknown" ;;
+    openrouter:base_url) echo "https://openrouter.ai/api" ;;
+    openrouter:secret) echo "openrouter-api-key" ;;
+    openrouter:label) echo "OpenRouter API key" ;;
+    openrouter:model|openrouter:opus|openrouter:sonnet|openrouter:haiku) provider_conf_model openrouter main ;;
+    openrouter:small) provider_conf_model openrouter small ;;
+    openrouter:any_model) echo '^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9._-]+)?$' ;;
+    openrouter:owner_only) echo 1 ;;
+    openrouter:terms) echo "every prompt goes to OpenRouter and then to the chosen model's vendor, under that vendor's terms" ;;
+    ollama:base_url) echo "http://127.0.0.1:11434" ;;   # this machine only
+    ollama:key_fixed) echo "ollama" ;;
+    ollama:label) echo "Ollama (local)" ;;
+    ollama:model|ollama:opus|ollama:sonnet|ollama:haiku) provider_conf_model ollama main ;;
+    ollama:small) provider_conf_model ollama small ;;
+    ollama:any_model) echo '^[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9._-]+)?$' ;;
+    ollama:owner_only) echo 1 ;;
+    ollama:terms) echo "no client has approved running its code through a local model server" ;;
     gemini:secret) echo "gemini-api-key" ;;
     gemini:label) echo "Gemini API key" ;;
     gemini:owner_only) echo 1 ;;
     *) return 1 ;;
   esac
 }
+# provider_conf_model <provider> <main|small>: an any_model row's id from hub.conf (small falls back to main); 1 = none set
+provider_conf_model() {
+  local v; if [ "$2" = small ]; then v="$(provider_small_var "$1")"; [ -z "${!v:-}" ] || { printf '%s\n' "${!v}"; return 0; }; fi
+  v="$(provider_model_var "$1")"; [ -n "${!v:-}" ] && printf '%s\n' "${!v}"
+}
+# provider_fixed_key <provider>: the word a row with no secret gives as its key; 1 = it has a secret, or no usable word
+provider_fixed_key() { local w; [ -z "$(provider_field "$1" secret)" ] || return 1
+  w="$(provider_field "$1" key_fixed)"; [[ "$w" =~ ^[a-z]+$ ]] && echo "$w"; }
 # provider_feature_go <provider> <focus|agents|delegation|effort|remote>: 0 = go (S0 item 21). One go per line.
 provider_feature_go() {
   case "$1:$2" in
@@ -177,9 +204,11 @@ provider_feature_go() {
   esac
 }
 provider_no_go_reason() { echo "provider $1 has no go for $2 (S0 item 21, .ade/context/engines.md)"; }
-# provider_model_ok <provider> <model>: a slot alias or an id from the row
+# provider_model_ok <provider> <model>: a slot alias, or an id: one from the row, or any of the row's any_model form (at
+# most 100 characters, no ".."; matched in the C locale, where a-z takes ASCII letters only)
 provider_model_ok() {
   case "$2" in opus|sonnet|haiku) return 0 ;; esac
+  local re; re="$(provider_field "$1" any_model)" && { ( LC_ALL=C; [ "${#2}" -le 100 ] && [[ "$2" != *..* && "$2" =~ $re ]] ); return; }
   local s; for s in model opus sonnet haiku small; do [ "$(provider_field "$1" "$s")" = "$2" ] && return 0; done; return 1
 }
 # provider_model_id <provider> <model>: a slot alias resolved through the row, else the model itself
@@ -203,14 +232,23 @@ provider_hub_refusal() {
 provider_scrub_vars() { echo "ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_OAUTH_TOKEN"; }
 # Shared by bin/work --provider and bin/agent, so a provider run has one set of checks and one settings format.
 provider_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-# provider_models <provider>: the model names it accepts, space-separated
-provider_models() { printf 'opus sonnet haiku %s' "$(local s; for s in model opus sonnet haiku small; do provider_field "$1" "$s"; done | sort -u | tr '\n' ' ')"; }
+# provider_models <provider>: the model names it accepts, space-separated (an any_model row: the form, never the hub.conf id)
+provider_models() { local re; re="$(provider_field "$1" any_model)" && { printf 'opus sonnet haiku, or an id like %s' "$re"; return; }
+  printf 'opus sonnet haiku %s' "$(local s; for s in model opus sonnet haiku small; do provider_field "$1" "$s"; done | sort -u | tr '\n' ' ')"; }
 # the hub.conf names of a provider's main and small-fast slot overrides
 provider_model_var() { printf 'HUB_%s_MODEL' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 provider_small_var() { printf 'HUB_%s_SMALL_MODEL' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 # Each *_refusal prints why the run may not go ahead (empty = it may).
 provider_conf_models_refusal() {
-  local v; for v in "$(provider_model_var "$1")" "$(provider_small_var "$1")"; do
+  local v m
+  if provider_field "$1" any_model >/dev/null; then   # the id is hub.conf's own: required, a full id and not an alias, and never repeated
+    v="$(provider_model_var "$1")"; [ -n "${!v:-}" ] || { echo "$v is not set in hub.conf; set it to the $1 model id to use"; return 0; }
+    for v in "$v" "$(provider_small_var "$1")"; do m="${!v:-}"
+      case "$m" in opus|sonnet|haiku|fable) ;; *) [ -z "$m" ] || provider_model_ok "$1" "$m" || m=bad; [ "$m" = bad ] || continue ;; esac
+      echo "$v in hub.conf is not a $1 model id ($(provider_field "$1" any_model))"; return 0
+    done; return 0
+  fi
+  for v in "$(provider_model_var "$1")" "$(provider_small_var "$1")"; do
     [ -z "${!v:-}" ] || provider_model_ok "$1" "${!v}" || { echo "$v=${!v} in hub.conf is not a $1 model ($(provider_models "$1"))"; return 0; }
   done
 }
@@ -247,16 +285,32 @@ PY
 )" || why="the checkout's settings could not be checked"
   [ -z "$why" ] || echo "$why; a provider session would send that to $1 instead of its key (remove it, or run without --provider)"
 }
+provider_no_key_reason() { echo "the $1 row in bin/lib.sh has neither a key name nor a fixed word, so it is refused"; }
 # provider_key_ok <provider>: fail closed, since Claude Code without a key sends the Anthropic login to the provider.
 # The key is read once into a subshell variable, checked and dropped; it is never printed, written or passed on.
 provider_key_ok() {
-  local H s v; H="$(hub_root)"; s="$(provider_field "$1" secret)"; v="$(keychain_service)"
+  local H s v; ! provider_fixed_key "$1" >/dev/null || return 0   # a word, not a login: nothing to read
+  H="$(hub_root)"; s="$(provider_field "$1" secret)"; [ -n "$s" ] || return 1; v="$(keychain_service)"
   ( key="$(HUB="$H" AGENT_KEYCHAIN_SERVICE="$v" "$H/bin/secret" "$s" 2>/dev/null)" && [ -n "$key" ]; r=$?; unset key; exit "$r" )
+}
+# provider_key_helper <hub> <provider> <main model id> <small model id>: the apiKeyHelper command; prints nothing, with the
+# reason on stderr, for a model id that is not plain characters or a row with neither a key nor a fixed word
+provider_key_helper() {
+  local p="$2" s
+  for s in "$3" "$4" "$(provider_field "$p" opus)" "$(provider_field "$p" sonnet)" "$(provider_field "$p" haiku)"; do
+    ( LC_ALL=C; [ "${#s}" -le 100 ] && [[ "$s" =~ ^[][A-Za-z0-9._:/-]+$ ]] ) || { echo "a $p model id is empty or has characters no model id has; no settings written" >&2; return 1; }
+  done
+  if s="$(provider_fixed_key "$p")"; then echo "echo $s"; return; fi
+  s="$(provider_field "$p" secret)"; [ -n "$s" ] || { provider_no_key_reason "$p" >&2; return 1; }
+  echo "HUB=$(provider_sq "$1") AGENT_KEYCHAIN_SERVICE=$(provider_sq "$(keychain_service)") $(provider_sq "$1/bin/secret") $s"
 }
 # provider_settings_write <src json> <dst> <provider> <main model id> <small model id>: src plus the provider layer, whose
 # env wins; never a key value. The fable slot takes the opus value, so /model fable or an agent's model: fable never
 # sends an Anthropic id to a vendor (story SP2). The helper pins the hub and Keychain service the key check used; src's credentials and
-# switches are dropped.
+# switches are dropped. Returns 2 and writes nothing for an id that is not plain model characters (WORK_PENV is split on
+# newlines, so one could add a variable) and for a row with neither a key nor a fixed word.
+# <src json> may be a <(...) (bin/agent), which bash 3.2 closes once this function runs a subshell or another program: so
+# the checks sit in provider_key_helper, inside the python3 command that reads it.
 provider_settings_write() {
   local H p="$3"; H="$(hub_root)"
   WORK_PENV="ANTHROPIC_BASE_URL=$(provider_field "$p" base_url)
@@ -267,9 +321,10 @@ ANTHROPIC_DEFAULT_SONNET_MODEL=$(provider_field "$p" sonnet)
 ANTHROPIC_DEFAULT_HAIKU_MODEL=$(provider_field "$p" haiku)
 ANTHROPIC_SMALL_FAST_MODEL=$5
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1" WORK_SCRUB="$(provider_scrub_vars)" python3 - "$1" "$2" "HUB=$(provider_sq "$H") AGENT_KEYCHAIN_SERVICE=$(provider_sq "$(keychain_service)") $(provider_sq "$H/bin/secret") $(provider_field "$p" secret)" <<'PY'
+CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1" WORK_SCRUB="$(provider_scrub_vars)" python3 - "$1" "$2" "$(provider_key_helper "$H" "$p" "$4" "$5")" <<'PY'
 import json, os, sys
 src, dst, helper = sys.argv[1:4]
+if not helper: sys.exit(2)   # refused: the reason is on stderr
 s = json.load(open(src))
 env = dict(s.get("env") or {})
 env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)   # agents' own model: values resolve through the slots
@@ -389,9 +444,9 @@ os.replace(tmp, dst)
 ' "$1" "$2"
 }
 # AI tools whose key bin/keys manages. A tool here need not be connected yet: a stored key enables nothing.
-key_tools() { echo "anthropic deepseek kimi qwen glm minimax gemini telegram"; }
-key_secret() { case "$1" in anthropic) echo "anthropic-api-key" ;; deepseek|kimi|qwen|glm|minimax) provider_field "$1" secret ;; gemini) echo "gemini-api-key" ;; telegram) channel_secret telegram ;; *) return 1 ;; esac; }
-key_source() { case "$1" in anthropic) echo "console.anthropic.com" ;; deepseek) echo "platform.deepseek.com" ;; kimi) echo "platform.kimi.ai, Kimi API Platform" ;; qwen) echo "Alibaba Cloud Model Studio, Singapore" ;; glm) echo "z.ai, a Standard API key (pay as you go)" ;; minimax) echo "platform.minimax.io, an M Plan key" ;; gemini) echo "aistudio.google.com" ;; telegram) echo "@BotFather in Telegram" ;; *) return 1 ;; esac; }
+key_tools() { echo "anthropic deepseek kimi qwen glm minimax openrouter gemini telegram"; }
+key_secret() { case "$1" in anthropic) echo "anthropic-api-key" ;; deepseek|kimi|qwen|glm|minimax|openrouter) provider_field "$1" secret ;; gemini) echo "gemini-api-key" ;; telegram) channel_secret telegram ;; *) return 1 ;; esac; }
+key_source() { case "$1" in anthropic) echo "console.anthropic.com" ;; deepseek) echo "platform.deepseek.com" ;; kimi) echo "platform.kimi.ai, Kimi API Platform" ;; qwen) echo "Alibaba Cloud Model Studio, Singapore" ;; glm) echo "z.ai, a Standard API key (pay as you go)" ;; minimax) echo "platform.minimax.io, an M Plan key" ;; openrouter) echo "openrouter.ai/keys" ;; gemini) echo "aistudio.google.com" ;; telegram) echo "@BotFather in Telegram" ;; *) return 1 ;; esac; }
 # anthropic_settings_write <dst>: the settings of an Anthropic run with a stored API key (story H1): Claude Code reads the
 # key through apiKeyHelper (bin/secret anthropic-api-key, the hub and Keychain service pinned), never an environment variable
 anthropic_settings_write() {
@@ -495,7 +550,8 @@ candidate_refusal() {
   why="$(provider_conf_models_refusal "$p")"; [ -z "$why" ] || { echo "$why"; return 0; }
   why="$(provider_config_refusal "$p")"; [ -z "$why" ] || { echo "$why"; return 0; }
   if [ -n "$dir" ]; then why="$(provider_checkout_refusal "$p" "$dir")"; [ -z "$why" ] || { echo "$why"; return 0; }; fi
-  local s; s="$(provider_field "$p" secret)"
+  ! provider_fixed_key "$p" >/dev/null || return 0   # no key to look for
+  local s; s="$(provider_field "$p" secret)"; [ -n "$s" ] || { provider_no_key_reason "$p"; return 0; }
   if [ "$mode" = read ]; then provider_key_ok "$p" || echo "no $(provider_field "$p" label) in the Keychain; store it with: bin/secret --set $s"
   else "$(hub_root)/bin/secret" --has "$s" || echo "no $(provider_field "$p" label) in the Keychain; store it with: bin/secret --set $s"; fi
 }
@@ -534,6 +590,8 @@ for _v in $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); do unset "
 unset HUB_ADE_INSTALL   # story T1: the ade install switch comes from hub.conf / .local/hub.conf only
 unset HUB_UPDATE   # story U1: auto|ask|off comes from hub.conf / .local/hub.conf only
 unset HUB_USER   # story L1: <user> comes from hub.conf or the system user, never the environment
+# story SP5: these rows have no id of their own, so the environment must not name the model (and with it the vendor)
+unset HUB_OPENROUTER_MODEL HUB_OPENROUTER_SMALL_MODEL HUB_OLLAMA_MODEL HUB_OLLAMA_SMALL_MODEL
 [ -f "$(hub_root)/hub.conf" ] && . "$(hub_root)/hub.conf"
 # .local/hub.conf (story I1, .ade/context/per-machine.md): this machine's values (HUB_CLAUDE, HUB_CLAUDE_CONFIG_DIR,
 # HUB_REMOTE_KEY, HUB_BRAIN_PATHS, HUB_USER), never committed; read after hub.conf, so a key set there wins. The hub's

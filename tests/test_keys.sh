@@ -4,7 +4,7 @@
 make_hub; cd "$HUB"; stub_security
 K=sk-test-VALUE-123
 out=$(bin/keys) || fail "list"
-for t in anthropic deepseek kimi qwen glm minimax gemini; do echo "$out" | grep -qE "^$t " || fail "no $t line [$out]"; done
+for t in anthropic deepseek kimi qwen glm minimax openrouter gemini; do echo "$out" | grep -qE "^$t " || fail "no $t line [$out]"; done
 echo "$out" | grep -E '^deepseek ' | grep -q missing || fail "deepseek starts missing [$out]"
 echo "$out" | grep -E '^anthropic ' | grep -q missing || fail "anthropic starts missing [$out]"
 echo "$out" | grep -A2 -E '^anthropic ' | grep -qi "claude login" || fail "without a key anthropic uses the Claude login [$out]"
@@ -260,8 +260,40 @@ own_key_under_tool_name() {
   printf '%s' "$out" | grep -qF -e "$O" -e "$N" && fail "a value was printed"
   # the command it names removes it; then nothing is said. The same for any tool's bare name, the first (optional) one too
   fs bin/secret --forget minimax >/dev/null 2>&1 || fail "the named command removes it"; says "$(fs bin/keys)" minimax && fail "still named after it is gone"
-  for t in anthropic deepseek; do printf '%s\n' "$O" | fs bin/secret --set "$t" >/dev/null 2>&1; says "$(fs bin/keys)" "$t" || fail "a secret under $t is not named"; fs bin/secret --forget "$t" >/dev/null 2>&1; done
+  for t in anthropic deepseek openrouter; do printf '%s\n' "$O" | fs bin/secret --set "$t" >/dev/null 2>&1; says "$(fs bin/keys)" "$t" || fail "a secret under $t is not named"; fs bin/secret --forget "$t" >/dev/null 2>&1; done
   rm -rf "$FH"; return 0
+}
+# SP5 AC7, the bin/keys half: openrouter is a tool; ollama is a provider that takes no key
+sp5_keys() {
+  local out; bin/secret --forget openrouter-api-key >/dev/null 2>&1; out=$(bin/keys)
+  echo "$out" | grep -qE "^openrouter +missing +openrouter-api-key" || fail "openrouter starts missing [$out]"
+  echo "$out" | grep -A1 -E "^openrouter " | grep -q "bin/keys set openrouter (key from openrouter.ai/keys)" || fail "openrouter: how to set it and where to get the key [$out]"
+  echo "$out" | grep -qi ollama && fail "ollama is listed [$out]"
+  printf '%s-or\n' "$K" | bin/keys set openrouter >o 2>e || fail "set openrouter [$(cat e)]"
+  assert_eq "$(bin/secret openrouter-api-key)" "$K-or" "openrouter is stored under openrouter-api-key"
+  out=$(bin/keys); echo "$out" | grep -qE "^openrouter +stored +openrouter-api-key" || fail "openrouter is stored [$out]"
+  { cat o e; echo "$out"; } | grep -qF -- "$K" && fail "bin/keys printed the key"
+  printf '%s-ol\n' "$K" | bin/keys set ollama >o 2>e; assert_eq "$?" 2 "bin/keys set ollama is refused"
+  grep -q "ollama needs no key" e || fail "the refusal says why [$(cat e)]"; grep -qF -- "$K" o e && fail "the refusal printed the key"
+  bin/secret --has ollama && fail "bin/keys set ollama stored it"
+  case " $(. bin/lib.sh; key_tools) " in *" ollama "*) fail "ollama is a key tool" ;; esac
+  bin/keys forget openrouter >/dev/null 2>&1 || fail "forget openrouter"; bin/secret --has openrouter-api-key && fail "forget left the key"
+  return 0
+}
+# SP5, a hub from before: story K4 let a person store a key of their own named ollama. It is still listed as theirs and
+# removable (share --all: test_keys_share.sh); only a new one under that name is refused, so it is not taken for the provider's
+own_key_named_ollama() {
+  local O="$K-own-ollama" FH out; FH="$(mktemp -d)"; chmod 700 "$FH"
+  fs() { HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux "$@"; }   # the file store: the Keychain stub cannot list
+  printf '%s\n' "$O" | fs bin/secret --set ollama >/dev/null 2>&1 || fail "the own ollama key is stored"
+  out=$(fs bin/keys); echo "$out" | grep -A1 -E "^ollama +stored +ollama$" | grep -q "your own key: bin/secret ollama reads it" || fail "the own ollama key is not listed as the person's [$out]"
+  printf 'x\n' | fs bin/keys set ollama >/dev/null 2>e; assert_eq "$?" 2 "set is refused with an own ollama key stored"
+  grep -qF "bin/secret --set ollama" e || fail "set does not say how to replace an own key of that name [$(cat e)]"
+  assert_eq "$(fs bin/secret ollama)" "$O" "the own key is unchanged"
+  fs bin/keys forget ollama >/dev/null 2>e || fail "the own ollama key cannot be removed [$(cat e)]"
+  fs bin/secret --has ollama && fail "forget left the own ollama key"; fs bin/keys | grep -q '^ollama' && fail "still listed after it is gone"
+  printf '%s' "$out$(cat e)" | grep -qF -- "$O" && fail "a value was printed"
+  rm -rf "$FH"
 }
 # muse is no tool (story SP2); ade-cli still reads "<name> stored" as its provider key, so it is not a name for a key
 # of your own either (story K4, review F1 (a))
@@ -275,6 +307,7 @@ muse_gone() {
   return 0
 }
 readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys; glm_minimax_keys; own_key_under_tool_name
+sp5_keys; own_key_named_ollama
 other_key_set; other_key_listed; other_key_forget; other_key_name_refused; other_key_scan_unsure
 other_key_keychain_listed; other_key_name_ascii; muse_gone
 echo ok

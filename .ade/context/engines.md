@@ -2,7 +2,7 @@
 
 Spike for story SP (`docs/stories/SP-providers.md`). No product code. Tested on **Claude Code 2.1.319** (macOS, native
 install). DeepSeek was tested with the owner's key; Kimi and Qwen (story SP2, 2026-11-29) and GLM and MiniMax (story
-SP4, 2026-12-14) come from vendor docs only (no keys stored, no requests sent to them).
+SP4, 2026-12-14) and OpenRouter and Ollama (story SP5, 2026-12-14) come from vendor docs only (no keys stored, no requests sent to them).
 
 Method: every run used a fresh temp `CLAUDE_CONFIG_DIR`, `env -i` (no inherited shell variables), `DISABLE_AUTOUPDATER=1`,
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and a throwaway directory holding only dummy files (`notes.txt`,
@@ -20,8 +20,10 @@ spike output for the key value found nothing.
 | qwen | no-go until tested (Model Studio documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 | glm | no-go until tested (Z.ai documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 | minimax | no-go until tested (MiniMax documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| openrouter | no-go until tested (OpenRouter documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| ollama | no-go until tested (Ollama documents Claude Code support; no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 
-Kimi and Qwen (story SP2) and GLM and MiniMax (story SP4) ship as rows with no go line; a feature turns go only after the
+Kimi and Qwen (story SP2), GLM and MiniMax (story SP4) and OpenRouter and Ollama (story SP5) ship as rows with no go line; a feature turns go only after the
 live spike below records its verdict here. GLM was dropped by the owner on 2026-11-29 (story SP2) and came back with
 story SP4 (owner, 2026-12-08); the findings from before the drop are in git history.
 
@@ -377,6 +379,49 @@ dummy folder, the provider layer's `env` block with the model in every slot, `cl
 - GLM: does a Standard API key work for Claude Code at this URL, and is `glm-5.4` served without the 1M beta header?
 - MiniMax: does it need the `context-1m` beta header for the long context, and does a pay-as-you-go key work?
 - MiniMax: does any Claude Code request send thinking `disabled` (a 400 there)? The logged runs above sent `adaptive`.
+
+## OpenRouter and Ollama (story SP5), vendor pages read 2026-12-14
+
+No key stored, no request sent to either, Ollama not started. All facts from the vendors' pages, read 2026-12-14.
+
+### OpenRouter
+
+| Item | Finding | Source |
+|---|---|---|
+| Base URL (in the `openrouter` row) | `https://openrouter.ai/api`. Not `/api/v1`: Claude Code appends `/v1/messages`, so the path doubles and answers 404 | https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration (the guide; its older address redirects there) |
+| Auth | `ANTHROPIC_AUTH_TOKEN` (sent as `Authorization: Bearer`), with `ANTHROPIC_API_KEY` set to the empty string; `apiKeyHelper` is also documented. Whether the extra `x-api-key` header our helper causes is accepted is not stated | the guide |
+| Cached login | "you must run `/logout` once" if Claude Code was signed in to Anthropic. A provider session has its own `CLAUDE_CONFIG_DIR`, so it should hold none; not tested | the guide |
+| Models | "only guaranteed to work with the Anthropic first-party provider". Its examples include `anthropic/claude-opus-5.5[1m]`, `~anthropic/claude-opus-latest[1m]` and `@preset/...`; the row refuses all three forms | the guide |
+
+- **Row values:** no model id. `any_model` takes `<vendor>/<model>[:tag]`, and the owner sets `HUB_OPENROUTER_MODEL`.
+
+### Ollama
+
+| Item | Finding | Source |
+|---|---|---|
+| Base URL (in the `ollama` row) | the page says `http://localhost:11434`; the row says `http://127.0.0.1:11434`, the same server without a name lookup | https://docs.ollama.com/api/anthropic-compatibility |
+| Auth | `ANTHROPIC_AUTH_TOKEN=ollama`, "required but ignored" | the same page |
+| Version | the pages read name no minimum. Story SP5 recorded 0.14 and later on 2026-12-09; not confirmed | none found |
+| Cloud models | a local server that is signed in to Ollama also runs cloud models, by id (`gemma4:cloud`, `kimi-k2.7-code:cloud`) | the same page; https://docs.ollama.com/integrations/claude-code |
+| Not supported | `tool_choice`, prompt caching, token counting | the same page |
+
+- **Row values:** no model id. `any_model` takes `<model>[:tag]`, and the owner sets `HUB_OLLAMA_MODEL`.
+- **An id that ends in `:cloud` sends the session to Ollama's servers.** The loopback address does not prevent that, and the
+  row accepts such an id. Only a local model keeps the code on this machine.
+
+### OpenRouter and Ollama: spike runs and verdicts
+
+| Date | Provider | Run | Verdict |
+|---|---|---|---|
+| 2026-12-14 | openrouter | none (no key; docs only) | no-go for every feature |
+| 2026-12-14 | ollama | none (docs only) | no-go for every feature |
+
+**The live spike (the owner runs it):** the six steps under "Kimi and Qwen: spike runs and verdicts", with
+`HUB_PROVIDERS_ALLOWED="anthropic openrouter ollama"`, `bin/keys set openrouter`, and `HUB_OPENROUTER_MODEL` and
+`HUB_OLLAMA_MODEL` set in `hub.conf`; then `bin/agent --live-test openrouter:sonnet` and `bin/agent --live-test
+ollama:sonnet` (the slot alias: `--live-test` takes no id with a `:` tag). It also answers:
+- OpenRouter: is the key accepted in both headers, and does the session start with `ANTHROPIC_API_KEY` absent, not empty?
+- Ollama: which version is needed, and does a model that fits the machine manage Claude Code's tool calls?
 
 ## Owner decisions this spike surfaces (not decided here)
 

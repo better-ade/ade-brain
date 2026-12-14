@@ -463,6 +463,24 @@ share_all_upgrade() {
   echo y | as "$R2" bin/keys receive "$b" >/dev/null 2>&1; assert_eq "$(as "$R2" bin/secret --list)" "minimax-api-key" "a typed tool name is the tool's key alone"
 }
 share_all_upgrade
+# SP5: the same for a hub with keys of its own named openrouter (now a tool) and ollama (a provider that takes no key)
+share_all_upgrade_sp5() {
+  local U R2 O="sk-own-EIGHT-$R" L="sk-own-NINE-$R" e="$T/up5.err" b="$T/up5.block" to
+  U="$(person)"; R2="$(person)"; to="$(as "$R2" bin/keys receive --new 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)"; [ -n "$to" ] || fail "no age key for the SP5 receiver"
+  printf '%s\n' "$O" | as "$U" bin/secret --set openrouter >/dev/null 2>&1 || fail "the own openrouter key is stored"
+  printf '%s\n' "$L" | as "$U" bin/secret --set ollama >/dev/null 2>&1 || fail "the own ollama key is stored"
+  echo y | as "$U" bin/keys share "$to" --all --unsigned > "$b" 2> "$e"; assert_eq "$?" 0 "--all with own openrouter and ollama keys: $(cat "$e")"
+  echo y | as "$R2" bin/keys receive "$b" > "$T/up5.o" 2>&1; assert_eq "$?" 0 "the receiver opens both: $(cat "$T/up5.o")"
+  assert_eq "$(as "$R2" bin/secret --list | sort | tr '\n' ' ')" "ollama openrouter " "each arrives under its own name, not as a tool's key"
+  assert_eq "$(as "$R2" bin/secret openrouter)/$(as "$R2" bin/secret ollama)" "$O/$L" "each with its own value"
+  # typed: ollama is the own key; openrouter is the tool's, which is not stored here, so nothing is sealed in its place
+  R2="$(person)"; to="$(as "$R2" bin/keys receive --new 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)"
+  echo y | as "$U" bin/keys share "$to" ollama --unsigned > "$b" 2> "$e"; assert_eq "$?" 0 "a typed ollama: $(cat "$e")"
+  echo y | as "$R2" bin/keys receive "$b" >/dev/null 2>&1; assert_eq "$(as "$R2" bin/secret ollama)" "$L" "a typed ollama is the own key"
+  echo y | as "$U" bin/keys share "$to" openrouter --unsigned > "$b" 2> "$e"; [ "$?" != 0 ] || fail "a typed openrouter sealed another key"
+  [ ! -s "$b" ] || fail "a block was written for a tool with no key"
+}
+share_all_upgrade_sp5
 # the template's README documents it; a hub's README is its own (story H4): there the contract file is checked alone
 RM=README.md; ! in_a_hub || RM=""
 [ -z "$RM" ] || assert_contains README.md "bin/keys share" "README documents bin/keys share"; assert_contains docs/index.html "bin/keys share" "the docs page documents bin/keys share"

@@ -108,10 +108,10 @@ provider_rows_static() {
   for p in deepseek kimi qwen; do printf '%s\n' $ids | grep -qx "$p" || fail "no $p row"; done
   for p in $ids; do
     u="$(provider_field "$p" base_url)"
-    [[ "$u" == https://* ]] || fail "$p base URL is not https: $u"
+    [[ "$u" == https://* || "$u" == http://127.0.0.1:11434 ]] || fail "$p base URL is not https (or the loopback Ollama): $u"
     [[ "$u" != */ ]] || fail "$p base URL ends in /"
     [[ "$u" != */v1 ]] || fail "$p base URL ends in /v1"
-    [ -n "$(provider_field "$p" secret)" ] || fail "$p has no Keychain secret name"
+    [ -n "$(provider_field "$p" secret)" ] || [ -n "$(provider_field "$p" key_fixed)" ] || fail "$p has no Keychain secret name and no fixed word"
     [ -n "$(provider_field "$p" label)" ] || fail "$p has no doctor label"
   done
   assert_eq "$(provider_field deepseek base_url)" "$DS_URL" "deepseek base URL"
@@ -323,7 +323,7 @@ doctor_provider_rows_name_only() {
   allow; cp "$S/secret.real" bin/secret; local out
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret
   echo "$out" | grep -qE "^OK +DeepSeek API key +deepseek-api-key" || fail "deepseek OK row: $out"
-  echo "$out" | grep -qiE "kimi|qwen|moonshot|alibaba|glm|minimax" && fail "a row for a provider that is not allowed"
+  echo "$out" | grep -qiE "kimi|qwen|moonshot|alibaba|glm|minimax|openrouter|Ollama \(local" && fail "a row for a provider that is not allowed"
   printf '%s' "$out" | grep -qF -- "$KEY" && fail "doctor printed the key"
   : > "$SP_STORED"; cp "$S/secret.real" bin/secret
   out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret; echo deepseek-api-key > "$SP_STORED"
@@ -358,7 +358,7 @@ readme_provider_section() {
   in_a_hub && return 0   # the template's README section (story H4)
   local s; s="$(readme_section)"; [ -n "$s" ] || fail "README has no provider section"
   local w; for w in "--provider" "HUB_PROVIDERS_ALLOWED" "bin/secret --set deepseek-api-key" "Remote Control is off" \
-    "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "Kimi, Qwen, GLM and MiniMax are disabled" "Meta is not offered"; do
+    "plain \`claude\`" "Data sharing" "never in the environment, argv or a file" "Kimi, Qwen, GLM, MiniMax, OpenRouter and Ollama are disabled" "Meta is not offered"; do
     printf '%s\n' "$s" | grep -qF -- "$w" || fail "README provider section lacks [$w]"
   done
 }
@@ -627,7 +627,7 @@ with_lib_go() {
 # SP2 AC1
 kimi_qwen_rows() {
   . bin/lib.sh; local p f u hits
-  assert_eq "$(providers)" "deepseek kimi qwen glm minimax" "the provider rows"
+  assert_eq "$(providers)" "deepseek kimi qwen glm minimax openrouter ollama" "the provider rows"
   assert_eq "$(provider_field kimi base_url)" "$KIMI_URL" "kimi base URL (Moonshot's international Claude Code guide)"
   assert_eq "$(provider_field qwen base_url)" "$QWEN_URL" "qwen base URL (Model Studio, Singapore, pay-as-you-go)"
   assert_eq "$(provider_field kimi secret)" "kimi-api-key" "kimi secret name"
@@ -802,7 +802,7 @@ K4
     grep -vxF -f "$S/k4.allowed")"
   [ -z "$hits" ] || fail "Muse is still named in: $hits"
   in_a_hub && return 0
-  for p in DeepSeek Kimi Qwen GLM MiniMax; do readme_section | grep -qF "$p" || fail "README provider section lacks $p"; done
+  for p in DeepSeek Kimi Qwen GLM MiniMax OpenRouter Ollama; do readme_section | grep -qF "$p" || fail "README provider section lacks $p"; done
 }
 # SP4 AC7: every row is in the contract's Ids and in each list of key tools a person reads
 providers_documented() {
@@ -810,7 +810,7 @@ providers_documented() {
   f="$(awk '/^## Ids/{p=1; next} /^## /{p=0} p' "$REPO/.ade/context/providers.md")"
   for p in anthropic $(providers); do printf '%s' "$f" | grep -qF "\`$p\`" || fail "providers.md Ids lacks $p: $f"; done
   in_a_hub && return 0   # the template's READMEs (story H4)
-  for l in "$(grep -F "store a tool's key from a hidden prompt (" "$REPO/README.md")" "$(grep -F "An AI tool's key (" "$REPO/README.md")" \
+  for l in "$(grep -F "store a tool's key from a hidden prompt (" "$REPO/README.md")" "$(awk '/An AI tool.s key \(/{p=1} p{printf "%s ", $0} p && /\)/{exit}' "$REPO/README.md")" \
     "$(grep -F "the AI tools' keys (" "$REPO/templates/hub/README.md")"; do
     [ -n "$l" ] || fail "a README key list is gone"
     for p in $(providers); do printf '%s' "$l" | grep -qE "[(, ]$p[,)]" || fail "a README key list lacks $p: $l"; done
@@ -824,6 +824,220 @@ glm_minimax_recorded() {
   local w; for w in "$GLM_URL" "$MINIMAX_URL" ANTHROPIC_AUTH_TOKEN 'glm-5.4[1m]' 'MiniMax-M4[1m]' CLAUDE_CODE_AUTO_COMPACT_WINDOW "Claude Code 2.1.346" \
     "Key shape" "could not be read" "| 2026-12-14 | glm |" "| 2026-12-14 | minimax |" "bin/keys set glm" "bin/keys set minimax"; do
     printf '%s\n' "$e" | grep -qF -- "$w" || fail "engines.md's GLM and MiniMax section lacks [$w]"; done
+}
+# --- story SP5: OpenRouter and Ollama behind Claude Code; the rows carry no model id, hub.conf does ---
+OR_URL="https://openrouter.ai/api"; OL_URL="http://127.0.0.1:11434"; OR_ID="anthropic/claude-sonnet-4.5"; OL_ID="qwen3-coder:30b"
+or_conf() { conf 'HUB_PROVIDERS_ALLOWED="anthropic openrouter ollama"' 'HUB_OWNED_BY_OWNER=1' "$@"; }
+# with_go <provider> <cmd...>: run cmd against a hub whose lib.sh gives <provider> a go for every feature but remote
+with_go() {
+  local p="$1"; shift
+  awk -v p="$p" '{print} f && /case "\$1:\$2" in/ {print "    " p ":focus|" p ":agents|" p ":delegation|" p ":effort) return 0 ;;"; f=0} /^provider_feature_go\(\) \{/ {f=1}' "$S/lib.sh.orig" > bin/lib.sh
+  grep -q "^    $p:focus|" bin/lib.sh || fail "could not add $p's go lines"
+  "$@"; local r=$?; cp "$S/lib.sh.orig" bin/lib.sh; return $r
+}
+role() { echo task | bin/agent --role x --folder projects/demo 2>&1; }   # HUB_ROLE_X names the candidate
+refusal() { ( . bin/lib.sh; candidate_refusal "$1" ) 2>&1; }              # what bin/agent and bin/roles ask
+env_of() { python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["env"]; print(" ".join("%s=%s" % (k, e[k]) for k in sorted(e) if k.startswith("ANTHROPIC_")))' "$1"; }
+# SP5 AC1
+sp5_rows() {
+  . bin/lib.sh; local p f u m
+  for p in openrouter ollama; do
+    providers | tr ' ' '\n' | grep -qx "$p" || fail "providers lacks $p"
+    assert_eq "$(provider_field "$p" owner_only)" "1" "$p is owner-only"
+    for f in label terms any_model; do [ -n "$(provider_field "$p" "$f")" ] || fail "$p has no $f"; done
+    for f in focus agents delegation effort remote; do provider_feature_go "$p" "$f" && fail "$p has a go for $f without a live run"; done
+  done
+  assert_eq "$(provider_field openrouter base_url)" "$OR_URL" "openrouter base URL"
+  assert_eq "$(provider_field openrouter secret)" "openrouter-api-key" "openrouter secret name"
+  assert_eq "$(provider_field ollama base_url)" "$OL_URL" "ollama base URL"
+  provider_field ollama secret >/dev/null && fail "ollama has a secret name"
+  [ -n "$(provider_field ollama key_fixed)" ] || fail "ollama has no key_fixed"
+  provider_field openrouter key_fixed >/dev/null && fail "openrouter has a key_fixed"
+  for u in "$OR_URL" "$OL_URL"; do
+    assert_eq "$(grep -rhF -- "$u" "$REPO/bin" "$REPO/templates" | grep -c .)" "1" "$u is written once"
+    grep -qF -- "$u" "$REPO/bin/lib.sh" || fail "$u is not in bin/lib.sh"
+  done
+  or_conf 'HUB_OLLAMA_BASE_URL=https://conf.example.invalid' 'HUB_OPENROUTER_BASE_URL=https://conf.example.invalid' "HUB_OLLAMA_MODEL=$OL_ID" "HUB_OPENROUTER_MODEL=$OR_ID"
+  for p in openrouter ollama; do
+    m="$(dry_settings "$(HUB_OLLAMA_BASE_URL=https://env.example.invalid HUB_OPENROUTER_BASE_URL=https://env.example.invalid with_go "$p" dry --provider "$p" projects/demo)")"
+    assert_eq "$(jget "$m" env.ANTHROPIC_BASE_URL)" "$(provider_field "$p" base_url)" "$p: the base URL comes only from the table"
+    grep -q example.invalid "$m" && fail "$p: an override reached the settings"
+  done
+  return 0
+}
+# SP5 AC2
+any_model_pattern() {
+  or_conf; unset HUB_OPENROUTER_MODEL HUB_OPENROUTER_SMALL_MODEL HUB_OLLAMA_MODEL HUB_OLLAMA_SMALL_MODEL; . bin/lib.sh
+  local id out x100 p m s c nl=$'a/b\nANTHROPIC_BASE_URL=http://evil'; x100="$(printf 'x%.0s' $(seq 100))"
+  for id in anthropic/claude-sonnet-4.5 deepseek/deepseek-chat:free meta-llama/llama-3.3-70b-instruct:free openai/gpt-5 "a/${x100:2}"; do
+    provider_model_ok openrouter "$id" || fail "openrouter refused $id"; done
+  for id in qwen3-coder:30b llama3.2 gpt-oss:20b "$x100"; do provider_model_ok ollama "$id" || fail "ollama refused $id"; done
+  for id in "" a llama3.2 a/ /b a/b/c a/b: a/:t "a/b c" " a/b" 'a/b=c' 'a/b"c' "a/b'c" 'a/b$x' 'a/b;x' 'a/b`x`' 'a/b\x' 'a/b#c' ../b a/.. a/b..c 'a/b[1m]' \
+    "$nl" $'a/b\n' $'a/b\r' 'é/b' 'a/é' "a/${x100:1}"; do
+    provider_model_ok openrouter "$id" && fail "openrouter accepted [$id]"; done
+  for id in "" a/b "a b" 'a=b' 'a"b' "a'b" 'a$b' 'a;b' 'a`b`' 'a\b' 'a#b' a: :b a:b:c .. a..b $'a\nB=1' $'a\n' $'a\r' 'é' "x$x100"; do
+    provider_model_ok ollama "$id" && fail "ollama accepted [$id]"; done
+  # the whole path: a hub.conf id with a newline stops bin/work, and is not repeated
+  or_conf "HUB_OPENROUTER_MODEL=\$'a/b\\nANTHROPIC_BASE_URL=http://evil.example.invalid'"
+  out=$(with_go openrouter dry --provider openrouter projects/demo 2>&1); assert_eq "$?" "2" "a newline id from hub.conf: $out"
+  printf '%s' "$out" | grep -q HUB_OPENROUTER_MODEL || fail "the refusal does not name the setting: $out"
+  printf '%s' "$out" | grep -q evil && fail "the id reached the output: $out"
+  out=$(with_go openrouter dry --provider openrouter --model 'a b' projects/demo 2>&1); assert_eq "$?" "2" "a bad --model"
+  printf '%s' "$out" | grep -q evil && fail "a bad --model printed the hub.conf id: $out"
+  # the choke point on its own: the main, small and slot ids, for every row; a good id is written
+  ids() { ( HUB_OPENROUTER_MODEL="$4"; printf '{}' > "$S/src.json"; rm -f "$S/dst.json"; provider_settings_write "$S/src.json" "$S/dst.json" "$1" "$2" "$3" ) 2>"$S/ids.err"; }
+  ids openrouter a/b a/b a/b || fail "a good id is refused: $(cat "$S/ids.err")"; [ -s "$S/dst.json" ] || fail "no settings for a good id"
+  for id in "openrouter|$nl|a/b|a/b" "openrouter|a/b|$nl|a/b" "openrouter|a/b|a/b|$nl" "openrouter||a/b|a/b" "deepseek|$nl|deepseek-flash|a/b"; do
+    IFS='|' read -r -d '' p m s c <<< "$id"; ids "$p" "$m" "$s" "${c%$'\n'}"; assert_eq "$?" "2" "provider_settings_write refuses [$id]"
+    [ ! -e "$S/dst.json" ] || fail "a settings file was written for [$id]"; grep -q evil "$S/ids.err" && fail "the refusal repeats the id"
+  done
+  return 0
+}
+# SP5 AC3
+openrouter_dry_run() {
+  or_conf "HUB_OPENROUTER_MODEL=$OR_ID"; : > "$SP_CALLS"; local out m k
+  out=$(with_go openrouter dry --provider openrouter projects/demo 2>&1) || fail "dry run failed: $out"
+  echo "$out" | grep -qF "AGENT_FOLDER='projects/demo' CLAUDE_CONFIG_DIR='$HUB/.local/providers/openrouter' claude --settings '" || fail "config dir prefix: $out"
+  m="$(dry_settings "$out")"
+  assert_eq "$(env_of "$m")" "ANTHROPIC_BASE_URL=$OR_URL ANTHROPIC_DEFAULT_FABLE_MODEL=$OR_ID ANTHROPIC_DEFAULT_HAIKU_MODEL=$OR_ID ANTHROPIC_DEFAULT_OPUS_MODEL=$OR_ID ANTHROPIC_DEFAULT_SONNET_MODEL=$OR_ID ANTHROPIC_MODEL=$OR_ID ANTHROPIC_SMALL_FAST_MODEL=$OR_ID" \
+    "exactly the provider's ANTHROPIC_ variables (no key, no token, no header)"
+  assert_eq "$(jget "$m" env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)" "1" "nonessential traffic off"
+  assert_eq "$(jget "$m" env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)" "1" "subprocess env scrub"
+  assert_eq "$(jget "$m" apiKeyHelper)" "HUB='$HUB' AGENT_KEYCHAIN_SERVICE='$(. bin/lib.sh; keychain_service)' '$HUB/bin/secret' openrouter-api-key" "the key comes only through apiKeyHelper"
+  assert_eq "$(calls secret)" "0" "a dry run never reads the key"; printf '%s' "$out" | grep -qF -- "$KEY" && fail "the key is in the dry-run output"
+  or_conf "HUB_OPENROUTER_MODEL=$OR_ID" 'HUB_OPENROUTER_SMALL_MODEL=google/gemini-2.5-flash'
+  m="$(dry_settings "$(with_go openrouter dry --provider openrouter projects/demo)")"
+  assert_eq "$(jget "$m" env.ANTHROPIC_SMALL_FAST_MODEL)" "google/gemini-2.5-flash" "the small slot"
+  for k in ANTHROPIC_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL; do assert_eq "$(jget "$m" env.$k)" "$OR_ID" "$k follows the main id"; done
+  # launch checks every file it captured, and the engine's argv, for the key
+  echo openrouter-api-key > "$SP_STORED"; with_go openrouter launch --provider openrouter projects/demo; echo deepseek-api-key > "$SP_STORED"
+  assert_eq "$rc" "0" "launch ($(cat "$S/work.out"))"; fake_ran || fail "no engine ran"
+  assert_eq "$(calls secret)" "1" "the key is read once"; assert_eq "$(cat "$SP_CAP/env-has-key")" "no" "the key is not in the engine's environment"
+  export SP_SECRET_MODE=fail; with_go openrouter launch --provider openrouter projects/demo; unset SP_SECRET_MODE
+  assert_eq "$rc" "1" "no key, no session"; fake_ran && fail "the engine ran with no key"
+  return 0
+}
+# SP5 AC4
+ollama_fixed_key() {
+  or_conf "HUB_OLLAMA_MODEL=$OL_ID" "HUB_ROLE_X=ollama:sonnet"; : > "$SP_STORED"; : > "$SP_CALLS"; local m
+  m="$(dry_settings "$(with_go ollama dry --provider ollama projects/demo)")"
+  assert_eq "$(jget "$m" apiKeyHelper)" "echo ollama" "a fixed word, no store"
+  assert_eq "$(env_of "$m")" "ANTHROPIC_BASE_URL=$OL_URL ANTHROPIC_DEFAULT_FABLE_MODEL=$OL_ID ANTHROPIC_DEFAULT_HAIKU_MODEL=$OL_ID ANTHROPIC_DEFAULT_OPUS_MODEL=$OL_ID ANTHROPIC_DEFAULT_SONNET_MODEL=$OL_ID ANTHROPIC_MODEL=$OL_ID ANTHROPIC_SMALL_FAST_MODEL=$OL_ID" \
+    "exactly the provider's ANTHROPIC_ variables, no Anthropic credential"
+  assert_eq "$(jget "$m" env.CLAUDE_CODE_OAUTH_TOKEN)" "<absent>" "no login token"
+  with_go ollama launch --provider ollama projects/demo; assert_eq "$rc" "0" "launch with no key stored ($(cat "$S/work.out"))"; fake_ran || fail "no engine ran"
+  assert_eq "$(jget "$SP_CAP/settings.json" apiKeyHelper)" "echo ollama" "the launched session's helper"
+  ( . bin/lib.sh; provider_key_ok ollama ) || fail "provider_key_ok refuses the fixed word"
+  assert_eq "$(with_go ollama refusal ollama:sonnet)" "" "a role needs no key either"
+  with_go ollama bin/roles | grep -qE '^x +ollama:sonnet' || fail "bin/roles does not pick ollama: $(with_go ollama bin/roles)"
+  assert_eq "$(calls secret)" "0" "no bin/secret call"; assert_eq "$(calls security)" "0" "no Keychain call"
+  echo deepseek-api-key > "$SP_STORED"
+}
+# SP5: a row with neither a key nor a fixed word is refused everywhere (Claude Code would send its own login instead)
+cut_row() {   # <provider> <sed expression>: run under with_go, so only the missing key can refuse it
+  local out mode
+  sed -i.bak "$2" bin/lib.sh && rm -f bin/lib.sh.bak; grep -q "^ *$1:$3" bin/lib.sh && fail "the $1 row was not edited"
+  ( . bin/lib.sh; provider_key_ok "$1" ) && fail "$1: provider_key_ok passes with neither"
+  launch --provider "$1" projects/demo; [ "$rc" != 0 ] || fail "$1: bin/work launched with neither"; fake_ran && fail "$1: the engine ran with neither"
+  out=$(dry --provider "$1" projects/demo 2>&1); assert_eq "$?" "2" "$1: no settings with neither: $out"
+  for mode in has read; do [ -n "$( . bin/lib.sh; candidate_refusal "$1:sonnet" "" "$mode" )" ] || fail "$1: candidate_refusal ($mode) passes with neither"; done
+  out=$(role); assert_eq "$?" "2" "$1: bin/agent with neither: $out"
+  printf '%s' "$out" | grep -q "neither a key name nor a fixed word" || fail "$1: the role's refusal says why: $out"
+  ( . bin/lib.sh; printf '{}' > "$S/src.json"; rm -f "$S/dst.json"; provider_settings_write "$S/src.json" "$S/dst.json" "$1" a/b a/b ) 2>/dev/null
+  assert_eq "$?" "2" "$1: provider_settings_write with neither"; [ ! -e "$S/dst.json" ] || fail "$1: settings were written with neither"
+  cp "$S/secret.real" bin/secret; out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret
+  echo "$out" | grep -F "$(. bin/lib.sh; provider_field "$1" label)" | grep -q "^MISSING .*neither" || fail "$1: doctor does not flag the row: $out"
+}
+no_key_no_word_refused() {
+  or_conf "HUB_OLLAMA_MODEL=$OL_ID" 'HUB_ROLE_X=ollama:sonnet'
+  with_go ollama cut_row ollama '/^ *ollama:key_fixed)/d' 'key_fixed)'
+  with_go ollama cut_row ollama '/^ *ollama:key_fixed)/s/echo .*;;/echo "x; touch pwned" ;;/' 'key_fixed) echo "ollama"'
+  or_conf "HUB_OPENROUTER_MODEL=$OR_ID" 'HUB_ROLE_X=openrouter:sonnet'
+  with_go openrouter cut_row openrouter '/^ *openrouter:secret)/d' 'secret)'
+  [ ! -e pwned ] || fail "the word ran as a command"
+}
+# SP5 AC5
+unset_refused() {   # <provider> <setting> <model id> <what> [hub.conf line]: every way in refuses, with one line that names the setting
+  local p="$1" v="$2" id="$3" what="$1 $4" c out; shift 4
+  for c in sonnet "$id"; do
+    or_conf "$@" "HUB_ROLE_X=$p:$c"
+    out=$(with_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$what: bin/work [$out]"
+    assert_eq "$(printf '%s\n' "$out" | grep -c .)" "1" "$what: bin/work, one line [$out]"; printf '%s' "$out" | grep -q "$v" || fail "$what: bin/work names $v: $out"
+    out=$(with_go "$p" refusal "$p:$c"); assert_eq "$(printf '%s\n' "$out" | grep -c .)" "1" "$what: candidate_refusal, one line [$out]"
+    printf '%s' "$out" | grep -q "$v" || fail "$what: candidate_refusal names $v: $out"
+    out=$(with_go "$p" role); assert_eq "$?" "2" "$what: bin/agent [$out]"; printf '%s' "$out" | grep -q "$v" || fail "$what: bin/agent names $v: $out"
+  done
+}
+model_unset_refused() {
+  local p v sv id out c; echo openrouter-api-key > "$SP_STORED"
+  for p in openrouter ollama; do
+    case "$p" in openrouter) v=HUB_OPENROUTER_MODEL; id=$OR_ID ;; *) v=HUB_OLLAMA_MODEL; id=$OL_ID ;; esac; sv="${v%_MODEL}_SMALL_MODEL"
+    unset_refused "$p" "$v" "$id" unset
+    out=$(with_go "$p" dry --provider "$p" --model "$id" projects/demo 2>&1); assert_eq "$?" "2" "$p: --model does not stand in for $v"
+    for c in opus sonnet haiku fable; do unset_refused "$p" "$v" "$id" "$v=$c" "$v=$c"; done
+    or_conf "$v=$id" "$sv=opus"; out=$(with_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$p: an alias as the small model"
+    printf '%s' "$out" | grep -q "$sv" || fail "$p: the refusal names $sv: $out"
+    # the row has no id of its own, so only hub.conf may name one: never the caller's environment
+    or_conf; out=$(export "$v=$id"; with_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$p: $v from the environment is ignored"
+    or_conf "$v=$id"; out=$(export "$sv=other/m"; with_go "$p" dry --provider "$p" projects/demo 2>&1) || fail "$p: refused with $v set: $out"
+    printf '%s' "$out" | grep -qF other/m && fail "$p: $sv from the environment is used"
+    assert_eq "$(with_go "$p" refusal "$p:sonnet")" "" "$p: candidate_refusal with $v set"
+  done
+  echo deepseek-api-key > "$SP_STORED"
+}
+# SP5 AC6
+sp5_gates() {
+  . bin/lib.sh; local p f out row set=("HUB_OPENROUTER_MODEL=$OR_ID" "HUB_OLLAMA_MODEL=$OL_ID")
+  bin/new projects/gm5 >/dev/null; agent projects/gm5 a 'name: a' 'description: d'; echo openrouter-api-key > "$SP_STORED"
+  said() { echo "$out" | grep -qF -- "$2" || fail "$p $1 refusal lacks [$2]: $out"; }
+  for p in openrouter ollama; do
+    row="$(grep -E "^\| $p \|" "$REPO/.ade/context/engines.md")"; [ -n "$row" ] || fail "engines.md has no $p verdict row"
+    printf '%s\n' "$row" | grep -qi "go\*\*\|\*\*go" && fail "engines.md records a go for $p: $row"
+    or_conf "${set[@]}" "HUB_ROLE_X=$p:sonnet"
+    out=$(dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$p focus is a no-go"; said focus "$(provider_no_go_reason "$p" focus)"
+    out=$(with_lib_go "$p" dry --provider "$p" --effort high projects/demo 2>&1); assert_eq "$?" "2" "$p effort is a no-go"; said effort "$(provider_no_go_reason "$p" effort)"
+    out=$(with_lib_go "$p" dry --provider "$p" projects/gm5 2>&1); assert_eq "$?" "2" "$p agents is a no-go"; said agents "$(provider_no_go_reason "$p" agents)"
+    out=$(with_go "$p" dry --provider "$p" projects/demo 2>&1) || fail "$p with every go: $out"; echo "$out" | grep -q -- "--remote-control" && fail "$p session has Remote Control: $out"
+    : > "$SP_CALLS"; rm -rf "$SP_CAP"
+    out=$(role); assert_eq "$?" "2" "$p delegation is a no-go"; said delegation "$(provider_no_go_reason "$p" delegation)"
+    # a client hub: the owner rule with the row's own terms, through bin/work and bin/agent, with every go
+    conf 'HUB_PROVIDERS_ALLOWED="anthropic openrouter ollama"' "${set[@]}" "HUB_ROLE_X=$p:sonnet"
+    out=$(with_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "a client hub refuses $p"; said client HUB_OWNED_BY_OWNER; said client "$(provider_field "$p" terms)"
+    out=$(with_go "$p" role); assert_eq "$?" "2" "a client hub refuses a $p role"; said "client role" HUB_OWNED_BY_OWNER; said "client role" "$(provider_field "$p" terms)"
+    # not in the allowlist
+    conf 'HUB_PROVIDERS_ALLOWED="anthropic"' 'HUB_OWNED_BY_OWNER=1' "${set[@]}" "HUB_ROLE_X=$p:sonnet"
+    out=$(with_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "$p is not allowed"; said allowlist HUB_PROVIDERS_ALLOWED
+    out=$(with_go "$p" role); assert_eq "$?" "2" "a $p role is not allowed"; said "allowlist role" "$p is not in HUB_PROVIDERS_ALLOWED"
+    assert_eq "$(calls secret)" "0" "a refused $p run never reads a key"; fake_ran && fail "$p engine ran"
+  done
+  echo deepseek-api-key > "$SP_STORED"
+}
+# SP5 AC7, the doctor half (bin/keys: tests/test_keys.sh)
+sp5_keys_doctor() {
+  local out p; doc() { cp "$S/secret.real" bin/secret; out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret; }
+  or_conf "HUB_OPENROUTER_MODEL=$OR_ID" "HUB_OLLAMA_MODEL=$OL_ID"; : > "$SP_STORED"; doc
+  echo "$out" | grep -qE "^MISSING +OpenRouter API key +openrouter-api-key" || fail "openrouter MISSING row: $out"
+  echo "$out" | grep -E "^MISSING .*openrouter-api-key" | grep -q "nothing can use it yet" || fail "doctor asks for a key nothing can use: $out"
+  echo "$out" | grep -qE "^OK +Ollama \(local\) +no key needed" || fail "ollama OK row: $out"
+  echo "$out" | grep -E "^OK +Ollama" | grep -qF "nothing can use it yet: $(. bin/lib.sh; provider_no_go_reason ollama focus)" || fail "the ollama row reads as ready while it has no go: $out"
+  with_go ollama doc; echo "$out" | grep -qE "^OK +Ollama \(local\) +no key needed *$" || fail "ollama's row once it has a go: $out"
+  echo openrouter-api-key > "$SP_STORED"; doc; echo "$out" | grep -qE "^OK +OpenRouter API key +openrouter-api-key" || fail "openrouter OK row: $out"
+  printf '%s' "$out" | grep -qF -- "$KEY" && fail "doctor printed the key"
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic openrouter ollama"'; doc
+  for p in openrouter ollama; do echo "$out" | grep -q "^MISSING .*client hub .*lists $p," || fail "doctor does not flag $p in a client hub: $out"; done
+  echo deepseek-api-key > "$SP_STORED"
+}
+# SP5 AC9 (each name in providers.md's Ids and the README key lists: providers_documented)
+sp5_documented() {
+  local a e w; a="$(tr '\n' ' ' < "$REPO/.ade/context/decisions/0002-providers-and-engines.md" | tr -s ' ')"
+  printf '%s' "$a" | grep -qF "OpenRouter and Ollama added, owner-only, off until tested (owner, 2026-12-09" || fail "ADR 0002 lacks the owner's decision"
+  e="$(awk '/^## OpenRouter and Ollama/{p=1; print; next} /^## /{p=0} p' "$REPO/.ade/context/engines.md")"; [ -n "$e" ] || fail "engines.md has no OpenRouter and Ollama section"
+  for w in "read 2026-12-14" "$OR_URL" "$OL_URL" claude-code-integration docs.ollama.com/api/anthropic-compatibility Bearer x-api-key /api/v1 0.14 :cloud \
+    "| 2026-12-14 | openrouter |" "| 2026-12-14 | ollama |" "bin/keys set openrouter" HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL; do
+    printf '%s\n' "$e" | grep -qF -- "$w" || fail "engines.md's OpenRouter and Ollama section lacks [$w]"; done
+  for w in any_model key_fixed HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL openrouter-api-key; do grep -qF -- "$w" "$REPO/.ade/context/providers.md" || fail "providers.md lacks $w"; done
+  in_a_hub && return 0   # the template's README (story H4)
+  for w in OpenRouter Ollama HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL; do readme_section | grep -qF "$w" || fail "README provider section lacks $w"; done
 }
 # AC45 (m5)
 home_is_temp() { case "$HOME" in "$S"/*) ;; *) fail "HOME is not the suite's temp dir: $HOME" ;; esac; }
@@ -854,6 +1068,7 @@ doctor_flags_client_hub_deepseek provider_env_creds_scrubbed folder_env_creds_dr
 helper_pins_hub_and_service merged_settings_removed_after_launch agents_no_go_refused no_settings_left_behind
 hub_env_mismatch_refused owner_only_default_refuses config_dir_symlink_refused suite_hermetic_and_clean
 kimi_qwen_rows kimi_qwen_dry_run kimi_qwen_feature_go muse_gone doctor_flags_dropped_provider
-glm_minimax_rows glm_minimax_dry_run glm_minimax_no_go providers_documented glm_minimax_recorded"
+glm_minimax_rows glm_minimax_dry_run glm_minimax_no_go providers_documented glm_minimax_recorded
+sp5_rows any_model_pattern openrouter_dry_run ollama_fixed_key no_key_no_word_refused model_unset_refused sp5_gates sp5_keys_doctor sp5_documented"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok
