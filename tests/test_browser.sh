@@ -6,7 +6,7 @@
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state"
-export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_COMPUTER_MARK="$S/no-computer"   # no ADE Computer unless a test makes one
+export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_COMPUTER_IMAGE="$S/no-computer"   # no ADE Computer unless a test makes one
 unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES DISPLAY HUB_BROWSER_DESKTOP
 trap 'for p in $(cat "$S"/*.pid 2>/dev/null); do kill "$p" 2>/dev/null; done; rm -rf "$S" "$(dirname "$HUB")" "$CLAUDE_HOME" "$(dirname "$AGENT_SYNC_LOG")" "$(dirname "$AGENT_SYNC_LOCK")"' EXIT
 bin/new projects/acme >/dev/null; bin/new projects/beta >/dev/null; bin/new projects/ops-x >/dev/null; bin/new ops/x >/dev/null
@@ -203,8 +203,8 @@ PY
   grep -qi 'policy' .ade/context/browser.md && grep -qi 'same Unix user' .ade/context/browser.md || fail "the contract says folder isolation is policy, not a Unix boundary"
 }
 printf '#!/bin/bash\n[ ! -e "$S/no-x" ]\n' > "$S/bin/xdpyinfo"; chmod +x "$S/bin/xdpyinfo"   # the display answers, unless $S/no-x
-computer() { echo 0.1.0 > "$S/computer"; rm -f "$S/no-x"; export AGENT_COMPUTER_MARK="$S/computer" DISPLAY=:1; }   # an ADE Computer's desktop
-no_computer() { rm -f "$S/computer" "$S/no-x"; export AGENT_COMPUTER_MARK="$S/no-computer"; unset DISPLAY; }
+computer() { echo 0.1.0 > "$S/computer"; rm -f "$S/no-x"; export AGENT_COMPUTER_IMAGE="$S/computer" DISPLAY=:1; }   # an ADE Computer's desktop
+no_computer() { rm -f "$S/computer" "$S/no-x"; export AGENT_COMPUTER_IMAGE="$S/no-computer"; unset DISPLAY; }
 no_view_tools() {   # prints PATH without Xvfb, x11vnc and websockify: the fakes and any real ones (CI runners have Xvfb)
   rm -rf "$S/path"; python3 - "$S/path" <<'PY'
 import os, sys
@@ -236,7 +236,7 @@ headless_elsewhere() {   # AC2
   grep -q 'local m=/etc/ade-computer-image;' bin/lib.sh || fail "only the container's marker counts (the tests move it)"
   for c in "none :1" "mark -" "mark localhost:10.0" "mark host:1" "no-x :1"; do set -- $c
     rm -f "$S/computer" "$S/no-x"; [ "$1" = none ] || echo 0.1.0 > "$S/computer"; [ "$1" = no-x ] && touch "$S/no-x"
-    export AGENT_COMPUTER_MARK="$S/computer"; if [ "$2" = - ]; then unset DISPLAY; else export DISPLAY="$2"; fi
+    export AGENT_COMPUTER_IMAGE="$S/computer"; if [ "$2" = - ]; then unset DISPLAY; else export DISPLAY="$2"; fi
     mcp_args projects/acme | grep -qx -- --headless || fail "headless: $c"; done
   if command -v timeout >/dev/null 2>&1; then computer; printf '#!/bin/bash\nsleep 30\n' > "$S/bin/xdpyinfo"; t0=$SECONDS
     mcp_args projects/acme | grep -qx -- --headless || fail "headless: a display that never answers"
@@ -257,10 +257,10 @@ desktop_from_conf_only() {   # AC3
     echo "$l" > .local/hub.conf; o="$(bin/browser mcp projects/acme 2>/dev/null)"
     [ -n "$o" ] && grep -q -- --headless <<<"$o" || fail ".local/hub.conf does not set it ($l)"; done
   rm -f .local/hub.conf; conf 'HUB_BROWSER_DESKTOP=on'
-  # outside the tests the marker is /etc/ade-computer-image, whatever AGENT_COMPUTER_MARK says (skipped on an ADE Computer)
+  # outside the tests the marker is /etc/ade-computer-image, whatever AGENT_COMPUTER_IMAGE says (skipped on an ADE Computer)
   if [ -e /etc/ade-computer-image ]; then echo "skip: desktop_from_conf_only's last check (on an ADE Computer)" >&2
   else o="$(env -u AGENT_PLATFORM_TEST bin/browser mcp projects/acme)" && grep -q -- --headless <<<"$o" ||
-    fail "AGENT_COMPUTER_MARK counts only with the test flag"; fi
+    fail "AGENT_COMPUTER_IMAGE counts only with the test flag"; fi
   no_computer
 }
 login_on_desktop() {   # AC4

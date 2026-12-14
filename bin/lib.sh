@@ -984,11 +984,9 @@ browser_profile_on() { local v; v="$(browser_profile_var "$1")"; [ "${!v:-}" = 1
 browser_profile_path() { echo "$(browser_root)/$(browser_profile_key "$1")"; }
 # browser_mcp_pkg: the one pinned Playwright MCP: bin/browser run execs it, bin/server installs its own Playwright's Chromium
 browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
-# ade_computer: an ADE Computer's container (/etc/ade-computer-image; /etc/ade-computer is on plain machines too). The
-# marker's path moves only in the tests (AGENT_COMPUTER_MARK, with AGENT_PLATFORM_TEST=1). ade_desktop: and a local
-# display that answers (DISPLAY=:N, :N.S or unix:N, and xdpyinfo, as the image's health check; a forwarded host:N never
-# counts). bin/browser login uses it whenever it holds (story V6).
-ade_computer() { local m=/etc/ade-computer-image; [ "${AGENT_PLATFORM_TEST:-}" != 1 ] || m="${AGENT_COMPUTER_MARK:-$m}"; [ -f "$m" ]; }
+# ade_desktop: an ADE Computer (ade_computer above: its container's marker, /etc/ade-computer-image; /etc/ade-computer is
+# on plain machines too) with a local display that answers (DISPLAY=:N, :N.S or unix:N, and xdpyinfo, as the image's
+# health check; a forwarded host:N never counts). bin/browser login uses it whenever it holds (story V6).
 ade_desktop() { ade_computer && [[ "${DISPLAY:-}" =~ ^(unix)?:[0-9]+(\.[0-9]+)?$ ]] || return 1
   if command -v timeout >/dev/null 2>&1; then timeout 3 xdpyinfo; else xdpyinfo; fi >/dev/null 2>&1; }   # as the image's health check
 # browser_desktop: the agents' browsers show there too: HUB_BROWSER_DESKTOP=on (or 1) in the committed hub.conf; off, 0

@@ -48,7 +48,7 @@ and files live. `ade browser login|forget` (ade-cli) runs `<hub>/bin/browser log
 - `ade_desktop` (`bin/lib.sh`) holds in an ADE Computer's container (`/etc/ade-computer-image`; a plain machine's
   `/etc/ade-computer` never counts) with a local display that answers (`:N`, `:N.S` or `unix:N`, asked with
   `xdpyinfo`, 3 s at most; a forwarded `host:N` never counts). The marker's path moves only in the tests
-  (`AGENT_COMPUTER_MARK`, with `AGENT_PLATFORM_TEST=1`).
+  (`AGENT_COMPUTER_IMAGE`, with `AGENT_PLATFORM_TEST=1`).
 - `HUB_BROWSER_DESKTOP=on|off` (or `1|0`) comes from the committed `hub.conf` only: `bin/browser` reads it there, in a
   fresh Bash with an empty environment, before `lib.sh` sources `.local/hub.conf`, and `browser_desktop` checks that
   value. So neither the environment nor anything in `.local/hub.conf` sets it (it is a `hub_policy_vars` key too).
