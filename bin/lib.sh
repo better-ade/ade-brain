@@ -151,7 +151,7 @@ provider_field() {
     glm:model|glm:opus|glm:sonnet) echo "glm-5.4" ;;
     glm:haiku|glm:small) echo "glm-5.3-flash" ;;
     glm:owner_only) echo 1 ;;
-    glm:terms) echo "no client has approved sending its code to Z.ai, which processes it in Singapore" ;;
+    glm:terms) echo "no client has approved sending its code to Z.ai, where it is generally processed in Singapore" ;;
     minimax:base_url) echo "https://api.minimax.io/anthropic" ;;
     minimax:secret) echo "minimax-api-key" ;;
     minimax:label) echo "MiniMax API key" ;;

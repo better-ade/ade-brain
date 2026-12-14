@@ -707,6 +707,7 @@ glm_minimax_rows() {
     hits="$(grep -rlF -- "$u" "$REPO/bin" "$REPO/templates" | grep -vxF "$REPO/bin/lib.sh")"
     [ -z "$hits" ] || fail "$p's base URL is outside bin/lib.sh: $hits"
   done
+  provider_field glm terms | grep -qF "generally processed in Singapore" || fail "glm terms say what Z.ai's policy says: $(provider_field glm terms)"
 }
 # SP4 AC2 (the model ids: engines.md, "GLM and MiniMax"; Claude Code never sends a [1m] suffix, so no row carries one)
 glm_minimax_dry_run() {
@@ -765,7 +766,18 @@ glm_minimax_no_go() {
     out=$(with_lib_go "$p" dry --provider "$p" projects/demo 2>&1); assert_eq "$?" "2" "a client hub refuses $p"
     echo "$out" | grep -q "HUB_OWNED_BY_OWNER" || fail "$p client refusal names the owner rule: $out"
     echo "$out" | grep -qF "$(provider_field "$p" terms)" || fail "$p client refusal gives its own terms: $out"
+    # and a role's run (candidate_refusal), which has its own call of the same rule
+    conf 'HUB_PROVIDERS_ALLOWED="anthropic glm minimax"' "HUB_ROLE_X=$p:sonnet"; : > "$SP_CALLS"; rm -rf "$SP_CAP"
+    out=$(echo task | bin/agent --role x --folder projects/demo 2>&1); assert_eq "$?" "2" "a client hub refuses a $p role"
+    echo "$out" | grep -q "HUB_OWNED_BY_OWNER" || fail "$p role refusal names the owner rule: $out"
+    echo "$out" | grep -qF "$(provider_field "$p" terms)" || fail "$p role refusal gives the row's terms: $out"
+    assert_eq "$(calls secret)" "0" "a refused $p role never reads a key"; fake_ran && fail "$p engine ran for a role in a client hub"
   done
+  # doctor names a missing key, and says that nothing can use it while the row has no go; a provider in use gets no such note
+  conf 'HUB_PROVIDERS_ALLOWED="anthropic deepseek glm minimax"' 'HUB_OWNED_BY_OWNER=1'; : > "$SP_STORED"; cp "$S/secret.real" bin/secret
+  out=$(DOCTOR_OFFLINE=1 bin/doctor); cp "$S/secret" bin/secret; echo deepseek-api-key > "$SP_STORED"
+  for p in glm minimax; do echo "$out" | grep -E "^MISSING .*$p-api-key" | grep -q "nothing can use it yet" || fail "doctor asks for a $p key nothing can use: $out"; done
+  echo "$out" | grep -E "^MISSING .*deepseek-api-key" | grep -q "nothing can use it yet" && fail "deepseek is in use: $out"
   return 0
 }
 # SP2 AC6, SP4 AC6 (GLM came back with SP4; Muse stays dropped)

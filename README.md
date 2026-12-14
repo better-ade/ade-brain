@@ -319,10 +319,10 @@ hosts ask first. Details: `.ade/context/access.md`.
 ## Keeping your keys safe
 
 - **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, glm, minimax,
-  gemini, telegram): `ade keys` lists them and asks for the missing ones, or `bin/keys set <tool>` sets one; both ask at a
-  hidden prompt. Any other secret, such as a name from `bin/init --secret` or a server password: `bin/secret --set
-  <name>`, the same hidden prompt and store. Never put a key on a command line, in a chat with an agent, or in a file
-  such as `.env`: agents are told never to ask for one.
+  gemini, telegram): `bin/keys set <tool>` sets any of them; `ade keys` lists them all and asks for a missing DeepSeek, GLM
+  or Gemini key. Both ask at a hidden prompt. Any other secret, such as a name from `bin/init --secret` or a server
+  password: `bin/secret --set <name>`, the same hidden prompt and store. Never put a key on a command line, in a chat
+  with an agent, or in a file such as `.env`: agents are told never to ask for one.
 - **It lives in a real secret store.** The macOS Keychain by default; on Linux a file store only you can read
   (folders `0700`, files `0600`; `bin/doctor` calls it the weaker store). Choose `pass` with `HUB_SECRET_STORE` in
   `hub.conf`, the only place that can set it (pass commits the encrypted entry to its own git repo, if you keep one).

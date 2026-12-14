@@ -27,7 +27,7 @@ hub never sends code to them. The ADE Computer image does not change: every hub 
 | Base URL | `https://api.z.ai/api/anthropic` ([guide](https://docs.z.ai/scenario-example/develop-tools/claude)) | `https://api.minimax.io/anthropic` ([guide](https://platform.minimax.io/docs/token-plan/claude-code)) |
 | Key | A Standard API key, pay as you go, works at this URL ([notice](https://docs.z.ai/devpack/notice/api-key-management.md)) | The Claude Code guide asks for an M Plan (subscription) key. Pay-as-you-go is not stated. |
 | Models | `glm-5.4` (main, opus, sonnet), `glm-5.3-flash` (haiku, small). The guide's defaults still name GLM-4.7; its FAQ names GLM-5.4. | `MiniMax-M4[1m]` in every slot, per the guide |
-| Data | Processed in Singapore. API data is used only for abuse prevention, safety and troubleshooting ([privacy policy](https://docs.z.ai/legal-agreement/privacy-policy.md), 2026-12-05). | The terms could not be read: the [privacy policy](https://platform.minimax.io/docs/guides/privacy-policy.md) page was empty. |
+| Data | Generally processed in Singapore. API data is used only for abuse prevention, safety and troubleshooting ([privacy policy](https://docs.z.ai/legal-agreement/privacy-policy.md), 2026-12-05). | The terms could not be read: the [privacy policy](https://platform.minimax.io/docs/guides/privacy-policy.md) page was empty. |
 
 ## Spike first (S0 item 21 method, as SP2)
 - **Re-read the vendors' guides.** Record the following in `.ade/context/engines.md`, with links:
@@ -94,7 +94,7 @@ providers() { echo "deepseek kimi qwen"; }
 +    glm:model|glm:opus|glm:sonnet) echo "glm-5.4" ;;
 +    glm:haiku|glm:small) echo "glm-5.3-flash" ;;
 +    glm:owner_only) echo 1 ;;
-+    glm:terms) echo "no client has approved sending its code to Z.ai, which processes it in Singapore" ;;
++    glm:terms) echo "no client has approved sending its code to Z.ai, where it is generally processed in Singapore" ;;
 +    minimax:base_url) echo "https://api.minimax.io/anthropic" ;;
 +    minimax:secret) echo "minimax-api-key" ;;
 +    minimax:label) echo "MiniMax API key" ;;
@@ -186,7 +186,14 @@ Also in that test:
   code, `candidate_refusal` refuses that: a client hub gets the row's `terms`, an owner's hub gets "no delegation go". So
   GLM can't become the everything agent or a focus agent through `ade setup` until a live run adds go lines. The person
   is asked for a key that nothing can use yet, which the follow-up ade-cli story should handle. Muse is still refused.
+- **`ade keys` asks for GLM's key, not MiniMax's** (ade-cli main 28b480c, read only: `KEYS_ASKED="deepseek glm muse gemini"`).
+  It now stores a GLM key that nothing can use yet. It never asks for Kimi's, Qwen's or MiniMax's: `bin/keys set <tool>`
+  does. The README says so. The same follow-up ade-cli story should handle this.
 - **Upgrade edges:**
-  - A hub that stored a key of its own named `minimax` no longer sees it in `bin/keys`, because the name is now a tool's.
-    `bin/secret minimax` still reads it and `bin/secret --forget minimax` removes it.
+  - A hub may hold a key of its owner's own named `minimax` (K4 allowed the name). Nothing renames, moves or removes it. It
+    isn't the tool's key, so the `minimax` line says missing until `bin/keys set minimax` stores `minimax-api-key`.
+  - The list, `bin/keys set minimax` and `bin/keys forget minimax` now say that the old one is there, that `bin/secret minimax`
+    reads it and that `bin/secret --forget minimax` removes it. The same goes for a secret under any tool's bare name.
+  - `bin/keys share <who> --all` seals it under its own name, next to the tool's key (fix round: before it, `--all` sealed
+    nothing, or left the own key out). `bin/keys share <who> minimax` still means the tool's key.
   - A hub from before SP2 stored its GLM key as `zai-api-key`. The new row reads `glm-api-key`, so the key is set again.

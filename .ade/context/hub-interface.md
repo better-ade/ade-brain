@@ -50,6 +50,10 @@ The hub side of ade-cli's `.ade/context/hub-interface.md` (`ade setup`, A5; `ade
   starts with a tool's name, so `^<tool> +stored` matches tools only. The rule also refuses `muse`: ade-cli
   reads `<name> stored` as a provider's key (`KEYS_ASKED`, `KEY_PROVIDERS`) and still holds it
   (`glm` is a tool again, story SP4).
+- A secret stored under a tool's bare name (a key of your own named `minimax` from before story SP4, or any tool's name
+  given to `bin/secret --set`) is not the tool's key. The list adds an indented line under the tool, and `set` and
+  `forget` of that tool print one on stderr: the stored name, `bin/secret <name>` to read it and `bin/secret --forget
+  <name>` to remove it (1Password: in the app; `set` says nothing there, it never calls `op`). The tool's own line and the exit codes do not change.
 
 ## `bin/chat logs [-n N]` and `bin/chat test [channel]`
 - `logs`: the last N lines (1 to 10000, default 50; else exit 2) of `<state dir>/logs/chat.log` through `redact`;

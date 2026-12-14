@@ -343,13 +343,19 @@ dummy folder, the provider layer's `env` block with the model in every slot, `cl
 | m2 | `MiniMax-M4` | `MiniMax-M4` | no |
 | m3 | `MiniMax-M4[1m]`, `--model haiku` | `MiniMax-M4` | yes |
 | m4 | `MiniMax-M4`, `--model opus` | `MiniMax-M4` | no |
-| m5 | `MiniMax-M4[1m]`, with a sub-agent on `model: haiku` | `MiniMax-M4`, in every request | yes |
+| m5 | `MiniMax-M4[1m]`, with a sub-agent on `model: haiku` | `MiniMax-M4`, in every request (6,372: see below) | yes |
 | g1, g2 | `glm-5.4`; `glm-5.3-flash` with `--model haiku` | the same id | no |
 | g3 | `glm-5.4[1m]` | `glm-5.4` | yes |
 
 - **So the `minimax` row uses `MiniMax-M4`** (the story's rule: the suffixed id does not reach the server unchanged). It
   is the id the API page lists and the CC Switch option names. The suffix only adds the `context-1m` beta header.
-- Every run exited 0 and printed an `unrecognized_model` notice on stderr, suffix or not.
+- **What is kept as evidence:** the request log holds m3, m4, m5, g1, g2, g3 and the made-up id's run. It has no line for
+  m1 and m2, so their rows are what the builder read while they ran. m3 and m5 show the same for the suffixed id, and m4
+  for the plain one.
+- **m5 looped:** the fake server kept asking for another sub-agent, until that answer was switched off by hand. It shows the
+  id that is sent, not how a normal sub-agent run goes.
+- The kept result file of every run says `success`; exit codes were not kept. Each run printed an `unrecognized_model`
+  notice on stderr, suffix or not.
 - The run's own report (`modelUsage.contextWindow`) says 1,000,000 for `MiniMax-M4`, for both GLM ids and for a made-up id,
   suffix or not. 2.1.319 assumed 200k for an unknown id. Whether autocompaction follows the new number was not tested.
 - `apiKeyHelper` still sends the key in both `Authorization: Bearer` and `x-api-key`.
@@ -370,7 +376,7 @@ dummy folder, the provider layer's `env` block with the model in every slot, `cl
 - Both: are `apiKeyHelper`'s two headers accepted together?
 - GLM: does a Standard API key work for Claude Code at this URL, and is `glm-5.4` served without the 1M beta header?
 - MiniMax: does it need the `context-1m` beta header for the long context, and does a pay-as-you-go key work?
-- MiniMax: does any Claude Code request send thinking `disabled` (a 400 there)? The runs above sent `adaptive`.
+- MiniMax: does any Claude Code request send thinking `disabled` (a 400 there)? The logged runs above sent `adaptive`.
 
 ## Owner decisions this spike surfaces (not decided here)
 
