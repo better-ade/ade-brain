@@ -1,6 +1,6 @@
 # CH4: an agent asks before it records a yes
 
-Status: **Approved by the owner, 2026-12-14**; built, not Done until the reviewer's gate. Found in PA1's adversarial review.
+Status: **Done (2026-12-14): the reviewer's gate green on 7e66e78.** Approved by the owner the same day. Found in PA1's adversarial review.
 The deny rule under "The fix round" was approved by the owner the same day, after this story's own review.
 
 Risk: **high** (it guards every approval given by chat). Review: thorough plus one adversarial pass. Verification:
@@ -74,6 +74,8 @@ Both files, `permissions.deny` (the fix round):
   reached old folders. Test: `answer_guarded`. The owner decides whether that is enough.
 - **Side effect:** the rules match text, so `bin/chat say`, `ask` or `to` with "answer" in the message also asks.
 - The samples were matched as globs in the test, not in a live Claude Code session.
+  **Out of date since the review (2026-12-14, reviewer):** AC2's five samples have since been run in live Claude Code
+  sessions (2.1.346); see "The fix round" and "Verification". The test still matches its samples as globs.
 
 ## The fix round (2026-12-14)
 The review ran the rules in a real Claude Code session (2.1.346) against a local stand-in for the API. It found one
@@ -88,6 +90,33 @@ because the test matched the whole command text. An `Edit(...)` deny rule does s
   those six, `tee` and the Write tool were all refused and no file was written. `bin/chat answer` still asked, and in
   default mode a write to another file in the state folder still ran.
 - The suite cannot run this check (it needs the `claude` program), so `answer_guarded` checks only that the rule is there.
+
+## Verification
+Reviewer (a subagent that did not build it), 2026-12-14, on 7e66e78 in a clean detached worktree:
+```
+bash tests/run.sh   # exit 0, 70 ok, 0 FAIL, 3087 s
+```
+- CI on PR #160 at the same commit: macOS pass (51m30s), Linux pass (29m19s).
+- **Live check**: Claude Code 2.1.346 against a local stand-in for the API, in a scratch hub with the real settings files,
+  hooks and `bin/chat`; the hub root and a new folder, default and auto mode. Six ways to redirect into an answer file,
+  `tee`, `cp` and the Write and Edit tools were refused, and no answer file was left. In auto mode `bin/chat answer`
+  asked: allowed, it recorded the answer; refused, it recorded nothing.
+- **Tests**: on 1be7625, taking any one of the five ask rules out of either file failed `answer_guarded`. On 7e66e78, 10 of
+  11 breaks (the rules, the doctor check, `chat.md`) were caught; the other removed one line of a bullet whose next lines
+  still say the same.
+- **Review**: one thorough and one adversarial pass, one fix round; nothing material left.
+- **Not tested**: auto mode's real safety check (not available in the stand-in), an Allow tapped in Telegram, Gemini
+  sessions, other Claude Code versions.
+
+## Open points (2026-12-14, from the review; none material, none fixed here)
+1. `cd bin && bash chat answer --sender 1` matches no rule: there is no `/` before `chat`. Auto mode's own safety check
+   still sees it; where `Bash` is allowed outright, it runs. Closing it needs another rule, so the owner's yes.
+2. `bin/new --settings <folder>` does not merge the owner's own edits: they are only in `settings.json.bak`, and a second
+   run overwrites that. Older than this story, but doctor's new warning sends every old folder there.
+3. `bin/doctor` does not check the hub root's settings for these rules. For the ask rules it searches the whole file, so a
+   rule under `allow` counts as present, and so does a missing `Edit` ask rule when the deny rule is there.
+4. `hub.conf` and the `learn` files have the same redirect gap: their ask rules do not stop `echo x > hub.conf`.
+5. When a folder's `settings.json` is not valid JSON, doctor says the deny rule is missing, not that the file is broken.
 
 ## The limit that stays
 The rules match a command's text. A command built from variables, or a script that writes the file, still gets past
