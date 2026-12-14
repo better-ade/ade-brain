@@ -92,3 +92,50 @@ are in `tests/test_chat.sh`.
   person taps it. Test: `no_link_preview`.
 - **A task's text stays out of the journal:** the answer to an ask that starts with `[proactive <number>]` is journaled
   with that alone. Any other ask keeps its first line. Test: `proactive_text_not_journaled`.
+
+## Verification
+Reviewer (a subagent that did not build it), on 1aa3791 in a clean detached worktree. One full run, green the first time.
+```
+bash tests/run.sh   # 2026-12-15 01:56 to 02:57 (UTC+8): exit 0, 73 ok, 0 FAIL, 3702 s
+```
+- **Only a fake `claude` was used**, and a fake sender for the chat. No real scan, model request or Telegram message has been
+  made. **One supervised live run is needed before release** (what it must show is below).
+- **Where it ran:** macOS, with bash 5.3 first on the `PATH`. The three changed test files (`test_proactive_scan.sh`,
+  `test_proactive_tools.sh`, `test_chat.sh`) were also run whole on bash 3.2.57 at 1aa3791: exit 0 each.
+- **Tests**, one per criterion, in `tests/test_proactive_scan.sh`:
+
+| Criterion | Test |
+|---|---|
+| 1 | `scan_allow_list` (and `scan_gate`) |
+| 2 | `scan_without_list` |
+| 3 | `scan_parses_strictly` |
+| 4 | `scan_asks_each` |
+| 5 | `scan_no_repeat` |
+| 6 | `scan_secret_refused` (and `scan_check_failed`) |
+| 7 | `scan_no_channel` |
+| 8 | `scan_lock` |
+| 9 | `scan_logs_no_text` |
+| 10 | `list_shows_cost` |
+
+- **Breaking the code on purpose:** at b69146a the tests caught 39 of 42 breaks, at least one for every criterion. Two of the
+  three misses were the two behaviours with no test (now `scan_tasks_lock` and `scan_leftovers`). The third was `--restricted`
+  in the unread-notes test alone; `scan_allow_list` catches it. At 1aa3791 all 27 breaks of the fixes were caught.
+- **Review** (high risk): one thorough and adversarial pass at b69146a, with three material findings, and one fix round:
+  1. The scan followed `ANTHROPIC_BASE_URL` to another provider. Closed (38f91ac).
+  2. A link in an ask could be opened by the chat app's preview, before a tap. Closed (1aa3791, approved by the owner).
+  3. Answering an ask put the task's text in the journal. Closed (1aa3791, approved by the owner).
+
+  The minor findings are fixed or documented. Nothing material was left when the fixes were checked.
+- **The supervised live run must show:** `--restricted` drops the settings and hooks, and the gate given by `--settings` still
+  runs; the deny rules hold for `Grep` and `Glob`; `dontAsk` refuses; `--max-turns` is accepted (2.1.346's help does not list
+  it); no link preview shows in Telegram; and whether Claude Code or `gh` leaves copies of what was read on the disk.
+- **Not tested:** Linux, CI on this branch, and a real provider's address.
+
+## Open points (2026-12-15, from the review; none material, none fixed here)
+1. A platform switch set to `0` or `false` (`CLAUDE_CODE_USE_BEDROCK=0`) is refused like `1`. It fails safe, with the
+   variable's name in the message. How Claude Code reads such a value is not in the context files.
+2. The imitation filter drops some ordinary findings, such as `Open source: publish the CLI`, `Find out why: the job fails`,
+   `Reply: 2 weeks left` or a link with `?q=source:web`. The scan prints only how many lines it dropped. Watch that count in the
+   live run.
+3. The epic's line about a hub on an API key ("the connectors are not loaded") is in no story's criteria.
+4. `bin/console.py` sends its Telegram text with link previews on. It is outside this story.
