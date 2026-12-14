@@ -197,3 +197,51 @@ Also in that test:
   - `bin/keys share <who> --all` seals it under its own name, next to the tool's key (fix round: before it, `--all` sealed
     nothing, or left the own key out). `bin/keys share <who> minimax` still means the tool's key.
   - A hub from before SP2 stored its GLM key as `zai-api-key`. The new row reads `glm-api-key`, so the key is set again.
+
+## Verification
+Reviewer (a subagent that did not build it), 2026-12-14, on fa2f10e in a clean detached worktree. Two full runs: the first
+red, the second green.
+```
+bash tests/run.sh   # run 1, 20:35 to 21:32: exit 1, 71 ok, 1 FAIL, 3421 s
+FAIL  test_events.sh
+FAIL: hook_deadline: took 2248 ms with a slow git and a held lock
+
+bash tests/run.sh   # run 2, 21:41 to 22:38: exit 0, 72 ok, 0 FAIL, 3436 s
+```
+- **The red run** is a timing check (limit 2000 ms) on a loaded Mac, tracked as ade-brain issue #163. This story does not
+  change `tests/test_events.sh`, `bin/inbox` or `bin/events.py`. Timed 8 times each under load, fa2f10e took 1756 to
+  1988 ms (0 over the limit) and its parent without this story, 02e7d08, 1747 to 2040 ms (1 over). Nothing was changed
+  between the two runs.
+- **Tests**, one per criterion:
+
+| Criterion | Test |
+|---|---|
+| 1 | `glm_minimax_rows` |
+| 2 | `glm_minimax_dry_run` |
+| 3 | `glm_minimax_no_go` |
+| 4 | `glm_minimax_keys` |
+| 5 | `glm_minimax_redaction` |
+| 6 | `muse_gone` (test_providers.sh, test_keys.sh), `doctor_flags_dropped_provider` |
+| 7 | `providers_documented` |
+| 8 | `glm_minimax_recorded` |
+| fix round | `own_key_under_tool_name`, `share_all_upgrade`, `keys_own_note` |
+
+- **Breaking the code on purpose**: on 3deb0b3 the tests caught 23 of 25 breaks. One miss, the owner rule in
+  `candidate_refusal`, was fixed in the fix round. The other, the `authorization` pattern, is covered by the Bearer rule.
+  On f364371 they caught 12 of 12 breaks of the fix.
+- **Review**: high risk, one thorough and one adversarial pass, one fix round (f364371). The one material finding was that
+  `bin/keys share <who> --all` sealed nothing, or left out a key of the person's own stored as `minimax`. It is closed;
+  nothing material is left. No way was found for a client hub to use either provider, or for a key to reach another vendor.
+- **Merge**: neither merge (3137294, fa2f10e) has hand edits, and this story's patch is the same before and after them.
+- **Not tested**: nothing was run against the real GLM or MiniMax services, so both rows stay off. Also not tested: the real
+  Keychain and 1Password (fakes only), `--all` on 1Password, the `pass` store, and Linux. `bin/agent --live-test` was read,
+  not run.
+
+## Open points (2026-12-14, from the review; none material, none fixed here)
+1. With only a key of your own named `minimax`, `bin/keys share <who> minimax` is refused without saying that `--all` would
+   share it.
+2. One stored name with a space or an odd character makes `bin/keys share <who> --all` seal nothing. Older than this story.
+3. With 1Password locked, `bin/keys` prints the "locked" message 10 times (7 on main) and `bin/keys forget` prints it twice.
+4. Only this story, not the hub, says that a GLM key stored as `zai-api-key` must be set again.
+5. In engines.md, runs m1 and m2, and the note that m5's looping answer was switched off by hand, rest on the builder's
+   account: the request log does not hold them.
