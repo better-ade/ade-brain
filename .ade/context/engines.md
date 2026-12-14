@@ -1,8 +1,8 @@
 # Engines and providers: S0 item 21 findings (2026-11-09)
 
 Spike for story SP (`docs/stories/SP-providers.md`). No product code. Tested on **Claude Code 2.1.319** (macOS, native
-install). DeepSeek was tested with the owner's key; Kimi and Qwen (story SP2, 2026-11-29) come from vendor docs only (no keys
-stored, no requests sent).
+install). DeepSeek was tested with the owner's key; Kimi and Qwen (story SP2, 2026-11-29) and GLM and MiniMax (story
+SP4, 2026-12-14) come from vendor docs only (no keys stored, no requests sent to them).
 
 Method: every run used a fresh temp `CLAUDE_CONFIG_DIR`, `env -i` (no inherited shell variables), `DISABLE_AUTOUPDATER=1`,
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and a throwaway directory holding only dummy files (`notes.txt`,
@@ -18,10 +18,12 @@ spike output for the key value found nothing.
 | deepseek | **go** | **go** | **go** | **go** (accepted; see below) | no (not tested; off by rule) |
 | kimi | no-go until tested (Moonshot documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 | qwen | no-go until tested (Model Studio documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| glm | no-go until tested (Z.ai documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| minimax | no-go until tested (MiniMax documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 
-Kimi and Qwen ship as rows with no go line (story SP2); a feature turns go only after the live spike below records
-its verdict here. Two earlier candidates were dropped by the owner on 2026-11-29 (story SP2); their findings are in git
-history.
+Kimi and Qwen (story SP2) and GLM and MiniMax (story SP4) ship as rows with no go line; a feature turns go only after the
+live spike below records its verdict here. GLM was dropped by the owner on 2026-11-29 (story SP2) and came back with
+story SP4 (owner, 2026-12-08); the findings from before the drop are in git history.
 
 Tool restriction (AC19): none needed for DeepSeek.
 
@@ -164,8 +166,8 @@ refuse `--resume` / `--continue` across providers, or isolate the config dir.
 - **Vendor guide:** it sets every slot to `deepseek-flash[1m]` (haiku `deepseek-flash`), `CLAUDE_CODE_SUBAGENT_MODEL`,
   `CLAUDE_CODE_EFFORT_LEVEL=max` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW=786432`. SP keeps `CLAUDE_CODE_SUBAGENT_MODEL`
   unset, by plan.
-- **`[1m]` suffix: not tested.** Without it, Claude Code warns that it doesn't recognise the model and assumes a 200k
-  context window. That is harmless, but autocompaction comes early.
+- **`[1m]` suffix: not tested against DeepSeek.** Claude Code drops it before sending ("The `[1m]` suffix" below).
+  Without it, Claude Code warns that it doesn't recognise the model and assumes a 200k context window. That is harmless, but autocompaction comes early.
 - **Name mapping:** the endpoint maps `claude-opus*` → `deepseek-v4-pro` and other `claude*` → `deepseek-flash`.
   Non-`claude` unknown names get a 400.
 
@@ -281,6 +283,100 @@ No key stored, no request sent. All facts OFFICIAL, read 2026-11-29:
 - Kimi: `kimi-k3` (the guide's model, in the row) or `kimi-k3.1-pro` (the API's default)?
 - Both: the fable slot (`ANTHROPIC_DEFAULT_FABLE_MODEL`, the row's `opus` value): does `/model fable` reach the
   vendor's model and work?
+
+## GLM and MiniMax (story SP4), vendor pages read 2026-12-14
+
+No key stored, no request sent to either vendor. All facts OFFICIAL, read 2026-12-14.
+
+### GLM (Z.ai)
+
+| Item | Finding | Source |
+|---|---|---|
+| Base URL (in the `glm` row) | `https://api.z.ai/api/anthropic`; no mainland China URL on these pages | https://docs.z.ai/scenario-example/develop-tools/claude; https://docs.z.ai/devpack/tool/claude |
+| Auth | the guides set `ANTHROPIC_AUTH_TOKEN`. `x-api-key` is not mentioned, nor whether both headers are accepted | the same two pages |
+| Key type | a Standard API Key, for "Pay-as-you-go usage or usage bundles"; the page lists "Anthropic Messages" at this base URL. Pay as you go for Claude Code is implied by that, not said in so many words | https://docs.z.ai/devpack/notice/api-key-management.md (published 2026-10-16) |
+| Key shape | not documented, only a placeholder | none found |
+| Guide's slots | haiku, sonnet and opus `glm-5.4[1m]`, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000`, written "for existing GLM Coding Plan users" | https://docs.z.ai/devpack/latest-model.md |
+| The other guides disagree | the tool page's JSON: haiku `glm-5.3-flash[1m]`, sonnet and opus `glm-5.4[1m]`, while its prose says GLM-5.3-Flash in every slot; the older scenario page still says glm-4.7 | the first two pages |
+| Not mentioned | `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` | the guides |
+| Models with a price | GLM-5.4 and GLM-5.3-Flash; no 1M variant | https://docs.z.ai/guides/overview/pricing |
+| Effort | the default "is `max`" | https://docs.z.ai/devpack/latest-model.md |
+
+- **Row values:** main, opus and sonnet `glm-5.4`; haiku and small `glm-5.3-flash`, with no suffix, as the Kimi and
+  DeepSeek rows. The `[1m]` suffix and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` are **not tested** against Z.ai.
+- **Terms** (https://docs.z.ai/legal-agreement/privacy-policy.md and
+  https://docs.z.ai/legal-agreement/terms-of-use.md, both last updated 2026-12-05):
+  - "Business User Data is generally processed in Singapore."
+  - Kept "only to the extent necessary to provide the API Services"; no number of days.
+  - "We will not train models on End User Content except to the extent necessary to prevent abuse..."
+  - The API Additional Terms were not read. The row is `owner_only` 1.
+
+### MiniMax
+
+| Item | Finding | Source |
+|---|---|---|
+| Base URL (in the `minimax` row) | `https://api.minimax.io/anthropic`; no mainland China URL stated | https://platform.minimax.io/docs/token-plan/claude-code (the guide) |
+| Auth | the guide sets `ANTHROPIC_AUTH_TOKEN`; the API page uses `ANTHROPIC_API_KEY` with the SDK and `Authorization: Bearer` with curl. Whether both headers are accepted together is not stated | the guide; https://platform.minimax.io/docs/api-reference/text-anthropic-api |
+| Key type | "your M Plan API key". Pay as you go at this URL is not stated | the guide |
+| Key shape | not documented, only a placeholder | none found |
+| Guide's slots | main, sonnet, opus and haiku `MiniMax-M4[1m]`; the small-fast slot is not set. Its CC Switch option says "Set all model names to `MiniMax-M4` and select **Declare 1M**" | the guide |
+| API model | `MiniMax-M4`, context 1,000,000 | the API page |
+| Other settings | `CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288`, `CLAUDE_CODE_EFFORT_LEVEL=max` (not set by the hub, not tested) | the guide |
+| Thinking | can't be turned off: `MAX_THINKING_TOKENS=0` and `"alwaysThinkingEnabled": false` "have no effect on MiniMax-M4"; the API answers 400 to thinking `disabled` | the guide; the API page |
+
+- **Row value:** every slot `MiniMax-M4` (next section).
+- **Terms could not be read**, on 2026-12-08 or 2026-12-14:
+  - https://platform.minimax.io/docs/guides/privacy-policy.md and `terms-of-service.md` return only a title;
+  - https://www.minimax.io/platform/protocol/privacy-policy and `terms-of-service` answered HTTP 503 twice;
+  - https://platform.minimax.io/docs/guides/transparency.md says nothing about where API data is processed, kept or used
+    for training. So the row's `terms` says so, and the row is `owner_only` 1.
+
+### The `[1m]` suffix: Claude Code drops it before it sends the id
+
+**Claude Code 2.1.346** (macOS, native install), 2026-12-14. The method at the top of this file: a local fake
+Anthropic-compatible server, `env -i`, a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, a fake key through `apiKeyHelper`, a
+dummy folder, the provider layer's `env` block with the model in every slot, `claude -p`.
+
+| Run | Model in the slots | `model` in the request | `anthropic-beta` has `context-1m-2025-08-07` |
+|---|---|---|---|
+| m1 | `MiniMax-M4[1m]` | `MiniMax-M4` | yes |
+| m2 | `MiniMax-M4` | `MiniMax-M4` | no |
+| m3 | `MiniMax-M4[1m]`, `--model haiku` | `MiniMax-M4` | yes |
+| m4 | `MiniMax-M4`, `--model opus` | `MiniMax-M4` | no |
+| m5 | `MiniMax-M4[1m]`, with a sub-agent on `model: haiku` | `MiniMax-M4`, in every request (6,372: see below) | yes |
+| g1, g2 | `glm-5.4`; `glm-5.3-flash` with `--model haiku` | the same id | no |
+| g3 | `glm-5.4[1m]` | `glm-5.4` | yes |
+
+- **So the `minimax` row uses `MiniMax-M4`** (the story's rule: the suffixed id does not reach the server unchanged). It
+  is the id the API page lists and the CC Switch option names. The suffix only adds the `context-1m` beta header.
+- **What is kept as evidence:** the request log holds m3, m4, m5, g1, g2, g3 and the made-up id's run. It has no line for
+  m1 and m2, so their rows are what the builder read while they ran. m3 and m5 show the same for the suffixed id, and m4
+  for the plain one.
+- **m5 looped:** the fake server kept asking for another sub-agent, until that answer was switched off by hand. It shows the
+  id that is sent, not how a normal sub-agent run goes.
+- The kept result file of every run says `success`; exit codes were not kept. Each run printed an `unrecognized_model`
+  notice on stderr, suffix or not.
+- The run's own report (`modelUsage.contextWindow`) says 1,000,000 for `MiniMax-M4`, for both GLM ids and for a made-up id,
+  suffix or not. 2.1.319 assumed 200k for an unknown id. Whether autocompaction follows the new number was not tested.
+- `apiKeyHelper` still sends the key in both `Authorization: Bearer` and `x-api-key`.
+- The server was a fake: whether either vendor accepts the id, both headers or the beta header needs a live run with a
+  real key.
+
+### GLM and MiniMax: spike runs and verdicts
+
+| Date | Provider | Run | Verdict |
+|---|---|---|---|
+| 2026-12-14 | glm | none against the vendor (no key; docs, and the fake server above) | no-go for every feature |
+| 2026-12-14 | minimax | none against the vendor (no key; docs, and the fake server above) | no-go for every feature |
+
+**The live spike (the owner runs it):** the six steps under "Kimi and Qwen: spike runs and verdicts", with
+`bin/keys set glm` (a Standard API key) and `bin/keys set minimax` (an M Plan key),
+`HUB_PROVIDERS_ALLOWED="anthropic glm minimax"`, and
+`bin/agent --live-test glm:sonnet` and `bin/agent --live-test minimax:sonnet`. It also answers:
+- Both: are `apiKeyHelper`'s two headers accepted together?
+- GLM: does a Standard API key work for Claude Code at this URL, and is `glm-5.4` served without the 1M beta header?
+- MiniMax: does it need the `context-1m` beta header for the long context, and does a pay-as-you-go key work?
+- MiniMax: does any Claude Code request send thinking `disabled` (a 400 there)? The logged runs above sent `adaptive`.
 
 ## Owner decisions this spike surfaces (not decided here)
 

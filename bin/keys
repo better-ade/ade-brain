@@ -31,8 +31,8 @@ is_tool() { local t; for t in $(key_tools); do [ "$1" != "$t" ] || return 0; don
 # that cannot tell, anything else, refuses). The letters are spelled out: a UTF-8 locale's [a-z] can take é (glibc)
 other_name_ok() { local re='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]{1,23}$' d t
   [[ "$1" =~ $re ]] || return 1; d="${1//[^0-9]/}"; [ "${#d}" -le 4 ] || return 1
-  # nor a name ade reads as an AI tool's key in this list (ade-cli KEYS_ASKED/KEY_PROVIDERS still hold glm and muse)
-  for t in $(key_tools) glm muse; do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
+  # nor a name ade reads as an AI tool's key in this list (ade-cli KEYS_ASKED/KEY_PROVIDERS still hold muse)
+  for t in $(key_tools) muse; do [ "$1" != "$t" ] && [ "$1" != "$(key_secret "$t")" ] || return 1; done
   printf '%s' "$1" | "$H/bin/paste-guard" --scan >/dev/null 2>&1; }
 # key_ref <tool|name>: a tool's secret name, or the name itself for a key of your own. A refused name is not repeated: it
 # may be a key typed in the wrong place
@@ -41,6 +41,10 @@ key_ref() { if is_tool "$1"; then key_secret "$1"; return; fi
   echo "keys: not a tool, and not a name for a key of your own (2 to 24 characters: a-z, 0-9 and -, a letter first, at most 4 digits)" >&2; bad; }
 # other_names: the stored keys of your own, names that pass other_name_ok (no tool secret, no ssh.<name>, nothing key-shaped)
 other_names() { local n; secret_names | while IFS= read -r n; do other_name_ok "$n" && printf '%s\n' "$n"; done; return 0; }
+# own_note <tool>: the line for a secret of the person's own stored under a tool's bare name (minimax was such a name before
+# story SP4; bin/secret --set takes any). bin/keys reads that name as the tool, so the line names bin/secret's commands
+own_note() { local rm="bin/secret --forget $1 removes it"; [ "$(secret_store)" != 1password ] || rm="remove it in the 1Password app"
+  printf '%s\n' "a secret of your own, not this tool's key, is stored as $1: bin/secret $1 reads it, $rm"; }
 # tool_state <tool>: what stands between this tool and a run, other than its key (empty = nothing)
 tool_state() {
   case "$1" in telegram|anthropic) return 0 ;; esac   # a chat channel's bot token (bin/chat); Anthropic needs no gate
@@ -158,10 +162,11 @@ share() {
       echo "keys: your key ${sfp:-?} ($sigkey) is not among $signer's keys on GitHub: the block is unsigned and shows as not verified (-i <a key $signer publishes>, or --as <the user who does>)" >&2; sigkey=""; sfp=""
     fi
   fi
+  # a typed tool name is the tool's secret; --all takes each stored name as it is (a key of your own may have a tool's name)
+  set -f; for n in $names; do is_tool "$n" && n="$(key_secret "$n")"; list="$list $n"; done; set +f; names="$list"; list=""
   [ "$all" = 0 ] || names="$names $(secret_names | tr '\n' ' ')"
   set -f
-  for n in $names; do i=$((i + 1))
-    case " $(key_tools) " in *" $n "*) s="$(key_secret "$n")" ;; *) s="$n" ;; esac
+  for s in $names; do i=$((i + 1))
     # an unknown name is not repeated: it may be a value typed in the wrong place
     secret_name_ok "$s" && secret_has "$s" || { set +f; echo "keys: name $i is neither a tool with a stored key nor a stored secret; nothing sealed" >&2; exit 1; }
     case " $list " in *" $s "*) ;; *) list="$list $s"; count=$((count + 1)) ;; esac
@@ -400,11 +405,12 @@ assert isinstance(v, str) and v; print(v)' 2>/dev/null)" ||
   [ -z "$failed" ] || { echo "keys: could not store in $(secret_store_label):$failed" >&2; exit 1; }
 }
 case "${1:-}" in
-  "") [ $# -eq 0 ] || bad; keychain
+  "") [ $# -eq 0 ] || bad; keychain; own="$(secret_names)"
     for t in $(key_tools); do
       s="$(key_secret "$t")"; why="$(tool_state "$t")"
       if "$H/bin/secret" --has "$s"; then st=stored; else st=missing; fi
       printf '%-10s %-8s %s\n' "$t" "$st" "$s"
+      ! printf '%s\n' "$own" | grep -qxF -- "$t" || echo "  $(own_note "$t")"
       [ "$st" = stored ] || echo "  set it: bin/keys set $t (key from $(key_source "$t"))"
       if [ "$t" = anthropic ] && [ "$st" != stored ]; then echo "  optional: without it, bin/agent uses your Claude login"; continue; fi
       if [ -n "$why" ]; then echo "  not usable yet: $why"; elif [ "$st" = stored ]; then [ "$t" = telegram ] && echo "  ready for bin/chat" || echo "  ready for bin/agent"; fi
@@ -416,9 +422,11 @@ case "${1:-}" in
     # exec, so a signal reaches the store itself; bin/secret reads the value (never this script) and prints the note only
     # once the key is stored and read back. A failed, refused or cancelled store says nothing of the kind (story K1)
     note="keys: $2 stored in $(secret_store_label); agents never see it. Share it sealed: bin/keys share <github-user> $2"
-    is_tool "$2" || note="$note. A script reads it at run time: \$(bin/secret $2)"
+    if ! is_tool "$2"; then note="$note. A script reads it at run time: \$(bin/secret $2)"
+    elif [ "$(secret_store)" != 1password ] && "$H/bin/secret" --has "$2"; then note="$note"$'\n'"keys: $(own_note "$2")"; fi
     exec "$H/bin/secret" --set "$s" --note "$note" ;;
   forget) [ $# -eq 2 ] || bad; s="$(key_ref "$2")" || exit 2; keychain
+    ! is_tool "$2" || ! "$H/bin/secret" --has "$2" || echo "keys: $(own_note "$2")" >&2
     "$H/bin/secret" --has "$s" || { echo "keys: no key stored for $2" >&2; exit 1; }
     exec "$H/bin/secret" --forget "$s" ;;
   share) shift; share "$@" ;;

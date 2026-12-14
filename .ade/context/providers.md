@@ -4,8 +4,8 @@ Claude Code stays the CLI; a provider changes only the endpoint and models. Writ
 same table, never a copy. Findings: `engines.md`. Decision and terms: `decisions/0002-providers-and-engines.md`.
 
 ## Ids
-`anthropic` (default; Claude Code's own login; no row), `deepseek`, `kimi` (disabled), `qwen` (disabled). `meta` is
-absent. Two earlier rows were dropped by the owner on 2026-11-29 (story SP2).
+`anthropic` (default; Claude Code's own login; no row), `deepseek`, `kimi` (disabled), `qwen` (disabled), `glm`
+(disabled), `minimax` (disabled). `meta` is absent. `glm` was dropped on 2026-11-29 (story SP2) and came back with story SP4.
 
 ## The table (`bin/lib.sh`)
 - `providers` prints the row ids. `provider_field <p> <field>` prints a field; it returns 1 for an unknown pair.
@@ -16,13 +16,18 @@ absent. Two earlier rows were dropped by the owner on 2026-11-29 (story SP2).
   `deepseek-v4-pro`, `owner_only` 1.
 - kimi: `https://api.moonshot.ai/anthropic`, `kimi-api-key`, every slot `kimi-k3`, `owner_only` 1.
 - qwen: `https://dashscope-intl.aliyuncs.com/apps/anthropic`, `qwen-api-key`, main/opus/sonnet `qwen3.7-max`,
-  haiku/small `qwen3.6-flash`, `owner_only` 1. Values from the vendors' Claude Code guides (engines.md); no live run yet.
+  haiku/small `qwen3.6-flash`, `owner_only` 1.
+- glm (Z.ai): `https://api.z.ai/api/anthropic`, `glm-api-key`, main/opus/sonnet `glm-5.4`, haiku/small `glm-5.3-flash`,
+  `owner_only` 1.
+- minimax: `https://api.minimax.io/anthropic`, `minimax-api-key`, every slot `MiniMax-M4`, `owner_only` 1.
+- kimi, qwen, glm and minimax: values from the vendors' Claude Code guides (engines.md); no live run yet. No row carries a
+  `[1m]` suffix: Claude Code drops it before it sends the id (engines.md, "The `[1m]` suffix").
 - `provider_feature_go <p> <focus|agents|delegation|effort|remote>`: exit 0 = go. deepseek: focus, agents, delegation,
-  effort go; remote no. kimi and qwen: all no until the live spike. One go per `case` line.
+  effort go; remote no. kimi, qwen, glm and minimax: all no until the live spike. One go per `case` line.
 - `provider_no_go_reason <p> <feature>` names "S0 item 21, .ade/context/engines.md".
 - `provider_model_ok <p> <m>`: a slot alias (`opus`, `sonnet`, `haiku`) or a row id. `provider_model_id` resolves an alias.
 - `provider_hub_refusal <p>`: prints the reason this hub may not use `<p>` (empty = it may). Fails closed: only
-  `owner_only` `0` opens a row to client hubs; a missing value counts as owner-only. kimi and qwen are `owner_only` 1. The reason is "`<p>` is only for the owner's
+  `owner_only` `0` opens a row to client hubs; a missing value counts as owner-only. Every row today is `owner_only` 1. The reason is "`<p>` is only for the owner's
   own hubs (HUB_OWNED_BY_OWNER=1 in hub.conf): `<terms>` (ADR 0002)".
 - `provider_scrub_vars`: the names that beat `apiKeyHelper` or switch Claude Code's backend (`ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
@@ -72,7 +77,7 @@ absent. Two earlier rows were dropped by the owner on 2026-11-29 (story SP2).
 - `bin/keys` lists each `key_tools` entry: `anthropic` (`anthropic-api-key`, optional, story H1: a stored key is used by
   `bin/agent --live-test` through `apiKeyHelper` only, never an environment variable, and by role runs only with
   `HUB_AGENT_ANTHROPIC_KEY=1` in `hub.conf`; otherwise the Claude login; ADR 0002), `deepseek`, `kimi`,
-  `qwen` (each its row's `secret`), `gemini` (`gemini-api-key`), `telegram` (`telegram-bot-token`, the bot for `bin/chat`, .ade/context/chat.md), with stored or missing and what the tool still needs for `bin/agent`. Never a value. `key_tools`, `key_secret` and
+  `qwen`, `glm`, `minimax` (each its row's `secret`), `gemini` (`gemini-api-key`), `telegram` (`telegram-bot-token`, the bot for `bin/chat`, .ade/context/chat.md), with stored or missing and what the tool still needs for `bin/agent`. Never a value. `key_tools`, `key_secret` and
   `key_source` are in `bin/lib.sh`; a key tool with no provider row would show "not connected yet"; `gemini` is the Gemini CLI
   engine (story E1) and shows what it still needs (a sign-in counts as well as a key).
 - `bin/keys set <tool|name>` reads the key from a hidden prompt or stdin through `bin/secret --set`; `bin/keys forget <tool|name>`

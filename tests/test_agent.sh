@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/agent's printer (bin/agent.py): what a delegated run's output may show. Story SP2: Kimi and Qwen key shapes.
+# bin/agent's printer (bin/agent.py): what a delegated run's output may show. Stories SP2 and SP4: the vendors' key shapes.
 # bash tests/test_agent.sh [check ...] runs only the named checks (all of them by default). No vendor is reached.
 . "$(dirname "$0")/helpers.sh"
 redact() { python3 -I "$REPO/bin/agent.py" --redact; }
@@ -35,6 +35,19 @@ kimi_qwen_redaction() {
   done
 }
 
+# SP4 AC5: neither Z.ai nor MiniMax documents a key shape (engines.md), so their keys are hidden wherever they are named
+# as one, whatever they look like: short, dotted, or with the characters a token may hold
+glm_minimax_redaction() {
+  local G1 G2 M1 M2 out k l
+  G1="$(aln 11)4"; G2="$(aln 12)7.$(aln 9)"; M1="$(aln 9)2"; M2="$(aln 10)5.$(aln 8)_$(aln 6)-$(aln 5)"
+  out="$(printf 'x-api-key: %s\nAuthorization: Bearer %s\nZAI_API_KEY=%s\nGLM_API_KEY: %s\nMINIMAX_API_KEY="%s"\nANTHROPIC_AUTH_TOKEN=%s\n{"ANTHROPIC_AUTH_TOKEN": "%s"}\nBearer %s\n' \
+    "$G1" "$M2" "$G2" "$G1" "$M2" "$M1" "$G2" "$M1" | redact)"
+  for k in "$G1" "$G2" "$M1" "$M2" "${G2#*.}" "${M2#*.}"; do printf '%s' "$out" | grep -qF -- "$k" && fail "a key is shown: $k in [$out]"; done
+  assert_eq "$(printf '%s\n' "$out" | grep -c '<hidden key>')" "8" "each key is hidden [$out]"
+  for l in "x-api-key: <hidden key>" "ZAI_API_KEY=<hidden key>" "GLM_API_KEY: <hidden key>" 'MINIMAX_API_KEY="<hidden key>"'; do
+    printf '%s\n' "$out" | grep -qxF -- "$l" || fail "the name stays, only its value is hidden: [$l] in [$out]"; done
+}
+
 # SP2 fix round: a long single line is redacted in linear time (it was quadratic)
 redaction_is_linear() {
   local f t; f="$(mktemp)"
@@ -49,6 +62,6 @@ print(int((time.time() - s) * 1000))' "$REPO/bin/agent.py" "$f")" || fail "redac
 }
 
 
-ALL="kimi_qwen_redaction redaction_is_linear"
+ALL="kimi_qwen_redaction glm_minimax_redaction redaction_is_linear"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok

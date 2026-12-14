@@ -277,7 +277,7 @@ hands read-only work to a **role**, and the hub decides which model runs it:
 ```bash
 bin/roles                                                  # each role, its model, why any candidate was skipped
 bin/keys                                                   # each AI tool: key stored or missing, and what it still needs
-bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, gemini)
+bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, glm, minimax, gemini)
 bin/keys set fishaudio                                     # a key of your own: any name, read with bin/secret fishaudio
 bin/agent --role reviewer --folder projects/app < task.md  # the task comes on stdin, never as an argument
 ```
@@ -318,11 +318,11 @@ hosts ask first. Details: `.ade/context/access.md`.
 
 ## Keeping your keys safe
 
-- **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, gemini, telegram):
-  `ade keys` lists them and asks for the missing ones, or `bin/keys set <tool>` sets one; both ask at a hidden prompt.
-  Any other secret, such as a name from `bin/init --secret` or a server password: `bin/secret --set <name>`, the same
-  hidden prompt and store. Never put a key on a command line, in a chat with an agent, or in a file such as `.env`:
-  agents are told never to ask for one.
+- **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, glm, minimax,
+  gemini, telegram): `bin/keys set <tool>` sets any of them; `ade keys` lists them all and asks for a missing DeepSeek, GLM
+  or Gemini key. Both ask at a hidden prompt. Any other secret, such as a name from `bin/init --secret` or a server
+  password: `bin/secret --set <name>`, the same hidden prompt and store. Never put a key on a command line, in a chat
+  with an agent, or in a file such as `.env`: agents are told never to ask for one.
 - **It lives in a real secret store.** The macOS Keychain by default; on Linux a file store only you can read
   (folders `0700`, files `0600`; `bin/doctor` calls it the weaker store). Choose `pass` with `HUB_SECRET_STORE` in
   `hub.conf`, the only place that can set it (pass commits the encrypted entry to its own git repo, if you keep one).
@@ -391,8 +391,8 @@ bin/keys receive https://us.onetimesecret.com/secret/…   # the recipient: fetc
 
 ## Providers behind Claude Code
 
-A focus session can run Claude Code against DeepSeek instead of Anthropic; Kimi (Moonshot AI) and Qwen (Alibaba Cloud
-Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
+A focus session can run Claude Code against DeepSeek instead of Anthropic; Kimi (Moonshot AI), Qwen (Alibaba Cloud
+Model Studio), GLM (Z.ai) and MiniMax have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
 `--agents` and session end work as before; only the endpoint and models change. Rows live in `bin/lib.sh`
 (contract: `.ade/context/providers.md`).
 
@@ -421,8 +421,9 @@ Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, s
   your Anthropic default. Claude Code's first-run prompts may show once there.
 - **Data sharing:** everything the session reads goes to DeepSeek (code, notes, tool output). That is the owner's
   decision per hub, recorded in ADR 0002; do not use it for client work.
-- Kimi and Qwen are disabled until they pass the same checks as DeepSeek: every feature is a no-go until the owner's
-  live spike records a verdict in `.ade/context/engines.md`. Both are owner-only too (`bin/keys set kimi|qwen`).
+- Kimi, Qwen, GLM and MiniMax are disabled until they pass the same checks as DeepSeek: every feature is a no-go until
+  the owner's live spike records a verdict in `.ade/context/engines.md`. All four are owner-only too
+  (`bin/keys set kimi|qwen|glm|minimax`). MiniMax's guide asks for an M Plan key, and its data terms could not be read.
   Meta is not offered.
 
 ## What a hub has

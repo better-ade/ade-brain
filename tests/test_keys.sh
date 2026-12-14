@@ -4,7 +4,7 @@
 make_hub; cd "$HUB"; stub_security
 K=sk-test-VALUE-123
 out=$(bin/keys) || fail "list"
-for t in anthropic deepseek kimi qwen gemini; do echo "$out" | grep -qE "^$t " || fail "no $t line [$out]"; done
+for t in anthropic deepseek kimi qwen glm minimax gemini; do echo "$out" | grep -qE "^$t " || fail "no $t line [$out]"; done
 echo "$out" | grep -E '^deepseek ' | grep -q missing || fail "deepseek starts missing [$out]"
 echo "$out" | grep -E '^anthropic ' | grep -q missing || fail "anthropic starts missing [$out]"
 echo "$out" | grep -A2 -E '^anthropic ' | grep -qi "claude login" || fail "without a key anthropic uses the Claude login [$out]"
@@ -122,7 +122,7 @@ set_no_value() {
   git grep --untracked -qF -- "$V" && fail "the value is in the hub (git grep)"
   rm -rf "$FH" "$W" "$W.log"
 }
-# --- story SP2: Kimi and Qwen keys; GLM and Muse gone ---
+# --- story SP2: Kimi and Qwen keys; Muse gone ---
 kimi_qwen_keys() {
   local t n out V="$K-sp2-$$"
   for t in kimi qwen; do bin/keys forget "$t" >/dev/null 2>&1; done
@@ -212,18 +212,69 @@ other_key_name_ascii() {
   cmp -s "$STORE" "$STORE.k4a" || fail "a refused name changed the store"
   rm -f "$STORE.k4a"; return 0
 }
-# glm and muse are no tools (story SP2); ade-cli still reads "<name> stored" as their provider key, so neither is a name
-# for a key of your own (story K4, review F1 (a))
-glm_muse_gone() {
-  local t out; out=$(bin/keys)
-  for t in glm muse; do echo "$out" | grep -qE "^$t " && fail "bin/keys lists $t [$out]"
-    printf 'x\n' | bin/keys set "$t" >/dev/null 2>&1; assert_eq "$?" 2 "bin/keys set $t is refused"
-    bin/secret --has "$t" && fail "bin/keys set $t stored it"; done
-  . bin/lib.sh; key_secret glm >/dev/null && fail "glm has a key name"; key_secret muse >/dev/null && fail "muse has a key name"
-  case " $(key_tools) " in *" glm "*|*" muse "*) fail "glm or muse is a key tool [$(key_tools)]" ;; esac
+# --- story SP4: GLM and MiniMax keys ---
+glm_minimax_keys() {
+  local t n src out V="$K-sp4-$$"
+  for t in glm minimax; do bin/keys forget "$t" >/dev/null 2>&1; done
+  out=$(bin/keys) || fail "list"
+  for t in glm minimax; do case "$t" in glm) src="z.ai, a Standard API key (pay as you go)" ;; *) src="platform.minimax.io, an M Plan key" ;; esac
+    echo "$out" | grep -E "^$t " | grep -q missing || fail "$t starts missing [$out]"
+    echo "$out" | grep -A2 -E "^$t " | grep -qF "$src" || fail "the list says where to get the $t key [$out]"; done
+  for t in glm minimax; do n="$t-api-key"; printf '%s-%s\n' "$V" "$t" | bin/keys set "$t" >o 2>e || fail "set $t [$(cat e)]"
+    assert_eq "$(bin/secret "$n")" "$V-$t" "$t is stored under $n"; grep -qF -- "$V" o e && fail "set $t printed the key"
+    bin/secret --has "$t" && fail "set $t stored a key of your own named $t"
+    # the tool's secret name is no name for a key of your own either
+    printf 'x\n' | bin/keys set "$n" >/dev/null 2>&1; assert_eq "$?" 2 "bin/keys set $n is refused"
+    assert_eq "$(bin/secret "$n")" "$V-$t" "a refused name left the $t key alone"; done
+  out=$(bin/keys); echo "$out" | grep -qF -- "$V" && fail "list printed a key"
+  for t in glm minimax; do echo "$out" | grep -qxE "$t +stored +$t-api-key" || fail "$t is stored, as a tool [$out]"
+    echo "$out" | grep -A2 -E "^$t " | grep -q "not usable yet" || fail "a stored key does not enable $t [$out]"
+    echo "$out" | grep -qF "bin/secret $t " && fail "$t is listed as a key of your own [$out]"; done
+  grep -qF -- "$V" "$STORE.argv" && fail "a key reached a security argument"
+  for t in glm minimax; do bin/keys forget "$t" >/dev/null 2>&1 || fail "forget $t"; bin/secret --has "$t-api-key" && fail "forget $t left the key"; done
   return 0
 }
-readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys
+# SP4 fix round: a hub that stored a key of its own as "minimax" before minimax was a tool (a tool's bare name): the list, set
+# and forget say so, with commands that work, and nothing is renamed, moved or removed
+own_key_under_tool_name() {
+  local O="$K-own-$$" N="$K-tool-$$" FH out w t; FH="$(mktemp -d)"; chmod 700 "$FH"
+  fs() { HOME="$FH" AGENT_SECRETS_DIR= AGENT_PLATFORM=linux "$@"; }   # the file store: the Keychain stub cannot list
+  says() { printf '%s\n' "$1" | grep -q "own.*stored as $2:.*bin/secret $2 reads it.*bin/secret --forget $2 removes it"; }
+  out=$(fs bin/keys); says "$out" minimax && fail "a note with no such secret [$out]"
+  printf '%s\n' "$O" | fs bin/secret --set minimax >/dev/null 2>&1 || fail "the own minimax key is stored"
+  # the list: the tool stays missing, and the next lines name the own key, once
+  out=$(fs bin/keys); echo "$out" | grep -qE "^minimax +missing +minimax-api-key" || fail "the own key is not the tool's [$out]"
+  says "$(echo "$out" | awk '/^minimax /{p=1; print; next} /^[^ ]/{p=0} p')" minimax || fail "the list does not name the own minimax key [$out]"
+  assert_eq "$(echo "$out" | grep -c 'stored as')" 1 "one note, for the one tool it is about"
+  # forget with no tool key: still exit 1, and it says what is stored
+  out=$(fs bin/keys forget minimax 2>&1); assert_eq "$?" 1 "no tool key to forget"
+  echo "$out" | grep -q "no key stored for minimax" || fail "forget says the tool has no key [$out]"; says "$out" minimax || fail "forget does not name the own key [$out]"
+  assert_eq "$(fs bin/secret minimax)" "$O" "forget left the own key"
+  # set: the tool's key is stored next to it
+  out=$(printf '%s\n' "$N" | fs bin/keys set minimax 2>&1) || fail "set minimax [$out]"; says "$out" minimax || fail "set does not name the own key [$out]"
+  assert_eq "$(fs bin/secret minimax)/$(fs bin/secret minimax-api-key)" "$O/$N" "both are stored, each under its name"
+  w=$(fs bin/keys); says "$w" minimax || fail "the list names the own key next to a stored tool key [$w]"
+  # forget with a tool key: only that one goes, and the own one is named
+  out="$out$w$(fs bin/keys forget minimax 2>&1)"; fs bin/secret --has minimax-api-key && fail "forget removed nothing"
+  says "$(fs bin/keys forget minimax 2>&1)" minimax || fail "forget names the own key"; assert_eq "$(fs bin/secret minimax)" "$O" "the own key is still there"
+  printf '%s' "$out" | grep -qF -e "$O" -e "$N" && fail "a value was printed"
+  # the command it names removes it; then nothing is said. The same for any tool's bare name, the first (optional) one too
+  fs bin/secret --forget minimax >/dev/null 2>&1 || fail "the named command removes it"; says "$(fs bin/keys)" minimax && fail "still named after it is gone"
+  for t in anthropic deepseek; do printf '%s\n' "$O" | fs bin/secret --set "$t" >/dev/null 2>&1; says "$(fs bin/keys)" "$t" || fail "a secret under $t is not named"; fs bin/secret --forget "$t" >/dev/null 2>&1; done
+  rm -rf "$FH"; return 0
+}
+# muse is no tool (story SP2); ade-cli still reads "<name> stored" as its provider key, so it is not a name for a key
+# of your own either (story K4, review F1 (a))
+muse_gone() {
+  local out; out=$(bin/keys)
+  echo "$out" | grep -qE "^muse " && fail "bin/keys lists muse [$out]"
+  printf 'x\n' | bin/keys set muse >/dev/null 2>&1; assert_eq "$?" 2 "bin/keys set muse is refused"
+  bin/secret --has muse && fail "bin/keys set muse stored it"
+  . bin/lib.sh; key_secret muse >/dev/null && fail "muse has a key name"
+  case " $(key_tools) " in *" muse "*) fail "muse is a key tool [$(key_tools)]" ;; esac
+  return 0
+}
+readme_keys_safe; set_says_where; set_fail_quiet; set_no_value; kimi_qwen_keys; glm_minimax_keys; own_key_under_tool_name
 other_key_set; other_key_listed; other_key_forget; other_key_name_refused; other_key_scan_unsure
-other_key_keychain_listed; other_key_name_ascii; glm_muse_gone
+other_key_keychain_listed; other_key_name_ascii; muse_gone
 echo ok

@@ -437,6 +437,32 @@ i5_ac1_signed; i5_share_checks_key; i5_ac2_tampered; i5_ac3_unpublished_key; i5_
 i5_ac5_unsigned; i5_ac6_signing_tools
 kp1
 ac6_hygiene; ac6_no_value_leaks; ac7_doctor_and_setup
+# SP4 fix round: a hub that stored a key of its own as "minimax" before minimax was a tool. --all seals each stored name as it
+# is stored; only a typed name means the tool's key, and a key given both ways is sealed once
+share_all_upgrade() {
+  local U R2 O="sk-own-FIVE-$R" N="sk-tool-SIX-$R" G="sk-own-SEVEN-$R" e="$T/up.err" b="$T/up.block" to
+  U="$(person)"; R2="$(person)"; to="$(as "$R2" bin/keys receive --new 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)"; [ -n "$to" ] || fail "no age key for the upgrade receiver"
+  printf '%s\n' "$O" | as "$U" bin/secret --set minimax >/dev/null 2>&1 || fail "the own minimax key is stored"
+  # 1. only the own key: --all seals it
+  echo y | as "$U" bin/keys share "$to" --all --unsigned > "$b" 2> "$e"; assert_eq "$?" 0 "--all with an own minimax key: $(cat "$e")"
+  echo y | as "$R2" bin/keys receive "$b" > "$T/up.o" 2>&1; assert_eq "$?" 0 "the receiver opens it: $(cat "$T/up.o")"
+  assert_eq "$(as "$R2" bin/secret minimax)" "$O" "the own key arrives under its own name"
+  as "$R2" bin/secret --has minimax-api-key && fail "the own key arrived as the tool's"
+  # 2. the tool's key too, and a secret under another tool's bare name: all three go, the typed tool only once
+  printf '%s\n' "$N" | as "$U" bin/keys set minimax >/dev/null 2>&1 || fail "the tool's minimax key is stored"
+  printf '%s\n' "$G" | as "$U" bin/secret --set glm >/dev/null 2>&1 || fail "a secret named glm is stored"
+  R2="$(person)"; to="$(as "$R2" bin/keys receive --new 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)"
+  echo y | as "$U" bin/keys share "$to" minimax --all --unsigned > "$b" 2> "$e"; assert_eq "$?" 0 "minimax and --all: $(cat "$e")"
+  echo y | as "$R2" bin/keys receive "$b" > "$T/up.o" 2>&1; assert_eq "$?" 0 "the receiver opens all three: $(cat "$T/up.o")"
+  assert_eq "$(as "$R2" bin/secret --list | sort | tr '\n' ' ')" "glm minimax minimax-api-key " "each stored name arrives, once"
+  assert_eq "$(as "$R2" bin/secret minimax)/$(as "$R2" bin/secret minimax-api-key)/$(as "$R2" bin/secret glm)" "$O/$N/$G" "each with its own value"
+  grep -qF "the block holds 3 key(s)" "$T/up.o" || fail "the typed tool's key is sealed once: $(cat "$T/up.o")"
+  # 3. a typed tool name alone still means the tool's key, never the own one
+  R2="$(person)"; to="$(as "$R2" bin/keys receive --new 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)"
+  echo y | as "$U" bin/keys share "$to" minimax --unsigned > "$b" 2> "$e"; assert_eq "$?" 0 "a typed minimax: $(cat "$e")"
+  echo y | as "$R2" bin/keys receive "$b" >/dev/null 2>&1; assert_eq "$(as "$R2" bin/secret --list)" "minimax-api-key" "a typed tool name is the tool's key alone"
+}
+share_all_upgrade
 # the template's README documents it; a hub's README is its own (story H4): there the contract file is checked alone
 RM=README.md; ! in_a_hub || RM=""
 [ -z "$RM" ] || assert_contains README.md "bin/keys share" "README documents bin/keys share"; assert_contains docs/index.html "bin/keys share" "the docs page documents bin/keys share"

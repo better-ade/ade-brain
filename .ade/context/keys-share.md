@@ -22,7 +22,8 @@ Tests: `tests/test_keys_share.sh` (AC1-7; I5: `i5_*`; KP1: `kp1_*`; KP2: `kp2_*`
     read is skipped with a note on stderr. None left: exit 1, nothing on stdout. Tests: with
     `AGENT_PLATFORM_TEST=1`, only `AGENT_GITHUB_KEYS_URL` (a plain path or a URL, `{user}` replaced by the user name);
     unset, `github_keys` fails and nothing is fetched.
-  - Names: a `key_tools` tool (mapped by `key_secret`) or a stored secret name; `--all` adds every `secret_names`. A name
+  - Names: a typed name is a `key_tools` tool (mapped by `key_secret`) or a stored secret name; `--all` adds every
+    `secret_names` exactly as stored, never mapped (a secret of your own may have a tool's bare name). Each is sealed once. A name
     that is neither (or not stored) exits 1 and is not repeated. None given: exit 2.
   - Shows each recipient key's fingerprint (`ssh-keygen -lf -`) on stderr and asks `[y/N]`, the answer read from stdin;
     anything but y/yes exits 1, nothing printed.
