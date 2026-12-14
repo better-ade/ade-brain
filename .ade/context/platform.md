@@ -32,6 +32,8 @@ The same hub runs on macOS and on Linux (Ubuntu, a VPS). Every macOS-only call i
   argument of another program, in a child's environment, or in a log.
 
 ## Scheduled jobs (`bin/schedule`)
+- `install` is a person's (story CT2): in an agent session (`in_agent_session`) it exits 2, writing and loading nothing, a
+  dry install too. `status` and `uninstall` still answer there.
 - macOS: launchd, unchanged (`launchd_bootout`, `launchd_bootstrap`, `launchd_loaded` in `bin/lib.sh`).
 - `bin/chat stop` disables the chat job through the layer: `launchd_disable` + `launchd_bootout` on macOS,
   `systemctl --user disable --now ade-<hub>-chat.service` on Linux. The chat job (both platforms) needs `HUB_CHAT=telegram`

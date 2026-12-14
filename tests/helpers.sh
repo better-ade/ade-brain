@@ -31,6 +31,8 @@ make_hub() {
   local v; for v in $(compgen -e); do case "$v" in ANTHROPIC_*|CLAUDE_CODE_USE_*|CLAUDE_CODE_OAUTH_TOKEN) unset "$v" ;; esac; done
   # nor a tester's ADE terminal or terminal choice: bin/work would open a real ADE sub-terminal (story W1)
   unset ADE_HOOK_BIN ADE_HOOK_PORT ADE_HOOK_TOKEN ADE_PTY_ID AGENT_TERMINAL
+  # nor an agent session the tests run in: some commands are refused there (story CT2); a test of that sets its own
+  unset $(. "$REPO/bin/lib.sh"; agent_session_vars)
   # the macOS behaviour (Keychain, launchd, Terminal) with the stubs the tests give, on any machine; tests/test_platform.sh
   # runs the Linux behaviour (story V1). GNU or BSD tools underneath are the machine's own.
   export AGENT_PLATFORM=macos AGENT_PLATFORM_TEST=1   # the override only counts with the test flag (bin/lib.sh)

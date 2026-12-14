@@ -13,7 +13,8 @@ history** of the work and runs Claude Code agents that know them. Client code st
    `ade hub import` runs it for you). `ollama pull nomic-embed-text` and `bin/brain index` for searchable memory.
 3. `ade doctor` (the hub's `bin/doctor`) until what you need is OK. AI tool keys: `ade keys` asks for the missing ones
    at a hidden prompt. Other secrets `bin/doctor` checks: `bin/secret --set <name>`.
-4. `bin/schedule install`: the weekday morning briefing, `bin/monitor` and `bin/sync --auto` (both every 30 minutes).
+4. `bin/schedule install`, in your own terminal (an agent session cannot run it): the weekday morning briefing,
+   `bin/monitor` and `bin/sync --auto` (both every 30 minutes).
    Auto sync off: `HUB_AUTO_SYNC=0` in `hub.conf`, then `bin/schedule install` again. On an ADE Computer,
    `bin/schedule run` runs the jobs that install recorded.
 

@@ -451,7 +451,7 @@ Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, s
   `bin/monitor` job. The hub root is never told. The template's placeholder lines (`Updated: (…)`) do not count as a
   STATE line (story S2). `bin/doctor` shows the interval.
 - **Dispatching ready tickets**: `bin/dispatch <folder>` starts a focus builder (`bin/work --role builder`) for each low- or medium-risk `ready_to_start` ticket in the checkout's BMAD `tickets next`, up to `HUB_DISPATCH_MAX` (1 by default, at most 2) running builders hub-wide; high-risk and `hitl` tickets wait for the owner, who starts one with `bin/dispatch --approve <ref> <folder>` at an interactive terminal (typing the ref back) (`.ade/context/dispatch.md`).
-- **Scheduled jobs** (`bin/schedule install`, launchd): the weekday morning briefing (`bin/briefing`, Haiku, read-only);
+- **Scheduled jobs** (`bin/schedule install`, launchd; a person runs it, an agent session is refused): the weekday morning briefing (`bin/briefing`, Haiku, read-only);
   `bin/monitor` every 30 minutes (with `HUB_MONITOR_TRIAGE=1`, a new ALERT gets one read-only triage by the monitor
   role, its report under `reports/monitor/`); and `bin/sync --auto` every 30 minutes; with `HUB_CHAT=telegram`, the chat job.
   On an ADE Computer, which has no systemd, install records the jobs and `bin/schedule run` runs them.
