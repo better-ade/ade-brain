@@ -1,11 +1,11 @@
 #!/bin/bash
-# bin/monitor: run every folder's read-only monitors; journal when the status line changes, and once per ALERT; notify on ALERT.
+# bin/monitor: run every folder's read-only monitors; journal when the status line changes, once per new ALERT line, and when a CLEARED line appears; notify on ALERT.
 # A monitor is an executable projects/<x>/monitors.d/*.sh or ops/<x>/monitors.d/*.sh: read-only, its first output line is
-# the status (an optional leading timestamp is ignored), lines starting with ALERT alert. Runs under launchd every 30
+# the status (an optional leading timestamp is ignored), lines starting with ALERT alert, and a line "CLEARED <text>" closes the earlier "ALERT <text>" (bin/open-alerts). Runs under launchd every 30
 # minutes (bin/schedule) with the plist's PATH only, killed after MONITOR_TIMEOUT seconds (300). A new ALERT notifies: on
 # macOS a desktop notification (unless MONITOR_QUIET=1), on Linux an event to main in the hub log (bin/notify, story C6;
 # a chat channel forwards it), written once per ALERT.
-# State per monitor in $ST: <key> (last output), <key>.status (status line, leading timestamp stripped), <key>.alert (present while alerting).
+# State per monitor in $ST: <key> (last output), <key>.status (status line, leading timestamp stripped), <key>.alerts (the ALERT lines of the last run).
 # Story M1: with HUB_MONITOR_TRIAGE=1 in hub.conf (default off), a new ALERT gets one read-only triage by the monitor role:
 # bin/agent --role triage --folder <folder>, the task on stdin (the hub's .ade/agents/monitor.md, else a built-in role
 # text, then the monitor output marked as untrusted data). One at a time, each capped by AGENT_TIMEOUT (bin/agent). The
@@ -46,10 +46,14 @@ for m in "$H"/projects/*/monitors.d/*.sh "$H"/ops/*/monitors.d/*.sh; do
   status="$(echo "$out" | head -1 | sed -E 's/^([A-Z][a-z]{2} [0-9:]{4,5} [A-Z]{2,4}|[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:]{4,8}Z?) *\| *//')"
   say=""; [ -f "$ST/$key.status" ] || say=1   # first run
   [ "$status" != "$(cat "$ST/$key.status" 2>/dev/null)" ] && say=1; printf '%s' "$status" > "$ST/$key.status"
-  alert=0
-  if echo "$out" | grep -q '^ALERT'; then
-    if [ ! -e "$ST/$key.alert" ]; then : > "$ST/$key.alert"; say=1; alert=1; fi
-  else rm -f "$ST/$key.alert"; fi
+  # every ALERT line is tracked: journal when one is new (not in the last run's set); a CLEARED line is journaled when it appears
+  alert=0; now_alerts="$(echo "$out" | grep '^ALERT' | sort -u)"
+  if [ -n "$now_alerts" ]; then
+    new_alerts="$(comm -13 <(sort -u "$ST/$key.alerts" 2>/dev/null) <(printf '%s\n' "$now_alerts"))"
+    [ -n "$new_alerts" ] && { say=1; alert=1; }
+    printf '%s\n' "$now_alerts" > "$ST/$key.alerts"
+  else rm -f "$ST/$key.alerts"; fi
+  echo "$out" | grep -q '^CLEARED ' && say=1
   [ -n "$say" ] && "$H/bin/journal" "$folder" "monitor $(basename "$m"): $out"
   # at most one triage per run: a later new ALERT waits (<key>.queued) for the next run, dropped if it clears first
   VERDICT=""

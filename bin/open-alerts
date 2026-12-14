@@ -1,0 +1,18 @@
+#!/bin/bash
+# bin/open-alerts [folder]: the ALERT lines in the journal that no later CLEARED line closes, oldest first, with the date first seen.
+# "ALERT CI failing: <repo> <branch> (<workflow>)" is closed by "CLEARED CI: <repo> <branch> (<workflow>)"; any other
+# "ALERT <text>" by "CLEARED <text>". Journals without CLEARED lines list every ALERT, as before. Read-only.
+. "$(dirname "$0")/lib.sh"; H="$(hub_root)"
+files=$(ls "$H"/journal/20*.md 2>/dev/null); [ -n "$files" ] || exit 0
+awk -v f="${1:-}" '
+  /^## /{h=$0; d=substr(FILENAME, length(FILENAME)-12, 10); next}
+  /^(ALERT|CLEARED) /{
+    if (f != "" && index(h, f) == 0) next
+    line=$0; kind=($1 == "ALERT") ? "A" : "C"
+    sub(/^(ALERT|CLEARED) /, "", line)
+    if (line ~ /^CI failing: /) { sub(/^CI failing: /, "CI: ", line) }
+    if (kind == "A") { if (!(line in open)) { open[line]=1; since[line]=d; order[++n]=line; idx[line]=n } }
+    else if (line in open) delete open[line]
+  }
+  END{ for (i=1;i<=n;i++) { l=order[i]; if ((l in open) && idx[l]==i) { out=l; if (l ~ /^CI: /) sub(/^CI: /, "CI failing: ", out); print "ALERT " out " (since " since[l] ")" } } }
+' $files
