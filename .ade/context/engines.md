@@ -433,7 +433,8 @@ Claude Code reads more than the folder a session starts in. `provider_checkout_r
 
 - **How the folders are found:** from the `.git` entry and its `commondir` file, not with `git`. So inherited `GIT_DIR`,
   `GIT_WORK_TREE` or `GIT_COMMON_DIR`, a missing git and a folder git refuses (another owner) change nothing.
-- **Fails closed:** a `.git` file that cannot be read, or that points at a folder that is gone (`git worktree repair` mends it).
+- **Fails closed:** a `.git` file that cannot be read, or that points at a folder that is gone. After a move,
+  `git worktree repair` in the main checkout mends it; if git has pruned the worktree, add it again (`git worktree add`).
 - **No refusal:** no `.git` at all (only the starting folder's settings count); a submodule (its own root, with no other
   checkout); a bare repository's worktree, unless the bare folder is named `.git`: then the folder that holds it is checked.
 - **Refused on purpose, though the docs do not say it loads:** local settings at a worktree's own root when the session starts

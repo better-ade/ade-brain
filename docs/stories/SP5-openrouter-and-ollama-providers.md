@@ -102,6 +102,10 @@ round on 2026-12-14 ("yes please"), limited to criteria 12 to 15 and their docs.
 `sp5_documented` (criterion 9) also checks that README, ADR 0002 and engines.md hold the same list of what is not seen, and
 that engines.md states the two conditions for an ollama go line.
 
+**Third round, tests and one doc line** (owner, 2026-12-14, "yes please"). No change to `bin/`. tests/test_providers.sh parses
+on bash 3.2 again (macOS CI runs it there); the "not seen" list check in `sp5_documented` can fail; engines.md says when
+`git worktree repair` helps and when the worktree has to be added again.
+
 So "stays on this machine" in the table above holds for a local model, within what criteria 10, 13 and 14 cover.
 
 ## Design (the builder may change how, not what)

@@ -1012,7 +1012,7 @@ cloud_ids_refused() {
     out=$(with_go ollama dry --provider ollama --agent-model "$id" projects/cl5 2>&1); assert_eq "$?" "2" "--agent-model"; said --agent-model; quiet --agent-model
     for v in main small slot; do   # the last place every id passes
       printf '{}' > "$S/src.json"; rm -f "$S/dst.json"
-      out=$( HUB_OLLAMA_MODEL="$OL_ID"; m="$OL_ID"; s="$OL_ID"; case "$v" in main) m="$id" ;; small) s="$id" ;; *) HUB_OLLAMA_MODEL="$id" ;; esac
+      out=$( HUB_OLLAMA_MODEL="$OL_ID"; m="$OL_ID"; s="$OL_ID"; case "$v" in (main) m="$id" ;; (small) s="$id" ;; (*) HUB_OLLAMA_MODEL="$id" ;; esac
         provider_settings_write "$S/src.json" "$S/dst.json" ollama "$m" "$s" 2>&1 ); assert_eq "$?" "2" "provider_settings_write, $v"; said "provider_settings_write, $v"; quiet "provider_settings_write, $v"
       [ ! -e "$S/dst.json" ] || fail "settings were written with a cloud id as $v"; done
   done
@@ -1248,12 +1248,12 @@ sp5_documented() {
     printf '%s\n' "$e" | grep -qF -- "$w" || fail "engines.md's OpenRouter and Ollama section lacks [$w]"; done
   for w in any_model key_fixed HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL openrouter-api-key; do grep -qF -- "$w" "$REPO/.ade/context/providers.md" || fail "providers.md lacks $w"; done
   # the same list of what the hub does not see, in engines.md, ADR 0002 and the README; and what an ollama go line waits for
-  not_seen() { local w t; t="$(tr '\n' ' ' | tr -s ' ' | grep -o "Not seen by the hub:.*")"; for w in '`/model`' "a skill's or command's model" '`fallbackModel`' '`modelOverrides`' "a plugin's agents" '`ollama cp`' "on OpenRouter, an agent file that names another vendor's model"; do
+  not_seen() { local w t; t="$(printf '%s\n' "$2" | tr '\n' ' ' | tr -s ' ' | grep -o "Not seen by the hub:.*")"; for w in '`/model`' "a skill's or command's model" '`fallbackModel`' '`modelOverrides`' "a plugin's agents" '`ollama cp`' "on OpenRouter, an agent file that names another vendor's model"; do
     printf '%s' "$t" | grep -qF -- "$w" || fail "$1 does not list [$w] as not seen"; done; }
-  printf '%s\n' "$e" | not_seen engines.md; printf '%s\n' "$a" | not_seen "ADR 0002"
+  not_seen engines.md "$e"; not_seen "ADR 0002" "$a"
   for w in "Before ollama gets a go line" "OLLAMA_NO_CLOUD=1 was checked on the server"; do printf '%s\n' "$e" | tr '\n' ' ' | tr -d '`' | tr -s ' ' | grep -qF -- "$w" || fail "engines.md lacks [$w]"; done
   in_a_hub && return 0   # the template's README (story H4)
-  readme_section | not_seen README
+  not_seen README "$(readme_section)"
   for w in OpenRouter Ollama HUB_OPENROUTER_MODEL HUB_OLLAMA_MODEL; do readme_section | grep -qF "$w" || fail "README provider section lacks $w"; done
 }
 # AC45 (m5)
