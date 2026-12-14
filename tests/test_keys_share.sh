@@ -101,9 +101,12 @@ ac3_receive_new() {
   echo y | as "$HA" bin/keys share "$(cat "$T/pub")" deepseek > "$T/b3" 2> "$T/e3c"; assert_eq "$?" 0 "share to an age1 key: $(cat "$T/e3c")"
   echo y | as "$HC" bin/keys receive "$T/b3" > "$T/o3d" 2> "$T/e3d"; assert_eq "$?" 0 "the --new identity opens it: $(cat "$T/e3d")"
   assert_eq "$(as "$HC" bin/secret deepseek-api-key)" "$V1" "value arrived through the age identity"
-  # only X25519 age1 keys: a plugin recipient (age1<plugin>1…) is refused
+  # an age1 key is X25519 or post-quantum (story KP1): a plugin recipient (age1<plugin>1…) is refused
   echo y | as "$HA" bin/keys share "age1yubikey1q$(printf 'q%.0s' $(seq 1 57))" deepseek > "$T/o3e" 2> "$T/e3e"; assert_eq "$?" 2 "a plugin age1 recipient is refused"
   assert_eq "$(cat "$T/o3e")" "" "nothing sealed for a plugin recipient"
+  # the same at an X25519 key's length (58 after age1), valid bech32: age would run age-plugin-foo from PATH (story KP1)
+  : > "$LOG"; echo y | as "$HA" bin/keys share age1foo1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qahraas9 deepseek > "$T/o3f" 2> "$T/e3f"
+  assert_eq "$?" 2 "a plugin recipient of an X25519 key's length is refused"; [ ! -s "$LOG" ] || fail "age ran for a plugin recipient: $(cat "$LOG")"
 }
 ac4_refusals() {
   as "$HD" bin/keys receive --new > "$T/o4a" 2> "$T/e4a"
@@ -314,6 +317,72 @@ i5_ac6_signing_tools() {
   grep -q -- "-Y sign .*-n ade-keys" "$SKLOG" && grep -q -- "-Y verify .*-n ade-keys" "$SKLOG" || fail "ssh-keygen signed and verified (namespace ade-keys): $(cat "$SKLOG")"
   ls "$SEEN" | grep -q . || fail "the ssh-keygen wrapper kept the files it was given"
 }
+# --- story KP1: age's post-quantum keys (age1pq1…, 1959 characters): age-keygen -pq on age 1.3, the default from 1.4 ---
+REAL_KG="$(command -v age-keygen)"; BECH='[qpzry9x8gf2tvdw0s3jn54khce6mua7l]'; RX="^age1$BECH{58}\$"; RPQ="^age1pq1$BECH+\$"
+# kp1_keygen <file>: a post-quantum identity, from age-keygen -pq (KGPQ=-pq), else from age-keygen where that makes one
+kp1_keygen() { KGPQ=-pq; "$REAL_KG" -pq -o "$1" 2>/dev/null || { rm -f "$1"; KGPQ=""; "$REAL_KG" -o "$1" 2>/dev/null; }
+  "$REAL_KG" -y "$1" 2>/dev/null | grep -q '^age1pq1'; }
+kp1_pq_key_taken() {
+  assert_eq "${#PQ}" 1959 "a post-quantum age key is 1959 characters"
+  : > "$LOG"; echo y | as "$HA" bin/keys share "$PQ" kimi --as alice > "$T/kb1" 2> "$T/ke1"; assert_eq "$?" 0 "share to a post-quantum age key: $(cat "$T/ke1")"
+  armor_only "$T/kb1" || fail "stdout is the armored block alone (post-quantum): $(cat "$T/kb1")"
+  grep -qxF -- "-a -r $PQ" "$LOG" || fail "age got the whole key: $(cut -c1-120 "$LOG")"
+  grep -qF -- "$PQ" "$T/ke1" && fail "share showed the whole 1959-character key: $(cut -c1-200 "$T/ke1")"
+  grep -qF -- "${PQ:0:40}" "$T/ke1" || fail "share shows the key's start: $(cat "$T/ke1")"
+  "$REAL_AGE" -d -i "$KPD/key.txt" "$T/kb1" | grep -qxF -- "to: $PQ" || fail "the block's to: line holds the whole key"
+  echo y | as "$HP" bin/keys receive "$T/kb1" > "$T/ko1" 2> "$T/kr1"; assert_eq "$?" 0 "the post-quantum identity opens it: $(cut -c1-300 "$T/kr1")"
+  grep -q "not you" "$T/kr1" && fail "a block to the receiver's own post-quantum key is 'not you': $(cat "$T/kr1")"
+  grep -qF "from:    alice (verified: signed by" "$T/kr1" || fail "the signed block verifies: $(cat "$T/kr1")"
+  grep -qF -- "$PQ" "$T/kr1" && fail "receive showed the whole key"
+  assert_eq "$(as "$HP" bin/secret kimi-api-key)" "$V3" "the value arrived through the post-quantum key"
+}
+kp1_malformed_refused() {
+  # one short, one long, upper case, a non-bech32 character (b, i, o, 1) after age1pq1, a plugin form: exit 2, age never run
+  local k n=0 b="${PQ#age1pq1}"
+  for k in "${PQ%?}" "${PQ}q" "$(printf '%s' "$PQ" | tr 'a-z' 'A-Z')" "age1pq1b${b#?}" "age1pq1i${b#?}" "age1pq1o${b#?}" "age1pq11${b#?}" "age1foo1${b#?}"; do
+    n=$((n + 1)); : > "$LOG"; echo y | as "$HA" bin/keys share "$k" kimi --as alice > "$T/km$n" 2> "$T/kme$n"; assert_eq "$?" 2 "malformed key $n is refused: $(cat "$T/kme$n")"
+    assert_eq "$(cat "$T/km$n")" "" "nothing sealed for malformed key $n"; [ ! -s "$LOG" ] || fail "age ran for malformed key $n: $(cut -c1-80 "$LOG")"; done
+}
+kp1_old_age_refused() {
+  # an age before 1.3 reads age1pq1… as a plugin recipient (it would run age-plugin-pq): refused before age seals anything
+  local O="$T/old-age"; mkdir -p "$O"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> %q\n[ "$1" != --version ] || { echo v1.1.1; exit 0; }\nexec %q "$@"\n' "$LOG" "$REAL_AGE" > "$O/age"; chmod +x "$O/age"
+  : > "$LOG"; echo y | PATH="$O:$PATH" as "$HA" bin/keys share "$PQ" kimi --as alice > "$T/kv" 2> "$T/kve"; assert_eq "$?" 1 "age 1.1 does not seal to a post-quantum key: $(cat "$T/kve")"
+  assert_eq "$(cat "$T/kv")" "" "nothing sealed with age 1.1"; grep -q "age 1.3 or later" "$T/kve" || fail "says it needs age 1.3: $(cat "$T/kve")"
+  assert_eq "$(cat "$LOG")" "--version" "age 1.1 is asked its version only"
+}
+kp1_x25519_unchanged() {
+  # an X25519 identity (age-keygen without -pq, up to age 1.3): share signed, receive as "you", the value arrives
+  local HX X; HX="$(person)"; ( umask 077; mkdir -p "$HX/.config/ade/age" ); "$REAL_KG" -o "$HX/.config/ade/age/key.txt" 2>/dev/null
+  X="$("$REAL_KG" -y "$HX/.config/ade/age/key.txt")"
+  case "$X" in age1pq1*) echo "note: kp1_x25519_unchanged: age-keygen makes only post-quantum keys here; the X25519 path runs where it makes one"; return 0 ;; esac
+  [[ "$X" =~ $RX ]] || fail "age-keygen made an X25519 key: $X"
+  echo y | as "$HA" bin/keys share "$X" kimi --as alice > "$T/kx" 2> "$T/kxe"; assert_eq "$?" 0 "share to an X25519 key: $(cat "$T/kxe")"
+  grep -qF "sealing to the age key $X" "$T/kxe" || fail "an X25519 key is shown whole: $(cat "$T/kxe")"
+  echo y | as "$HX" bin/keys receive "$T/kx" > "$T/kxo" 2> "$T/kxr"; assert_eq "$?" 0 "the X25519 identity opens it: $(cat "$T/kxr")"
+  grep -q "not you" "$T/kxr" && fail "an X25519 to: that is the receiver's is 'not you': $(cat "$T/kxr")"
+  assert_eq "$(as "$HX" bin/secret kimi-api-key)" "$V3" "the value arrived through the X25519 key"
+}
+kp1_receive_new_any_age() {
+  # the ac3 flow (receive --new, share to the key it printed, receive) with an age-keygen that makes a post-quantum key,
+  # as age 1.4 does by default (on age 1.3: -pq added, never with -y)
+  local K="$T/kg-pq" HN; HN="$(person)"; mkdir -p "$K"
+  printf '#!/bin/bash\n[ "$1" = -y ] || set -- %s "$@"\nexec %q "$@"\n' "$KGPQ" "$REAL_KG" > "$K/age-keygen"; chmod +x "$K/age-keygen"
+  PATH="$K:$PATH" as "$HN" bin/keys receive --new > "$T/kn" 2> "$T/kne"; assert_eq "$?" 0 "receive --new (post-quantum): $(cat "$T/kne")"
+  [[ "$(cat "$T/kn")" =~ $RPQ ]] && assert_eq "$(awk '{print length($0)}' "$T/kn")" 1959 "--new prints the whole post-quantum key" ||
+    fail "--new prints a post-quantum key: $(cut -c1-80 "$T/kn")"
+  echo y | as "$HA" bin/keys share "$(cat "$T/kn")" kimi --as alice > "$T/knb" 2> "$T/knbe"; assert_eq "$?" 0 "share to the key --new printed: $(cut -c1-300 "$T/knbe")"
+  echo y | PATH="$K:$PATH" as "$HN" bin/keys receive "$T/knb" > "$T/kno" 2> "$T/knr"; assert_eq "$?" 0 "the --new identity opens it: $(cut -c1-300 "$T/knr")"
+  assert_eq "$(as "$HN" bin/secret kimi-api-key)" "$V3" "the value arrived (receive --new, post-quantum)"
+}
+kp1() { HP="$(person)"; KPD="$HP/.config/ade/age"; ( umask 077; mkdir -p "$KPD" )
+  # a skip only where age is older than 1.3: an age of 1.3 or later whose age-keygen made no post-quantum key fails
+  if ! kp1_keygen "$KPD/key.txt"; then local v; v="$("$REAL_AGE" --version 2>/dev/null < /dev/null)"
+    [[ "$v" =~ ^v?([0-9]{1,4})\.([0-9]{1,4}) ]] && (( 10#${BASH_REMATCH[1]} > 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} >= 3) )) &&
+      fail "age $v is 1.3 or later, yet age-keygen made no post-quantum key"
+    echo "skip: KP1 post-quantum tests: this age-keygen makes no post-quantum key (${v:-unknown}; age 1.3 and later do)"; return 0; fi
+  PQ="$("$REAL_KG" -y "$KPD/key.txt")"
+  kp1_pq_key_taken; kp1_malformed_refused; kp1_old_age_refused; kp1_x25519_unchanged; kp1_receive_new_any_age; }
 ac6_hygiene() {
   # an inherited xtrace never prints a value; a block pasted on a terminal gets a prompt
   printf 'y\ny\n' | env SHELLOPTS=xtrace HOME="$HB" bin/keys receive "$T/b5" > "$T/o6a" 2> "$T/e6a"
@@ -356,6 +425,7 @@ i5_hermetic
 ac1_share_receive_ssh; ac2_github_user; ac3_receive_new; ac4_refusals; ac4b_confirm_before_storing; ac5_replace_asks
 i5_ac1_signed; i5_share_checks_key; i5_ac2_tampered; i5_ac3_unpublished_key; i5_ac4_from; i5_forwarded; i5_strict_bytes; i5_trap
 i5_ac5_unsigned; i5_ac6_signing_tools
+kp1
 ac6_hygiene; ac6_no_value_leaks; ac7_doctor_and_setup
 # the template's README documents it; a hub's README is its own (story H4): there the contract file is checked alone
 RM=README.md; ! in_a_hub || RM=""
