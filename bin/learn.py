@@ -15,8 +15,8 @@ import datetime, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from learncheck import (  # noqa: E402  (the checks' one home; imported back under L1's names)
     BIDI, DATES, EMAILS, FILLER, NATIONAL_ID, NOTE_MAX, PHONES, RULE_PATTERNS, SESSION, TOKEN, TOKEN_START, TRIP,
-    TRIPWIRE, WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, fold, norm, parse_work, source_shape, tripwire,
-    work_hash, work_value)
+    TRIPWIRE, WORK_KEYS, WORK_PATTERNS, WORK_SLUG, ZERO, Invalid, cheap, fold, norm, parse_work, source_shape, source_value,
+    tripwire, work_hash, work_value)
 
 ENV = os.environ
 HUB, USER = ENV.get("LEARN_HUB", ""), ENV.get("LEARN_USER", "")
@@ -489,8 +489,7 @@ def cmd_work(args):
     if HERE and scope != HERE:
         die(f"refused: --scope names another scope than this session's folder ({HERE}); nothing stored", 1)
     src = opts["--source"]
-    for name, v in (("note", note), ("source", src)):
-        why = work_value(v)
+    for name, why in (("note", work_value(note)), ("source", source_value(src))):
         if why:
             die(f"refused: the {name} {why}; nothing stored", 1)
     if len(note) > NOTE_MAX:
@@ -501,7 +500,7 @@ def cmd_work(args):
         stored, cited, _ = check_source(src, scope, record=True)
     except Refused as e:
         die(f"refused: the source {e}; nothing stored", 1)
-    if source_shape(stored) or work_value(stored):
+    if source_shape(stored) or source_value(stored):
         die("refused: the source cannot be stored as commit:<repo>@<sha> or <path>:<line>; nothing stored", 1)
     for name, v in (("note", note), ("source", src)):   # gitleaks last: the slowest check
         why = secret(v)
