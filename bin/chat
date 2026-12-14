@@ -9,13 +9,14 @@
 #           why. HUB_CHAT_MODE always wins, manual included. The first auto start tells the owner once, in the chat.
 #           One at a time. Without a terminal (launchd: bin/schedule install with HUB_CHAT=telegram) it starts only
 #           when each channel is locked the same way, whatever HUB_CHAT_MODE says.
-#   stop    end it, and disable and unload the launchd job, which would restart it (bin/schedule install enables it again)
+#   stop    end it, and disable and unload the launchd job, which would restart it (bin/schedule install enables it again);
+#           on an ADE Computer, take it off the jobs bin/schedule run keeps (story CT1)
 #   status  running or stopped, since when, whether the channel connected (and why not), each channel's policy, group count and
 #           "locked to you" or "not locked", and "mode: <mode> (<why>)", the mode a start would use (never ids or the token)
 #   setup   the one-time steps: bot, token, plugin, pairing, allowlist, a test message
 #   test    (story H1) one test message to the paired owner (access.json allowFrom, exactly one id) through the Bot API, then
 #           wait for the owner's reply up to AGENT_CHAT_TEST_TIMEOUT s (default 120, at most 600): exit 0 replied, 1 not.
-#           Refused while the orchestrator runs, its launchd job is loaded or another bin/chat holds the chat lock (held
+#           Refused while the orchestrator runs, its scheduled job is loaded or another bin/chat holds the chat lock (held
 #           for the test). A peek (getUpdates, no offset, confirms nothing) comes first: pending messages for the bot, or a
 #           failed peek, exit 1 and nothing is sent or consumed. The token goes to `curl -q` in a config on stdin, never an
 #           argument or the environment; SSLKEYLOGFILE is cleared.
@@ -30,7 +31,8 @@
 #                                 send the agents' idle/ended/note/quiet events to main to the chat, tagged [<agent>], once
 #                                 each (start runs it every AGENT_CHAT_FORWARD_EVERY s, default 15, 0 = never)
 #   ask                           the question on stdin: Approve/Deny buttons where the channel takes them, else "reply
-#                                 1 <ref> to approve, 2 <ref> to deny"; prints the ref. A secret-looking question: exit 2
+#                                 1 <ref> to approve, 2 <ref> to deny"; prints the ref. A secret-looking question: exit 2.
+#                                 Its lines are kept; `answer` journals only the first (story BR1a-2)
 #   answer --sender <id>          the reply on stdin: "1 <ref>" / "2 <ref>" (always with the ref) or a button's data.
 #                                 It and `to` sit behind permissions.ask (.claude/settings.json): the owner's own Allow
 #   asked <ref>                   pending, approved or denied
@@ -77,7 +79,7 @@ check_channels() {
 # channel_dir <channel>: this orchestrator's own state folder for it (two hubs never share a bot token or allowlist)
 channel_dir() { echo "$S/channels/$1"; }
 # is_session <pid>: a live process that is this hub's channel session (--channels and --remote-control <NAME>)
-is_session() { ps -p "$1" -o command= 2>/dev/null | awk -v n="$NAME" '{for(i=1;i<NF;i++) if($i=="--remote-control" && $(i+1)==n) r=1} / --channels /{c=1} END{exit !(r&&c)}'; }
+is_session() { chat_session_is "$1"; }
 running_pid() { local p; [ -f "$PIDF" ] || return 1; p="$(awk '{print $1; exit}' "$PIDF")"
   case "$p" in ''|*[!0-9]*) return 1 ;; esac; is_session "$p" || return 1; echo "$p"; }
 since() { awk '{print $2; exit}' "$PIDF"; }
@@ -144,11 +146,12 @@ chat_mode() { local c w n=0; MODE="${HUB_CHAT_MODE:-}"; WHY="HUB_CHAT_MODE"; [ -
 session_mode() { ps -p "$1" -o command= 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="--permission-mode") {print $(i+1); exit}}'; }
 refuse_skip() { echo "chat: refused: the orchestrator never skips permissions ($1)" >&2; exit 2; }
 skips() { case "$1" in *dangerously*|*bypassPermissions*) return 0 ;; esac; return 1; }
-# the start lock: a folder holding the holder's pid; a holder that is gone, or is neither bin/chat nor a session, is stale
+# the start lock: a folder holding the holder's pid; a holder that is gone, or is neither a bin/chat nor this hub's session
+# (chat_ours), is stale
 take_lock() { local p; mkdir -p "$S/chat" && chmod 700 "$S/chat" || return 1
   mkdir "$LOCK" 2>/dev/null && { echo $$ > "$LOCK/pid"; return 0; }
   p="$(cat "$LOCK/pid" 2>/dev/null)"; case "$p" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$p" 2>/dev/null && ps -p "$p" -o command= 2>/dev/null | grep -qE 'bin/chat|--channels' && return 1
+  kill -0 "$p" 2>/dev/null && chat_ours "$p" && return 1
   rm -rf "$LOCK"; mkdir "$LOCK" 2>/dev/null && echo $$ > "$LOCK/pid"; }
 refuse() { rm -rf "$LOCK"; echo "chat: $1" >&2; exit "${2:-1}"; }
 PY_CHAT="$(dirname "$0")/chat.py"; PY_EV="$(dirname "$0")/events.py"; ASKS="$S/chat/asks"
@@ -188,6 +191,9 @@ resolve() { local c t; c="$("$H/bin/sessions" 2>/dev/null | awk -v t="$1" 'NR>1 
   printf '%s\n' "$c"; }
 # owner text (a /to message, a question, an answer) comes on stdin, from a quoted heredoc: never a shell argument
 read_text() { local t; [ -t 0 ] && return 1; t="$(cat)"; t="$(printf '%s' "$t" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"; [ -n "$t" ] || return 1; printf '%s' "$t"; }
+# read_lines: as read_text, but a question keeps its lines (`ask`, story BR1a-2): trailing spaces cut, leading blank lines
+# dropped; `answer` journals only its first line
+read_lines() { local t; [ -t 0 ] && return 1; t="$(cat)"; t="$(printf '%s\n' "$t" | sed 's/[[:space:]]*$//' | sed '/./,$!d')"; [ -n "$t" ] || return 1; printf '%s' "$t"; }
 pending() { local f; for f in "$ASKS"/*; do [ -f "$f" ] || continue; case "$f" in *.answer) continue ;; esac
   [ -f "$f.answer" ] || basename "$f"; done; }
 
@@ -305,7 +311,7 @@ case "${1:-}" in
     echo "chat: $NAME on $CHANNELS (pid $$, mode $MODE)" >&2
     # the lock stays with the session (same pid); it is stale once the session is gone
     if [ "$TTY" = 0 ]; then exec "${cmd[@]}" >/dev/null 2>&1; else exec "${cmd[@]}"; fi ;;
-  stop) [ $# -eq 1 ] || usage
+  stop) [ $# -eq 1 ] || usage; RC=0
     # the scheduled job would restart it: disabled through the platform layer (launchd, or systemd on Linux, story V1)
     if [ "$(platform)" = macos ]; then
       if [ -f "$LA/$LABEL.plist" ]; then launchd_disable "$LABEL"; launchd_bootout "$LABEL"
@@ -313,14 +319,17 @@ case "${1:-}" in
     else CU="ade-$(hub_name)-chat.service"
       if [ -e "$(systemd_user_dir)/$CU" ]; then systemd_user disable --now "$CU" >/dev/null 2>&1
         echo "disabled $CU (bin/schedule install enables it again)"; fi
+      # on an ADE Computer bin/schedule run would restart it: chat leaves its record first (story CT1). The session ends
+      # even when the record cannot be changed; exit 1 then
+      if schedule_recorded chat; then
+        if grep -vx chat "$(state_dir)/schedule/run" | schedule_record 2>/dev/null; then echo "took chat off the ADE Computer's jobs (bin/schedule install puts it back)"
+        else echo "chat: cannot change $(state_dir)/schedule/run: the schedule starts the session again in about 30 s" >&2; RC=1; fi; fi
     fi
     if p="$(running_pid)"; then kill "$p" 2>/dev/null; i=0
       while kill -0 "$p" 2>/dev/null; do i=$((i+1)); [ $i -lt 100 ] || { echo "chat: pid $p still runs after 10 s; the pid file is kept" >&2; exit 1; }; sleep 0.1; done
       rm -f "$PIDF"; rm -rf "$LOCK"; echo "stopped (pid $p)"
     else echo "not running"; fi
-    # a session killed outright (KILL) takes its .env watcher with it: the .env goes unless a live session owns it
-    for c in $CHANNELS; do d="$(channel_dir "$c")"; o="$(cat "$d/env.owner" 2>/dev/null)"
-      case "$o" in ''|*[!0-9]*) ;; *) is_session "$o" || rm -f "$d/.env" ;; esac; done ;;
+    chat_env_sweep; exit "$RC" ;;
   status) if [ "${2:-}" = --card ] && [ $# -eq 2 ]; then st=stopped; running_pid >/dev/null && st=running
       agents_view card "$NAME · $st"; exit; fi
     [ $# -eq 1 ] || usage
@@ -453,7 +462,7 @@ EOF
       { [ "$r" = 0 ] || [ "$r" = 3 ]; } || exit 1; ev_py ack $last || exit 1; fi
     exit "$rc" ;;
   ask) [ $# -eq 1 ] || usage; mkdir -p "$ASKS" && chmod 700 "$S/chat" || exit 1
-    q="$(read_text)" || { echo "chat: the question comes on stdin (bin/chat ask <<'EOF' ... EOF)" >&2; exit 2; }
+    q="$(read_lines)" || { echo "chat: the question comes on stdin (bin/chat ask <<'EOF' ... EOF)" >&2; exit 2; }
     # exit 0 = looks like a secret; exit 1 with nothing on stderr = clean; anything else (a crash) is refused (story SC1)
     se="$(printf '%s' "$q" | ev_py secret 2>&1 >/dev/null)"; sr=$?
     [ "$sr" = 0 ] && { echo "chat: refused: the question looks like it holds a secret; nothing sent" >&2; exit 2; }
@@ -495,6 +504,8 @@ EOF
     if [ "$(platform)" = macos ]; then JOB="$LABEL"; launchd_loaded "$LABEL"; else JOB="ade-$(hub_name)-chat.service"
       systemd_user is-active "$JOB" >/dev/null 2>&1; fi && {
       echo "chat: the chat job $JOB is loaded: bin/chat stop, then bin/chat test $c" >&2; exit 1; }
+    # (on an ADE Computer, bin/schedule run: story CT1)
+    if schedule_runs chat; then echo "chat: the ADE Computer's schedule keeps the orchestrator running: bin/chat stop, then bin/chat test $c" >&2; exit 1; fi
     take_lock || { echo "chat: another bin/chat holds the lock $LOCK (pid $(cat "$LOCK/pid" 2>/dev/null)); try again when it is done" >&2; exit 1; }
     trap '[ "$(cat "$LOCK/pid" 2>/dev/null)" != $$ ] || rm -rf "$LOCK"' EXIT
     "$H/bin/secret" --has "$(channel_secret "$c")" 2>/dev/null || { echo "chat: no $c bot token in the Keychain: run bin/keys set $c" >&2; exit 1; }

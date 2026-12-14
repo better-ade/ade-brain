@@ -63,14 +63,15 @@ def main():
                    ("localcommand", "an ssh LocalCommand"), ("askpass", "bin/askpass is ssh's alone"),
                    ("known_hosts", "known_hosts decides which servers ssh trusts"),
                    ("secret_get", "a stored secret read outside bin/secret's rules"),
-                   ("ade/secrets", "the secret store's files"), ("find-generic-password", "a Keychain read")):
+                   ("ade/secrets", "the secret store's files"), ("find-generic-password", "a Keychain read"),
+                   ("op://", "a 1Password read outside bin/secret's rules")):
         if s in low: ask(why)
     # ssh.<name> passes only as bin/secret --set|--has ssh.<name>, as the shell splits it (a comment, an env -i or env -u
-    # in front, or any other command naming it asks)
-    if re.search(r"(^|[^a-z0-9_.-])ssh\.[a-z0-9]", low):
+    # in front, or any other command naming it asks); a . before it counts too: the 1Password item ade.<service>.ssh.<name>
+    if re.search(r"(^|[^a-z0-9_-])ssh\.[a-z0-9]", low):
         if cmds is None: ask("a server password (ssh.<name>) in a command it could not split")
         for c in cmds:
-            if any(re.search(r"(^|[^a-z0-9_.-])ssh\.[a-z0-9]", t.lower()) for t in c) and not \
+            if any(re.search(r"(^|[^a-z0-9_-])ssh\.[a-z0-9]", t.lower()) for t in c) and not \
                     (len(c) == 3 and os.path.basename(c[0]) == "secret" and c[1] in ("--set", "--has")):
                 ask("a server password (ssh.<name>) read outside bin/ssh")
     FAMILY = {"ssh", "scp", "sftp", "sshpass", "rsync", "slogin", "autossh", "mosh", "ssh-copy-id", "sshfs",
