@@ -156,7 +156,12 @@
   <last seen>") every 10 s while the session lives. A start after 3 sessions in a row that each lived under 60 s
   (`chat/service-quick`) gives up: `<state dir>/chat/gave-up`,
   a journal line, "login expired: run claude once ..." to the chat, `launchctl disable` + `bootout` of the job,
-  exit 1. A start from a terminal, or `bin/schedule install` with chat on, clears these files. Tests never reach the Bot API (`AGENT_TELEGRAM_API` in `make_hub`).
+  exit 1. A start from a terminal, or `bin/schedule install` with chat on, clears these files. On an ADE Computer
+  `bin/schedule run` is the service: the same variable, a start 30 s after a session ends, none while `gave-up` exists or
+  another session is on. `bin/chat stop` takes chat out of `<state dir>/schedule/run` (exit 1 when
+  it cannot, the session ends all the same); `bin/chat test` refuses while a
+  live runner has chat (story CT1, `.ade/context/platform.md`). Whose session a pid is: `chat_ours` (`bin/lib.sh`), this hub's session or
+  `bin/chat`, never another hub's. Tests never reach the Bot API (`AGENT_TELEGRAM_API` in `make_hub`).
 
 ## C7 review (adversarial, one fix round)
 - **Owner's Allow:** `.claude/settings.json` (hub root) `permissions.ask` holds `Bash(*bin/chat answer*)`,
