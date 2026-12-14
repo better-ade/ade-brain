@@ -414,6 +414,17 @@ channel_state_env() { case "$1" in telegram) echo "TELEGRAM_STATE_DIR" ;; *) ret
 channel_buttons() { case "$1" in telegram) echo "permission" ;; *) return 1 ;; esac; }
 # chat_running: the hub's chat session is on (a live pid in <state dir>/chat/chat.pid, .ade/context/chat.md)
 chat_running() { local p; p="$(awk 'NR==1{print $1}' "$(state_dir)/chat/chat.pid" 2>/dev/null)"; [[ "$p" =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null; }
+# chat_session_is <pid>: a live process that is this hub's channel session (--channels and --remote-control <its name>).
+# chat_ours <pid>: that, or a bin/chat that may be this hub's, which turns into the session: by this hub's path, or by a
+# relative one, which names no hub. Never another hub's: after a restart an old pid may be anything's.
+chat_session_is() { ps -ww -p "$1" -o command= 2>/dev/null | awk -v n="${HUB_ORCHESTRATOR:-$(hub_name)}" '{for(i=1;i<NF;i++) if($i=="--remote-control" && $(i+1)==n) r=1} / --channels /{c=1} END{exit !(r&&c)}'; }
+chat_ours() { local c h w a; chat_session_is "$1" && return 0
+  h="$(hub_root)/bin/chat"; c="$(ps -ww -p "$1" -o command= 2>/dev/null)"; case "$c " in *"$h "*) return 0 ;; esac
+  read -r -a a <<< "$c"; for w in ${a[@]+"${a[@]}"}; do case "$w" in /*/bin/chat) [ ! "$w" -ef "$h" ] || return 0 ;; /*) ;; bin/chat|*/bin/chat) return 0 ;; esac; done; return 1; }
+# chat_env_sweep: a session killed outright (KILL) takes with it the watcher that deletes its channel's .env (the bot
+# token): the .env goes unless the session that owns it lives
+chat_env_sweep() { local f d o; for f in "$(state_dir)"/channels/*/env.owner; do d="${f%/*}"; o="$(cat "$f" 2>/dev/null)"
+    case "$o" in ''|*[!0-9]*) ;; *) chat_ours "$o" || rm -f "${d:?}/.env" ;; esac; done; return 0; }
 # chat_backoff <seconds> <failed 0|1>: the forwarder's next wait (story R1): doubled after a failed send, up to 8 times
 # AGENT_CHAT_FORWARD_EVERY (default 15), back to it after a run that worked
 chat_backoff() { local b="${AGENT_CHAT_FORWARD_EVERY:-15}" n; case "$b" in ''|*[!0-9]*|0) b=15 ;; esac
@@ -717,8 +728,10 @@ terminal_window() {
 tmux_name() { printf '%s' "$1" | tr '.:' '__'; }
 tmux_hub_session() { echo "ade-$(tmux_name "$(hub_name)")"; }
 # tmux_env: the env -i prefix a tmux session starts with: these variables only. A tmux server keeps the environment it
-# was started with, so a focus session never takes a caller's credentials or switches.
-tmux_env() { local v o=""; for v in HOME PATH TERM LANG LC_ALL USER LOGNAME SHELL TMPDIR SSH_AUTH_SOCK XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; do
+# was started with, so a focus session never takes a caller's credentials or switches. clean_env_names: the list, beside
+# PATH and TERM (bin/schedule run starts its jobs with it too, story CT1).
+clean_env_names() { echo HOME LANG LC_ALL USER LOGNAME SHELL TMPDIR SSH_AUTH_SOCK XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; }
+tmux_env() { local v o=""; for v in PATH TERM $(clean_env_names); do
     [ -n "${!v:-}" ] && o="$o $v=$(provider_sq "${!v}")"; done
   [ -n "${TERM:-}" ] || o="$o TERM=xterm-256color"; printf 'env -i%s' "$o"; }
 # tmux_taken <name>: 0 when a tmux session <name>, or a window <name> in the hub's session, already exists
@@ -743,6 +756,19 @@ systemd_user_dir() { echo "${AGENT_SYSTEMD_USER_DIR:-${XDG_CONFIG_HOME:-$HOME/.c
 systemd_user() { systemctl --user "$@"; }
 # linger_on: user units run without a login session (a server); asks loginctl once
 linger_on() { local u; u="$(id -un)"; loginctl show-user "$u" -p Linger 2>/dev/null | grep -qx 'Linger=yes' || loginctl enable-linger "$u"; }
+# An ADE Computer (story CT1): a container with no user service manager. `bin/schedule install` records the jobs in
+# <state dir>/schedule/run, one per line, and `bin/schedule run` runs them, holding <state dir>/schedule/lock.
+# ade_computer: this machine is one (its image carries the marker file). AGENT_COMPUTER_IMAGE names another marker only
+# with the tests' AGENT_PLATFORM_TEST=1, as AGENT_PLATFORM does.
+ade_computer() { local m=/etc/ade-computer-image; [ "${AGENT_PLATFORM_TEST:-}" != 1 ] || m="${AGENT_COMPUTER_IMAGE:-$m}"; [ -f "$m" ]; }
+schedule_recorded() { grep -qxF -- "$1" "$(state_dir)/schedule/run" 2>/dev/null; }   # <job>
+# schedule_record: the record from stdin, replaced whole (the runner reads it on every turn), 0600
+schedule_record() { local d; d="$(state_dir)/schedule"
+  ( umask 077; mkdir -p "$d" && chmod 700 "$d" && cat > "$d/run.new.$$" && mv "$d/run.new.$$" "$d/run" ); }
+# schedule_on: a live runner holds the lock. schedule_runs <job>: and it has this job (chat: not once it gave up, bin/chat
+# start, story R1)
+schedule_on() { local k; k="$(state_dir)/schedule/lock"; [ -d "$k" ] && ! _sync_lock_stale "$k"; }
+schedule_runs() { schedule_recorded "$1" || return 1; [ "$1" != chat ] || [ ! -e "$(state_dir)/chat/gave-up" ] || return 1; schedule_on; }
 # Secrets (bin/secret, bin/keys): HUB_SECRET_STORE in hub.conf (keychain|pass|file|1password; never the environment),
 # default keychain on macOS and file on Linux: the store never switches by itself when pass appears. The file store lives under
 # ~/.config/ade/secrets/<service>/ (dirs 0700, files 0600, no loose parent up to $HOME; bin/doctor calls it the weaker
