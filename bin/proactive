@@ -8,7 +8,9 @@
 # --allow and --forget ask the person: y/N at a terminal; in an agent session one bin/chat ask and exit 3, then the
 # same command with --ref <ref> after the yes. --yes is refused.
 # Exit 0 done; 1 no, no answer, the tools did not settle, or a model turn started; 2 bad input or refused; 3 asked.
-set -u
+# The hub is the one this script lives in: a caller's $HUB, or a $CDPATH that sends `cd bin` elsewhere, would bring another
+# folder's bin/chat and its yes. Both are dropped, in the tests too (an agent can set AGENT_PLATFORM_TEST).
+set -u; unset HUB CDPATH
 D="$(cd "$(dirname "$0")" && pwd)"; . "$D/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
 umask 077
 usage() { echo "usage: bin/proactive tools [--allow [--server S | NAME...] | --forget [NAME...]] [--ref R]" >&2; exit 2; }
@@ -41,10 +43,11 @@ read_tools() { (
 
 # ask_then <allow|forget> <names, one per line>: the person's yes for exactly these names, or exit (confirm)
 ask_then() {
-  local q arr=() n extra=()
+  local q arr=() n extra=() fix="Name fewer tools: --$1 NAME..."
   q="$(printf '%s\n' "$2" | py ask "$1")" || exit 2
-  [ "${#q}" -le 3500 ] ||
-    die "the question is ${#q} characters, over bin/chat ask's 3,500: nothing changed. Allow one server at a time: --allow --server <server>" 2
+  [ "$1" = allow ] && [ -z "$server" ] && [ ${#names[@]} = 0 ] &&
+    fix="Allow one server at a time (--allow --server <server>), or name fewer tools (--allow NAME...)"
+  [ "${#q}" -le 3500 ] || die "the question is ${#q} characters, over bin/chat ask's 3,500: nothing changed. $fix" 2
   while IFS= read -r n; do arr+=("$n"); done <<EOF
 $2
 EOF

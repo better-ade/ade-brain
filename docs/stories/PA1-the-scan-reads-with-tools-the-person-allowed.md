@@ -77,3 +77,21 @@ story's intent is the same. It also settles these choices:
 - no `--yes`;
 - the 3,500-character ask limit, and `--server`;
 - **new** marks tools not yet on the list.
+
+## Fix round, 2026-12-14 (after the thorough and adversarial reviews)
+What is proposed changed (approved by the owner 2026-12-14, as the coordinator passed it on). Where "The change" above
+lists the words, this note is the current text; the criteria stand.
+- `query` and `fetch` are no longer read verbs: both can carry a write.
+- The first **whole word** must be a read verb (`getaway_book` is not), and an action with `__` in it is not proposed.
+- New **words that may write**: insert, edit, modify, replace, archive, save, post, publish, clear, revoke, invite,
+  approve, submit, rename, copy, import, export, book, pay, accept, decline, drop, subscribe, run. A tool with one
+  anywhere is not proposed. The person may still allow it by name, on their yes.
+
+Fixed, with a test for each:
+- The end of the read works on macOS's own python3 (3.9), and a signal to the reader ends claude too.
+- The hub is the script's own: `HUB` and `CDPATH` are dropped.
+- The list is written under a lock. A link at the lock, or a list that is not UTF-8, is refused.
+- The over-limit refusal gives advice that works for `--server`, for names and for `--forget`.
+
+Open: the ask rules are patterns over a command's text, so they cannot stop a command built from variables. They are
+unchanged here; three wider ones are proposed and wait for the owner's own yes.

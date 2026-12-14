@@ -12,14 +12,19 @@
   proactive.py ask allow|forget           (names on stdin) print the question, the names grouped by server
   proactive.py write <list> add|remove    (names on stdin) add them to the list or remove them, in one rename
 
-The list is one tool name per line, mode 600, in a folder of mode 700; a link there is refused. A name is
+The list is one tool name per line, mode 600, in a folder of mode 700, written under a lock (<list>.lock); a link at any
+of the three is refused. A name is
 mcp__<server>__<action>; built-in tools have no mcp__ and are never listed."""
-import json, os, re, select, signal, subprocess, sys, tempfile, time
+import contextlib, fcntl, json, os, re, select, signal, subprocess, sys, tempfile, time
 
-READ_VERBS = ("get", "list", "search", "read", "query", "find", "fetch", "show", "describe", "count")
+READ_VERBS = ("get", "list", "search", "read", "find", "show", "describe", "count")
 WRITE_WORDS = ("send", "create", "update", "delete", "trash", "forward", "reply", "label", "mark", "move", "share",
                "upload", "download", "write", "add", "remove", "set", "start", "stop", "cancel", "trigger", "execute",
                "apply", "merge", "register", "purchase", "request", "complete", "authenticate")
+# may write: never proposed, but the person may allow one by name
+MAYBE_WRITES = ("insert", "edit", "modify", "replace", "archive", "save", "post", "publish", "clear", "revoke", "invite",
+                "approve", "submit", "rename", "copy", "import", "export", "book", "pay", "accept", "decline", "drop",
+                "subscribe", "run")
 NAME = re.compile(r"mcp__[A-Za-z0-9_.-]{1,250}\Z")
 SERVER = re.compile(r"[A-Za-z0-9_.-]{1,250}\Z")
 HOOK = {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "exit 2"}]}]}}
@@ -45,17 +50,21 @@ def split(name):
     return server, action
 
 
+def words(action):
+    """action's words, lowercased (split on _ - . digits and camelCase)."""
+    return [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+", action)]
+
+
 def proposed(name):
-    a = split(name)[1].lower()
-    return a.startswith(READ_VERBS) and not any(w in a for w in WRITE_WORDS)
+    """its first word is a read verb, and no write or maybe-write word is anywhere in it, even inside a word."""
+    a = split(name)[1]
+    return ("__" not in a and words(a)[:1] and words(a)[0] in READ_VERBS
+            and not any(w in a.lower() for w in WRITE_WORDS + MAYBE_WRITES))
 
 
 def write_word(action):
-    """the first write word that is a whole word of action (split on _ - . and camelCase), else None."""
-    for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+", action):
-        if w.lower() in WRITE_WORDS:
-            return w.lower()
-    return None
+    """the first write word that is a whole word of action, else None."""
+    return next((w for w in words(action) if w in WRITE_WORDS), None)
 
 
 def shown(s):
@@ -66,25 +75,46 @@ def names_in(stream):
     return [n for n in (l.strip() for l in stream) if split(n)]
 
 
+def no_links(path):
+    for p in (os.path.dirname(path), path, path + ".lock"):
+        if os.path.islink(p):
+            raise Refused("%s is a link: refused, nothing changed" % p)
+
+
 def load(path):
-    d = os.path.dirname(path)
-    if os.path.islink(d) or os.path.islink(path):
-        raise Refused("the list (%s) is a link: refused, nothing changed" % path)
+    no_links(path)
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return names_in(f)
+    except UnicodeDecodeError:
+        raise Refused("the list (%s) is not plain text (bytes that are not UTF-8): refused, nothing changed" % path)
     except FileNotFoundError:
         return []
     except OSError as e:
         raise Refused("could not read the list (%s): %s" % (path, e.strerror))
 
 
-def save(path, names):
+@contextlib.contextmanager
+def locked(path):
+    """hold <list>.lock, in the list's own folder (made here), from the read to the rename: one write at a time"""
+    no_links(path)
     d = os.path.dirname(path)
-    if os.path.islink(d) or os.path.islink(path):
-        raise Refused("the list (%s) is a link: refused, nothing changed" % path)
     os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
+    try:
+        fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as e:
+        raise Refused("could not open the list's lock (%s.lock): %s" % (path, e.strerror))
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def save(path, names):   # under locked(path)
+    d = os.path.dirname(path)
+    no_links(path)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tools.")   # mode 600
     try:
         with os.fdopen(fd, "w") as f:
@@ -113,6 +143,21 @@ def timings():
     return t
 
 
+def exited(pid, secs):
+    """wait up to secs for the child pid to end, without reaping it: its id, and so its group's, stays its own. kqueue
+    on macOS (its python3 3.9 has no os.waitid), waitid elsewhere. An error (it has ended already) ends the wait."""
+    try:
+        if hasattr(select, "kqueue"):
+            with contextlib.closing(select.kqueue()) as kq:
+                kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 1, secs)
+            return
+        end = time.monotonic() + secs
+        while time.monotonic() < end and not os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+            time.sleep(0.05)
+    except OSError:
+        pass
+
+
 def stop(p):
     """end the run's own process group: SIGTERM, up to 2 s for claude to exit, then SIGKILL to whatever is left of
     the group while claude's id (still unreaped) holds it."""
@@ -126,14 +171,7 @@ def stop(p):
         except (ProcessLookupError, PermissionError):
             pass
         if sig == signal.SIGTERM:
-            end = time.monotonic() + 2
-            while time.monotonic() < end:
-                try:
-                    if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
-                        break
-                except ChildProcessError:
-                    break
-                time.sleep(0.05)
+            exited(p.pid, 2)
     p.wait()
 
 
@@ -155,6 +193,12 @@ def read(claude):
     argv = [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--no-session-persistence", "--settings", json.dumps(HOOK, separators=(",", ":"))]
     msg = (json.dumps({"type": "user", "message": {"role": "user", "content": "list nothing"}}) + "\n").encode()
+    # a signal to this process only marks it: the loop below ends, and stop() is never cut short
+    marked = []
+    for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        if signal.getsignal(s) != signal.SIG_IGN:   # nohup's choice stays
+            signal.signal(s, lambda n, frame: marked.append(n))
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)   # inherited as ignored, claude would be reaped before stop()
     try:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              start_new_session=True)
@@ -166,6 +210,9 @@ def read(claude):
     why = "the connectors did not settle within %g s: nothing listed" % cap
     try:
         while got is None and not turn:
+            if marked:
+                why = "stopped by a signal: nothing listed"
+                break
             now = time.monotonic() - t0
             if now >= cap:
                 break
@@ -299,9 +346,10 @@ def main(a):
         return 0
     if cmd == "write" and len(a) == 3 and a[2] in ("add", "remove"):
         names = set(names_in(sys.stdin))
-        on = set(load(a[1]))
-        new = on | names if a[2] == "add" else on - names
-        save(a[1], new)
+        with locked(a[1]):
+            on = set(load(a[1]))
+            new = on | names if a[2] == "add" else on - names
+            save(a[1], new)
         k = len(names)
         print("%s %d %s; the list has %d" % ("allowed" if a[2] == "add" else "forgot", k,
                                              "tool" if k == 1 else "tools", len(new)))

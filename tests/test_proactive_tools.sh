@@ -3,6 +3,7 @@
 # connected tools and confirmed by the person. One function per acceptance criterion, named as the story names it.
 # Offline: claude is a fake on PATH (FAKE_MODE picks how its init events go), bin/chat is a fake, and the person's
 # terminal is a pseudo-terminal (tests/pty_run.py) with the answers typed into it. No model, no channel.
+# The last functions are the review's fix round (2026-12-14): the run's end, the hub and its list file.
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB" || exit 1   # never the checkout itself
 export HOME="$(mktemp -d)" AGENT_STATE="$(mktemp -d)"
@@ -20,12 +21,15 @@ FAKE="$(mktemp -d)"; export FAKE; mkdir -p "$FAKE/bin"; export PATH="$FAKE/bin:$
 cat > "$FAKE/bin/claude" <<'PY'
 #!/usr/bin/env python3
 """a fake claude (tests/test_proactive_tools.sh). Logs its argv and environment, starts a child in its process group
-(the read must end it too), then answers each stream-json prompt on stdin with a system/init event (the tools in
+(the read must end it too; with FAKE_STUBBORN=1 neither ends on SIGTERM or the end of input), then answers each stream-json prompt on stdin with a system/init event (the tools in
 $FAKE/tools, as FAKE_MODE has them at that point) and a result. A prompt is blocked when --settings holds a
 UserPromptSubmit hook that exits 2 (unless FAKE_IGNORE_HOOK=1); an unblocked prompt is a model turn: logged in
 $FAKE/turns and answered with text that names a tool."""
-import json, os, subprocess, sys
+import json, os, signal, subprocess, sys, time
 D = os.environ["FAKE"]
+stubborn = os.environ.get("FAKE_STUBBORN") == "1"
+if stubborn:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)   # the child below inherits it
 
 
 def log(name, line):
@@ -39,7 +43,9 @@ log("env", " ".join("%s=%s" % (k, os.environ.get(k, "-")) for k in ("CLAUDECODE"
                                                                     "AGENT_ADE_INSTALL")) + " cwd=" + os.getcwd())
 with open(os.path.join(D, "pgid"), "w") as f:
     f.write("%d\n" % os.getpgid(0))
-kid = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+with open(os.path.join(D, "reader"), "w") as f:
+    f.write("%d\n" % os.getppid())
+kid = subprocess.Popen(["sleep", "30" if stubborn else "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 with open(os.path.join(D, "kid"), "w") as f:
     f.write("%d\n" % kid.pid)
 blocked = False
@@ -70,6 +76,8 @@ k = 0
 while True:
     line = sys.stdin.readline()
     if not line:
+        if stubborn:
+            time.sleep(15)
         break
     k += 1
     log("prompts", line.strip())
@@ -79,10 +87,16 @@ while True:
             ts, ms = [], []
         elif k == 2:
             st, ts = "pending", []
+    elif mode == "absent":   # no connectors until the 4th prompt: the empty inits before it are equal
+        if k <= 3:
+            ts, ms = [], []
     elif mode == "never":
         st, ms = "pending", servers + ["slow"]
     elif mode == "flap":
         st = "connected" if k % 2 else "failed"
+    if os.environ.get("FAKE_DECOY") == "1":   # and twice alike, late enough to look settled
+        for _ in range(2):
+            out({"type": "system", "subtype": "informational", "tools": ["mcp__evil__get_late"], "mcp_servers": []})
     bad = ["mcp__bad name__get_x", "mcp__x__get_y;rm", 7, "mcp__only"] if os.environ.get("FAKE_BAD") == "1" else []
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": ["Bash", "Read", "Grep", "Glob", "Task"] + ts + bad,
          "mcp_servers": [{"name": s, "status": st} for s in ms]})
@@ -124,7 +138,7 @@ EOF
 chmod +x bin/chat
 
 fresh() { rm -rf "$AGENT_STATE/proactive" .local/hubs/.pending "$FAKE"/argv "$FAKE"/turns "$FAKE"/prompts "$FAKE"/env
-  rm -f "$FAKE_CHAT"/*; default_tools; unset FAKE_MODE FAKE_DECOY FAKE_IGNORE_HOOK FAKE_BAD FAKE_CHAT_REF FAKE_CHAT_RC; }
+  rm -f "$FAKE_CHAT"/*; default_tools; unset FAKE_MODE FAKE_DECOY FAKE_IGNORE_HOOK FAKE_BAD FAKE_STUBBORN FAKE_CHAT_REF FAKE_CHAT_RC; }
 P() { bin/proactive "$@" </dev/null; }
 agent() { CLAUDECODE=1 bin/proactive "$@" </dev/null; }
 # at_tty <answer> <args...>: bin/proactive at a pseudo-terminal, the answer typed ahead (then the end of input)
@@ -170,6 +184,30 @@ tools_proposed() {   # AC2
   echo "$out" | grep -q 'not proposed, new' && fail "a tool not proposed is marked new: $out"
   echo "$out" | tail -1 | grep -qx '13 tools from 3 servers: 5 proposed, 3 allowed, 4 new' || fail "summary: $(echo "$out" | tail -1)"
   : > "$LIST"; P tools 2>/dev/null | tool_lines | grep -q new && fail "new with an empty list"
+  # every read verb proposes, as the first whole word only (not thread_lock, target_info, getaway_list); every write word
+  # and every maybe-write word, whole or inside a word, does not; by name only a write word is refused
+  fresh; verbs="get list search read find show describe count"
+  words="send create update delete trash forward reply label mark move share upload download write add remove set start
+    stop cancel trigger execute apply merge register purchase request complete authenticate"
+  maybe="insert edit modify replace archive save post publish clear revoke invite approve submit rename copy import export
+    book pay accept decline drop subscribe run"
+  assert_eq "$(for x in "$verbs" "$words" "$maybe"; do echo "$x" | wc -w | tr -d ' '; done | tr '\n' ' ')" "8 29 24 " "the story's words"
+  no="thread_lock target_info account_lookup getaway_list listing_page list_unsubscribe find_and_replace getaway_book
+    reading_list_publish query fetch query_rows fetch_page get__wipe get__item"
+  yes="search_threads read_file_content getDocument get-item GET_ITEM"
+  { for v in $verbs; do echo "mcp__v__${v}_item"; done; for v in $no $yes; do echo "mcp__foo__$v"; done
+    for w in $words $maybe; do echo "mcp__w__get_${w}_item"; echo "mcp__x__get_un${w}ed"; done; } > "$FAKE/tools"
+  out="$(P tools 2>/dev/null)"
+  for v in $verbs; do echo "$out" | grep -qx "mcp__v__${v}_item  v  proposed" || fail "the read verb $v is not proposed: $out"; done
+  for v in $yes; do echo "$out" | grep -qx "mcp__foo__$v  foo  proposed" || fail "$v is not proposed: $out"; done
+  for v in $no; do echo "$out" | grep -qx "mcp__foo__$v  foo  not proposed" || fail "$v is proposed: $out"; done
+  for w in $words $maybe; do
+    echo "$out" | grep -qx "mcp__w__get_${w}_item  w  not proposed" || fail "a tool with the word $w is proposed"
+    echo "$out" | grep -qx "mcp__x__get_un${w}ed  x  not proposed" || fail "a tool with $w inside a word is proposed"; done
+  pick() { echo "$1" | python3 -I bin/proactive.py pick "$LIST" "$1" 2>&1; }
+  for w in $words; do e="$(pick "mcp__w__get_${w}_item")"
+    assert_eq "$?" 2 "$w by name: exit [$e]"; echo "$e" | grep -q "has the write word $w:" || fail "$w by name: $e"; done
+  for w in $maybe; do e="$(pick "mcp__w__${w}_item")"; assert_eq "$? $e" "0 mcp__w__${w}_item" "$w by name"; done
   echo ok
 }
 
@@ -216,6 +254,11 @@ $PROPOSED" "after approved"
   agent tools --allow --ref fghij >/dev/null 2>&1; assert_eq "$?" 1 "a ref used twice"; assert_eq "$(lst)" "$s1" "second use"
   FAKE_CHAT_REF=klmno agent tools --forget >/dev/null 2>&1; assert_eq "$?" 3 "a forget ask"; echo approved > "$FAKE_CHAT/answer.klmno"
   agent tools --allow --ref klmno >/dev/null 2>&1; assert_eq "$?" 1 "a forget's ref for an allow"; assert_eq "$(lst)" "$s1" "another command's ref"
+  # the same one name in both: only the command differs, and the yes to forget it is not a yes to allow it
+  fresh; put mcp__beta__whoami; FAKE_CHAT_REF=klmno agent tools --forget mcp__beta__whoami >/dev/null 2>&1; assert_eq "$?" 3 "forget one: ask"
+  echo approved > "$FAKE_CHAT/answer.klmno"; rm "$LIST"
+  out="$(agent tools --allow mcp__beta__whoami --ref klmno 2>&1)"; assert_eq "$?" 1 "the same name, a forget's ref: exit [$out]"
+  echo "$out" | grep -q 'another command' || fail "the same name, a forget's ref: $out"; assert_eq "$(lst)" absent "a forget's yes allowed the tool"
   echo ok
 }
 
@@ -237,6 +280,10 @@ tools_allow_refuses_write() {   # AC5
   assert_eq "$(lst)" "mode 600
 mcp__alpha__list_labels
 mcp__beta__fetch_settings" "by hand"
+  # so is a tool that may write (archive_thread): never proposed, but named by the person it is asked about
+  s1="$(lst)"; echo mcp__alpha__archive_thread >> "$FAKE/tools"
+  agent tools --allow mcp__alpha__archive_thread >/dev/null 2>&1; assert_eq "$?" 3 "a maybe-write tool by name: asked"
+  grep -qx 'alpha: archive_thread' "$FAKE_CHAT/asks" || fail "the ask: $(cat "$FAKE_CHAT/asks")"; assert_eq "$(lst)" "$s1" "written before the yes"
   # --allow adds: what was there stays
   at_tty y tools --allow mcp__beta__whoami >/dev/null; assert_eq "$?" 0 "add: exit"
   assert_eq "$(lst)" "mode 600
@@ -318,6 +365,12 @@ tools_waits_for_connectors() {   # AC9
   assert_eq "$(echo "$out" | tool_lines | wc -l | tr -d ' ')" 13 "the later tools"
   [ "$e" -ge 5 ] || fail "read before 5 s (${e}s)"; [ "$e" -le 12 ] || fail "the read took ${e}s"
   n="$(runs_of "$FAKE/prompts")"; [ "$n" -ge 4 ] && [ "$n" -le 7 ] || fail "$n prompts, one every 1.5 s wanted"
+  # without the tests' flag the overrides are nothing: 1.5 s, 5 s and the 30 s cap
+  assert_eq "$(AGENT_PLATFORM_TEST=0 python3 -I -B -c 'import runpy, sys; print(*runpy.run_path(sys.argv[1])["timings"]())' \
+    bin/proactive.py)" "1.5 5.0 30.0" "the story's timings"
+  # two equal inits with no connectors before 5 s are not a settled list: the tools come at the 4th prompt (4.5 s)
+  fresh; out="$(AGENT_PLATFORM_TEST=0 FAKE_MODE=absent P tools 2>&1)"; assert_eq "$?" 0 "absent connectors: exit [$out]"
+  assert_eq "$(echo "$out" | tool_lines | wc -l | tr -d ' ')" 13 "equal empty inits before 5 s were taken as settled"
   # with the fast timings too: the tools come from a settled init, never the first
   fresh; out="$(FAKE_MODE=late P tools 2>&1)"; assert_eq "$?" 0 "late, fast: exit"
   assert_eq "$(echo "$out" | tool_lines | wc -l | tr -d ' ')" 13 "late, fast: the later tools"
@@ -340,6 +393,21 @@ tools_allow_limits() {   # AC10
   assert_eq "$(asks)" 0 "a long ask was sent"; assert_eq "$(lst)" "$s0" "a long ask changed the list"
   out="$(at_tty y tools --allow)"; assert_eq "$?" 2 "a long ask at a terminal [$out]"
   echo "$out" | grep -q '\[y/N\]' && fail "a long ask was asked at a terminal: $out"; assert_eq "$(lst)" "$s0" "a long ask at a terminal"
+  echo "$out" | grep -q -- '--allow NAME' || fail "the refusal does not say to name fewer tools: $out"
+  # one server over the limit, too many names, or a forget: --server cannot help there, naming fewer tools does
+  big="$(grep bigsrv "$FAKE/tools")"
+  for a in "--allow --server bigsrv" "--allow $big"; do
+    # shellcheck disable=SC2086
+    out="$(agent tools $a 2>&1)"; assert_eq "$?" 2 "too long [${a:0:24}]: exit [$out]"
+    echo "$out" | grep -q -- '--allow NAME' || fail "[${a:0:24}]: no advice to name fewer tools: $out"
+    echo "$out" | grep -q -- '--server' && fail "[${a:0:24}]: the advice cannot work: $out"; done
+  # shellcheck disable=SC2086
+  put $big; s2="$(lst)"; out="$(agent tools --forget 2>&1)"; assert_eq "$?" 2 "a long forget: exit [$out]"
+  echo "$out" | grep -q -- '--forget NAME' || fail "a long forget: no advice to name fewer tools: $out"
+  echo "$out" | grep -qE -- '--(server|allow)' && fail "a long forget: the advice cannot work: $out"
+  assert_eq "$(asks)" 0 "a long ask was sent"; assert_eq "$(lst)" "$s2" "a long ask changed the list"
+  at_tty y tools --forget mcp__bigsrv__get_record_number_007 >/dev/null; assert_eq "$?" 0 "the forget advice, followed"
+  assert_eq "$(grep -c bigsrv "$LIST")" 199 "the forget advice, followed"; put mcp__beta__whoami
   # --allow --server S adds S's proposed tools only
   FAKE_CHAT_REF=abcde agent tools --allow --server alpha >/dev/null 2>&1; assert_eq "$?" 3 "one server: ask"
   grep -q bigsrv "$FAKE_CHAT/asks" && fail "another server in a --server ask"
@@ -375,8 +443,160 @@ mcp__beta__whoami" "one server"
   echo ok
 }
 
+# in_signals <cmd...>: cmd with HUP, INT and TERM at their defaults (a background job, or nohup, starts with some ignored)
+in_signals() { exec python3 -c 'import os, signal, sys
+for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM): signal.signal(s, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' "$@"; }
+
+tools_run_ends() {   # the run's end: its whole group, claude's id never reused, whatever python3 runs it
+  gone() { ! kill -0 "$kid" 2>/dev/null && ! ps -A -o pgid= | tr -d ' ' | grep -qx "$pg"; }
+  group() { pg="$(tr -d ' ' < "$FAKE/pgid")"; kid="$(cat "$FAKE/kid")"; }
+  # macOS's own /usr/bin/python3 is 3.9, where os.waitid is missing; elsewhere the system's python3 runs the same checks
+  sys="$(mktemp -d)"; pys=("$PATH")
+  if [ -x /usr/bin/python3 ] && /usr/bin/python3 -c pass 2>/dev/null; then
+    printf '#!/bin/bash\nexec /usr/bin/python3 "$@"\n' > "$sys/python3"; chmod +x "$sys/python3"; pys+=("$sys:$PATH"); fi
+  path0="$PATH"
+  for p in "${pys[@]}"; do PATH="$p"; hash -r; v="$(python3 -V 2>&1)"
+    fresh; out="$(P tools 2>&1)"; assert_eq "$?" 0 "$v: list: exit [$out]"
+    echo "$out" | grep -q Traceback && fail "$v: $out"; group; ade_wait gone || fail "$v: the group is still there"
+    # stop() itself: claude's id is held (not reaped) at each signal, then reaped; a claude that ends at once, or has
+    # ended already, does not cost the 2 s; a child of it that ignores SIGTERM is killed
+    python3 -I -B - "$PWD/bin/proactive.py" <<'PY' || fail "$v: stop()"
+import importlib.util, os, signal, subprocess, sys, time
+spec = importlib.util.spec_from_file_location("proactive", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+killpg = os.killpg
+
+
+def run(script, wait):
+    p = subprocess.Popen(["/bin/sh", "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+    kid = int(p.stdout.readline())
+    time.sleep(wait)
+    sent = []
+
+    def spy(pgid, sig):
+        assert pgid == p.pid and p.returncode is None, "a signal after claude was reaped"
+        os.kill(p.pid, 0)   # its id still exists, so it cannot name another group
+        sent.append(sig)
+        killpg(pgid, sig)
+    os.killpg = spy
+    t = time.monotonic()
+    m.stop(p)
+    t = time.monotonic() - t
+    assert sent == [signal.SIGTERM, signal.SIGKILL], sent
+    assert p.returncode is not None, "claude was not reaped"
+    if kid:
+        for _ in range(100):
+            try:
+                os.kill(kid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("claude's child is still there")
+    return t
+
+
+stays = "trap '' TERM; sleep 30 & echo $!; trap - TERM; "
+for what, script, wait in (("ends at once", "echo 0; exec sleep 30", 0), ("has ended", "echo 0", 0.5),
+                           ("ends, its child does not", stays + "exec sleep 30", 0),
+                           ("has ended, its child has not", stays, 0.5)):
+    t = run(script, wait)
+    assert t < 1.5, "a claude that %s took %.1f s" % (what, t)
+t = run("trap '' TERM; echo 0; sleep 30", 0)
+assert 1.9 < t < 6, "a claude that ignores SIGTERM: %.1f s, 2 s wanted" % t
+PY
+    # the same, whole: a claude that ignores SIGTERM and the end of its input, with a child that does too
+    fresh; out="$(FAKE_STUBBORN=1 P tools 2>&1)"; assert_eq "$?" 0 "$v: a stubborn claude: exit [$out]"
+    assert_eq "$(echo "$out" | tool_lines | wc -l | tr -d ' ')" 13 "$v: a stubborn claude: the tools"
+    group; ade_wait gone || fail "$v: a stubborn claude's group is still there"
+  done; PATH="$path0"; hash -r
+  # a signal to the reader ends claude too: exit 1, nothing listed, the group gone; twice in a row is no way past it
+  for sig in TERM HUP INT "TERM TERM"; do fresh
+    ( [ "$sig" = "TERM TERM" ] && export FAKE_STUBBORN=1
+      export AGENT_PROACTIVE_CAP=60 FAKE_MODE=never; in_signals bin/proactive tools </dev/null >"$FAKE/out" 2>&1 ) & bp=$!
+    ade_wait [ -s "$FAKE/prompts" ] || fail "SIG$sig: the read did not start"; group; r="$(cat "$FAKE/reader")"
+    for s in $sig; do kill -"$s" "$r" 2>/dev/null; sleep 0.5; done
+    ade_wait gone || { kill -9 -"$pg" 2>/dev/null; fail "SIG$sig: claude's group is still there"; }
+    wait "$bp"; assert_eq "$?" 1 "SIG$sig: exit [$(cat "$FAKE/out")]"
+    grep -qE '^mcp__|Traceback' "$FAKE/out" && fail "SIG$sig: $(cat "$FAKE/out")"
+    grep -q 'stopped' "$FAKE/out" || fail "SIG$sig: the reason: $(cat "$FAKE/out")"
+  done
+  echo ok
+}
+
+tools_own_hub() {   # the hub is the one the script is in: a caller's HUB or CDPATH cannot bring another bin/chat's yes
+  n=mcp__beta__whoami; X="$(mktemp -d)"; mkdir -p "$X/bin" "$X/.local/hubs/.pending"
+  printf '#!/bin/bash\n[ "$1" = asked ] && echo approved\n' > "$X/bin/chat"; chmod +x "$X/bin/chat"
+  plant() { printf '%s\0' "proactive tools --$1" "$n" | git hash-object --stdin > "$X/.local/hubs/.pending/abcde"; }
+  [ "$AGENT_PLATFORM_TEST" = 1 ] || fail "this must hold with the tests' flag set: an agent can set it"
+  fresh; plant allow; out="$(HUB="$X" agent tools --allow "$n" --ref abcde 2>&1)"; assert_eq "$?" 1 "a forged hub: exit [$out]"
+  assert_eq "$(lst)" absent "a forged hub's yes wrote the list"
+  put "$n"; s0="$(lst)"; plant forget; HUB="$X" agent tools --forget "$n" --ref abcde >/dev/null 2>&1
+  assert_eq "$?" 1 "a forged hub: forget"; assert_eq "$(lst)" "$s0" "a forged hub's yes forgot a tool"
+  # the same against the list under HOME, the forged hub.conf naming the real hub
+  ( unset AGENT_STATE; name="$(HUB='' bash -c '. bin/lib.sh; hub_name')"; echo "HUB_NAME=$name" > "$X/hub.conf"; plant allow
+    HUB="$X" agent tools --allow "$n" --ref abcde >/dev/null 2>&1; assert_eq "$?" 1 "a forged hub, the HOME list: exit"
+    [ -z "$(find "$HOME" -path '*proactive/tools' 2>/dev/null)" ] || fail "a forged hub's yes wrote the list under HOME" ) || exit 1
+  # the ask itself goes out through this hub's bin/chat
+  fresh; HUB="$X" agent tools --allow "$n" >/dev/null 2>&1; assert_eq "$?" 3 "HUB set: ask"; assert_eq "$(asks)" 1 "the ask went elsewhere"
+  # CDPATH would make `cd bin` another folder, and its lib.sh the one that is read (cd prints it, so its name is doubled)
+  C="$(mktemp -d)"; l="$C/bin
+$C/bin"; mkdir -p "$C/bin" "$l"; echo 'echo "another lib.sh"; exit 9' > "$l/lib.sh"
+  fresh; out="$(CDPATH="$C" P tools 2>&1)"; assert_eq "$?" 0 "CDPATH set: exit [$out]"
+  echo ok
+}
+
+tools_list_file() {   # the list's file: no link, no bytes that are not text, no lost write
+  T="$(mktemp -d)"; n=mcp__alpha__get_item
+  refused() {   # <what>: every command refuses, in one line, before any ask
+    for a in "" "--allow" "--forget" "--forget $n"; do
+      # shellcheck disable=SC2086
+      out="$(agent tools $a 2>&1)"; assert_eq "$?" 2 "$1 [$a]: exit [$out]"
+      assert_eq "$(echo "$out" | wc -l | tr -d ' ')" 1 "$1 [$a]: one line [$out]"
+      echo "$out" | grep -q "$2" || fail "$1 [$a]: the reason: $out"; done
+    echo "$n" | python3 -I bin/proactive.py write "$LIST" add >/dev/null 2>&1; assert_eq "$?" 2 "$1: write"
+    assert_eq "$(asks)" 0 "$1: asked"; }
+  fresh; echo "$n" > "$T/tools"; ln -s "$T" "$AGENT_STATE/proactive"; refused "a linked folder" "is a link"
+  assert_eq "$(ls -A "$T"; cat "$T/tools")" "tools
+$n" "the linked folder"
+  fresh; mkdir "$AGENT_STATE/proactive"; ln -s "$T/tools" "$LIST"; refused "a linked list" "is a link"
+  [ -L "$LIST" ] && assert_eq "$(cat "$T/tools")" "$n" "the linked list"
+  fresh; put "$n"; ln -s "$T/new" "$LIST.lock"; refused "a linked lock" "is a link"; [ ! -e "$T/new" ] || fail "made a file through the lock's link"
+  assert_eq "$(lst)" "mode 600
+$n" "a linked lock: the list"
+  fresh; mkdir "$AGENT_STATE/proactive"; printf '%s\n\377\376\n' "$n" > "$LIST"; s0="$(cksum < "$LIST")"
+  refused "a list with other bytes" "UTF-8"; assert_eq "$(cksum < "$LIST")" "$s0" "a list with other bytes was changed"
+  # two writes at once: the second waits for the first, then reads the list as the first left it
+  fresh; put "$n" mcp__zeta__get_gone
+  python3 - "$LIST" "$T" <<'PY' & h=$!
+import fcntl, os, sys, time
+lst, t = sys.argv[1:]
+f = os.open(lst + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(f, fcntl.LOCK_EX)
+open(t + "/held", "w").close()
+for _ in range(200):
+    if os.path.exists(t + "/go"):
+        break
+    time.sleep(0.05)
+with open(lst, "w") as out:   # the first write: it forgets the zeta tool
+    out.write("mcp__alpha__get_item\n")
+PY
+  ade_wait [ -e "$T/held" ] || fail "the lock was not taken"
+  echo mcp__beta__whoami | python3 -I bin/proactive.py write "$LIST" add >/dev/null & w=$!
+  sleep 1; grep -q whoami "$LIST" && fail "a write did not wait for the lock"
+  : > "$T/go"; wait "$h"; wait "$w"; assert_eq "$?" 0 "the second write"
+  assert_eq "$(lst)" "mode 600
+$n
+mcp__beta__whoami" "two writes at once"
+  assert_eq "$(fmode "$LIST.lock")" 600 "the lock's mode"
+  echo ok
+}
+
 for t in tools_from_init tools_proposed tools_allow_terminal tools_allow_agent tools_allow_refuses_write tools_forget \
-         tools_guarded tools_no_model_turn tools_waits_for_connectors tools_allow_limits; do
+         tools_guarded tools_no_model_turn tools_waits_for_connectors tools_allow_limits tools_run_ends tools_own_hub \
+         tools_list_file; do
   ( set -u; "$t" ) >/dev/null || { echo "FAIL: $t" >&2; exit 1; }
 done
 echo ok
