@@ -79,7 +79,7 @@ story's intent is the same. It also settles these choices:
 - **new** marks tools not yet on the list.
 
 ## Fix round, 2026-12-14 (after the thorough and adversarial reviews)
-What is proposed changed (approved by the owner 2026-12-14, as the coordinator passed it on). Where "The change" above
+What is proposed changed (approved by the owner 2026-12-14). Where "The change" above
 lists the words, this note is the current text; the criteria stand.
 - `query` and `fetch` are no longer read verbs: both can carry a write.
 - The first **whole word** must be a read verb (`getaway_book` is not), and an action with `__` in it is not proposed.
@@ -93,5 +93,7 @@ Fixed, with a test for each:
 - The list is written under a lock. A link at the lock, or a list that is not UTF-8, is refused.
 - The over-limit refusal gives advice that works for `--server`, for names and for `--forget`.
 
-Open: the ask rules are patterns over a command's text, so they cannot stop a command built from variables. They are
-unchanged here; three wider ones are proposed and wait for the owner's own yes.
+The ask rules are wider (approved by the owner 2026-12-14). Both settings files add `Bash(*/proactive *tools*)`,
+`Bash(*ade proactive*tools*)` and `Bash(*.agent-hub/*proactive*)`, which catch `./proactive tools`, a quoted `tools`,
+`ade proactive tools` and a copy into the list's folder. They are still patterns over a command's text, so they cannot
+stop a command built from variables.

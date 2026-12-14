@@ -322,8 +322,22 @@ tools_guarded() {   # AC7
   has() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert sys.argv[2] in d["permissions"]["ask"]' "$1" "$2" 2>/dev/null; }
   # the story's three, and (as the learn store's learn.py and learn/confirmed rules) the helper and the list's path
   for r in 'Bash(*bin/proactive tools*)' 'Edit(~/.agent-hub/**/proactive/**)' 'Write(~/.agent-hub/**/proactive/**)' \
-           'Bash(*proactive.py*)' 'Bash(*proactive/tools*)'; do
+           'Bash(*proactive.py*)' 'Bash(*proactive/tools*)' 'Bash(*/proactive *tools*)' 'Bash(*ade proactive*tools*)' \
+           'Bash(*.agent-hub/*proactive*)'; do
     for f in .claude/settings.json templates/folder-settings.json; do has "$f" "$r" || fail "$f lacks the ask rule $r"; done; done
+  # the ways the command and the list's folder are written, against the proactive Bash rules alone (as globs)
+  python3 -I - .claude/settings.json templates/folder-settings.json <<'PY' || fail "a proactive ask rule misses a command, or asks about another"
+import fnmatch, json, sys
+asked = ["bin/proactive tools --allow", "cd bin && ./proactive tools --allow", "bin/proactive  tools", "bin/proactive 'tools'",
+         "ade proactive tools --allow", "cp /tmp/tools ~/.agent-hub/h/proactive/", "cd ~/.agent-hub/h/proactive && echo n >> tools"]
+not_asked = ["bin/proactive scan", "ade proactive scan", "git status"]
+for f in sys.argv[1:]:
+    with open(f) as fh:
+        rules = [r[5:-1] for r in json.load(fh)["permissions"]["ask"] if r.startswith("Bash(") and "proactive" in r]
+    for c in asked + not_asked:
+        hit = [r for r in rules if fnmatch.fnmatchcase(c, r)]
+        assert bool(hit) == (c in asked), (f, c, hit)
+PY
   echo ok
 }
 

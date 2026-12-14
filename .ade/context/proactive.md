@@ -63,9 +63,10 @@
   - Any `python3` from 3.9 on (macOS's own has no `os.waitid`).
   - The timings can be changed by `AGENT_PROACTIVE_EVERY`, `_MIN` and `_CAP`, under `AGENT_PLATFORM_TEST=1` only.
 - **Guarded** like the learn store, in both settings files' `ask` lists: `Bash(*bin/proactive tools*)`,
-  `Bash(*proactive.py*)`, `Bash(*proactive/tools*)`, `Edit(~/.agent-hub/**/proactive/**)` and
-  `Write(~/.agent-hub/**/proactive/**)`. These rules are patterns over a command's text. They cannot stop a command
-  built from variables, or a script that writes the file.
+  `Bash(*proactive.py*)`, `Bash(*proactive/tools*)`, `Bash(*/proactive *tools*)`, `Bash(*ade proactive*tools*)`,
+  `Bash(*.agent-hub/*proactive*)`, `Edit(~/.agent-hub/**/proactive/**)` and `Write(~/.agent-hub/**/proactive/**)`.
+  These rules are patterns over a command's text. They cannot stop a command built from variables, or a script that
+  writes the file.
 - **Residual risk:** a tool whose name lies (a `get_` tool that writes) is proposed. The person's yes is the line,
   and the question says a name is the tool maker's word, not a proof.
   Whoever runs the script also chooses its `PATH` and `BASH_ENV`, and can run code of their own instead of it: no check
