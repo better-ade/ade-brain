@@ -174,4 +174,6 @@
   `proactive/last.json` holds it, with the counts.
 - **Logs:** the journal and the event log (from main to main, so never an unread note) get
   `proactive: scan found N tasks (M asked)`. The scan's own output has numbers and reasons, no task text. When the
-  owner answers, `bin/chat answer` journals the ask's first line, as for every ask: that line holds the task.
+  owner answers, `bin/chat answer` journals `chat: <approved|denied> <ref>: [proactive <n>]` and no word of the task. It
+  prints the whole first line to the session that records the answer. `chat/asks/<ref>`, outside git, keeps the question.
+- **Links:** the ask has link previews off (`bin/chat.py`), so a link a mail put in it is not opened before a tap.

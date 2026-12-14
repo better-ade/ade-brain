@@ -85,3 +85,10 @@ The tests are in `tests/test_proactive_scan.sh`, `tools_on_anthropic` in `tests/
   killed scan's `.run.*` folder (`scan_leftovers`).
 - **Documented only,** in the contract: what a SIGKILL of the scan leaves, and that a task's folder, source, risk and
   "leaves the machine" are the model's claims.
+
+Two more, approved by the owner on 2026-12-15 because they touch `bin/chat`, outside this story's first scope. The tests
+are in `tests/test_chat.sh`.
+- **No link previews** in any text message `bin/chat` sends: a preview would open a link a mail put in an ask before the
+  person taps it. Test: `no_link_preview`.
+- **A task's text stays out of the journal:** the answer to an ask that starts with `[proactive <number>]` is journaled
+  with that alone. Any other ask keeps its first line. Test: `proactive_text_not_journaled`.
