@@ -375,14 +375,24 @@ kp1_receive_new_any_age() {
   echo y | PATH="$K:$PATH" as "$HN" bin/keys receive "$T/knb" > "$T/kno" 2> "$T/knr"; assert_eq "$?" 0 "the --new identity opens it: $(cut -c1-300 "$T/knr")"
   assert_eq "$(as "$HN" bin/secret kimi-api-key)" "$V3" "the value arrived (receive --new, post-quantum)"
 }
+# --- story KP2: share shows both ends of a post-quantum key (the X25519 part and the checksum are at the end) ---
+kp2_pq_key_ends() {
+  # the first 40 characters, "…", the last 24: in "sealing to the age key" and the [y/N] question; never the whole key
+  local e="${PQ:0:40}…${PQ: -24}"
+  : > "$LOG"; echo y | as "$HA" bin/keys share "$PQ" kimi --as alice > "$T/kq" 2> "$T/kqe"; assert_eq "$?" 0 "share to a post-quantum key (KP2): $(cat "$T/kqe")"
+  grep -qxF -- "keys: sealing to the age key $e" "$T/kqe" || fail "sealing to shows both ends of a post-quantum key: $(cat "$T/kqe")"
+  grep -qF -- " for $e, expiring in 7 day(s)? [y/N] " "$T/kqe" || fail "the [y/N] question shows both ends of a post-quantum key: $(cat "$T/kqe")"
+  grep -qF -- "$PQ" "$T/kqe" && fail "share showed the whole 1959-character key (KP2): $(cut -c1-200 "$T/kqe")"
+  grep -qxF -- "-a -r $PQ" "$LOG" || fail "age got the whole key (KP2): $(cut -c1-120 "$LOG")"
+}
 kp1() { HP="$(person)"; KPD="$HP/.config/ade/age"; ( umask 077; mkdir -p "$KPD" )
   # a skip only where age is older than 1.3: an age of 1.3 or later whose age-keygen made no post-quantum key fails
   if ! kp1_keygen "$KPD/key.txt"; then local v; v="$("$REAL_AGE" --version 2>/dev/null < /dev/null)"
     [[ "$v" =~ ^v?([0-9]{1,4})\.([0-9]{1,4}) ]] && (( 10#${BASH_REMATCH[1]} > 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} >= 3) )) &&
       fail "age $v is 1.3 or later, yet age-keygen made no post-quantum key"
-    echo "skip: KP1 post-quantum tests: this age-keygen makes no post-quantum key (${v:-unknown}; age 1.3 and later do)"; return 0; fi
+    echo "skip: KP1 and KP2 post-quantum tests: this age-keygen makes no post-quantum key (${v:-unknown}; age 1.3 and later do)"; return 0; fi
   PQ="$("$REAL_KG" -y "$KPD/key.txt")"
-  kp1_pq_key_taken; kp1_malformed_refused; kp1_old_age_refused; kp1_x25519_unchanged; kp1_receive_new_any_age; }
+  kp1_pq_key_taken; kp1_malformed_refused; kp1_old_age_refused; kp1_x25519_unchanged; kp1_receive_new_any_age; kp2_pq_key_ends; }
 ac6_hygiene() {
   # an inherited xtrace never prints a value; a block pasted on a terminal gets a prompt
   printf 'y\ny\n' | env SHELLOPTS=xtrace HOME="$HB" bin/keys receive "$T/b5" > "$T/o6a" 2> "$T/e6a"
