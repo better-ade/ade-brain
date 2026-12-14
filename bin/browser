@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/browser run|mcp|login|forget|status: browser automation on the server (story V3; `ade browser ...` runs it).
+# bin/browser run|mcp|login|forget|install|status: browser automation on the server (story V3; `ade browser ...` runs it).
 # Contract: .ade/context/browser.md. Agents use the Playwright MCP, headless Chromium; the ade-skills `browser`
 # plugin's ask-first rules stay unchanged (no form submit, purchase or message without the owner's word).
 #   run <folder>            the folder's MCP server: execs the pinned Playwright MCP (browser_mcp_pkg) with that folder's
@@ -13,14 +13,16 @@
 #                           on 127.0.0.1:HUB_BROWSER_VIEW_PORT (6080), reached only through an SSH tunnel; never a public
 #                           port. Enter, closing the browser, or HUB_BROWSER_VIEW_MINUTES (10) ends it and everything
 #                           it started.
+#                           On a Mac: a Chromium window on the folder's profile instead, no display, VNC or tunnel
 #   forget <folder>         delete that folder's profile (and its cache), unless Chromium has it open
+#   install                 install Playwright's Chromium when it is missing (no OS packages); `run` does it too
 #   status                  whether Chromium (Playwright's) is installed
 # The hub is the one this script lives in; $HUB counts only in the tests (AGENT_PLATFORM_TEST=1).
 # Profiles: ${XDG_CONFIG_HOME:-~/.config}/ade/browser/<key>/ (AGENT_BROWSER_DIR), 0700, one per folder, never shared.
 # Exit: 0 done, 1 failed or not ready, 2 usage, unknown folder, profile mode off.
 set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
-USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | status"
+USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | install | status"
 folder() { [[ "${1:-}" =~ ^(projects|ops)/[a-z0-9][a-z0-9-]*$ ]] && [ -f "$H/$1/ACCESS.md" ] || { echo "browser: no folder '${1:-}'" >&2; exit 2; }; }
 view_port() { local p="${HUB_BROWSER_VIEW_PORT:-6080}"; [[ "$p" =~ ^[0-9]{4,5}$ ]] || { echo "browser: HUB_BROWSER_VIEW_PORT must be a port number" >&2; exit 2; }; echo "$p"; }
 # out_dir <folder>: <hub>/<folder>/reports/browser. No step below the folder may be a link (checked before anything is
@@ -36,6 +38,9 @@ out_dir() { local f="$H/$1" x r
   echo "$f/reports/browser"; }
 # in_use <profile>: Chromium has it open (its SingletonLock names a live process)
 in_use() { local l; l="$(readlink "$1/SingletonLock" 2>/dev/null)" || return 1; l="${l##*-}"; [[ "$l" =~ ^[0-9]+$ ]] && kill -0 "$l" 2>/dev/null; }
+# taken <profile> <pid>: 0 when a live Chromium other than <pid> holds the profile: it got the page, in its own window
+taken() { in_use "$1" && [ "$(readlink "$1/SingletonLock" | sed 's/.*-//')" != "$2" ]; }
+not_here() { echo "browser: another Chromium holds $1's profile (an agent's?); the sign-in page may have opened in its window: close it there and do not sign in" >&2; exit 1; }
 # port_free <port> / listening <port>: on 127.0.0.1
 port_free() { python3 -c 'import socket, sys
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -53,8 +58,9 @@ mcp_args() { local o p; o="$(out_dir "$1")" || exit 1; ARGS=(--browser chromium 
   else ARGS+=(--isolated); fi
   ARGS+=(--output-dir "$o"); }
 case "${1:-}" in
+  install) [ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }; browser_ensure && echo "browser: Chromium is installed" ;;
   run) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
-    hub_node_path; exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
+    browser_ensure || exit 1; hub_node_path; exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
   mcp) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
     python3 -c 'import json, sys; print(json.dumps({"args": sys.argv[1:]}))' "${ARGS[@]}" ;;
   login) [ $# -eq 3 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; U="$3"
@@ -62,7 +68,18 @@ case "${1:-}" in
     browser_profile_on "$2" || { echo "browser: profile mode is off for $2 (isolated, no logins); turn it on with $(browser_profile_var "$2")=1 in hub.conf" >&2; exit 2; }
     MIN="${HUB_BROWSER_VIEW_MINUTES:-10}"; [[ "$MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] && SECS="$(awk -v m="$MIN" 'BEGIN {printf "%d", m * 60}')" && [ "$SECS" -gt 0 ] ||
       { echo "browser: HUB_BROWSER_VIEW_MINUTES must be a number of minutes" >&2; exit 2; }
-    C="$(browser_chromium)" || { echo "browser: Chromium is not installed (bin/server install)" >&2; exit 1; }
+    BY="bin/server install"; [ "$(platform)" = macos ] && { BY="bin/browser install"; browser_ensure || exit 1; }
+    C="$(browser_chromium)" || { echo "browser: Chromium is not installed ($BY)" >&2; exit 1; }
+    if [ "$(platform)" = macos ]; then   # a real window on this Mac: the owner signs in there and closes it
+      P="$(browser_profile_dir "$2")" || exit 1; in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }
+      "$C" --user-data-dir="$P" --disk-cache-dir="$P/cache" --no-first-run --no-default-browser-check --new-window "$U" >/dev/null 2>&1 & CP=$!
+      trap 'kill "$CP" 2>/dev/null' EXIT   # a stopped login never leaves its window holding the profile
+      sleep 1; ! taken "$P" "$CP" || not_here "$2"
+      echo "browser: sign in in the Chromium window, then quit it (Cmd-Q; it closes itself after $MIN minutes)"
+      for i in $(seq 1 "$SECS"); do kill -0 "$CP" 2>/dev/null || break; sleep 1; done
+      r=0; kill "$CP" 2>/dev/null && TIMED=1 || TIMED=""; wait "$CP" 2>/dev/null || r=$?; ! taken "$P" "$CP" || not_here "$2"
+      [ -n "$TIMED" ] || [ "$r" = 0 ] || { echo "browser: Chromium stopped with an error ($r); sign in again" >&2; exit 1; }
+      trap - EXIT; echo "browser: $2's profile is saved"; exit 0; fi
     for t in Xvfb x11vnc websockify; do command -v "$t" >/dev/null 2>&1 || { echo "browser: $t is not installed (bin/server install)" >&2; exit 1; }; done
     P="$(browser_profile_dir "$2")" || exit 1; WP="$(view_port)"
     in_use "$P" && { echo "browser: $2's profile is open in Chromium (an agent's browser?); close it first" >&2; exit 1; }
@@ -108,6 +125,6 @@ open(sys.argv[1], "wb").write(struct.pack(">H", 0xFFFF) + f(b"") + f(b"") + f(b"
     in_use "$d" && { echo "browser: $2's profile is open in Chromium; close it (or stop the agent's browser) first" >&2; exit 1; }
     rm -rf "$d" && echo "browser: forgot $2's profile (and its cache)" ;;
   status) [ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }
-    if C="$(browser_chromium)"; then echo "ready  chromium $C"; else echo "missing  chromium (bin/server install)"; exit 1; fi ;;
+    if C="$(browser_chromium)"; then echo "ready  chromium $C"; else echo "missing  chromium (bin/browser install)"; exit 1; fi ;;
   *) echo "$USAGE" >&2; exit 2 ;;
 esac

@@ -1002,9 +1002,21 @@ browser_profile_dir() {
 }
 # browser_chromium: Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH, else ~/.cache/ms-playwright), the one bin/server
 # installs and the Playwright MCP drives; a system Chromium does not count
+# (on macOS: ~/Library/Caches/ms-playwright, the "Google Chrome for Testing" app inside chrome-mac*)
 browser_chromium() {
-  local c; for c in "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium-*/chrome-linux*/chrome; do [ -x "$c" ] && { echo "$c"; return 0; }; done
+  local c d
+  if [ "$(platform)" = macos ]; then d="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+    for c in "$d"/chromium-*/chrome-mac*/*.app/Contents/MacOS/*; do [ -f "$c" ] && [ -x "$c" ] && { echo "$c"; return 0; }; done
+    return 1; fi
+  for c in "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium-*/chrome-linux*/chrome; do [ -x "$c" ] && { echo "$c"; return 0; }; done
   return 1
+}
+# browser_ensure: install Playwright's Chromium with the pinned MCP's own Playwright when it is not there (no OS
+# packages: bin/server install adds those on Ubuntu); 0 when Chromium is there afterwards
+browser_ensure() {
+  browser_chromium >/dev/null && return 0
+  echo "browser: installing Chromium ($(browser_mcp_pkg) install-browser chromium)" >&2
+  hub_node_path; npx -y "$(browser_mcp_pkg)" install-browser chromium >&2 || { echo "browser: Chromium was not installed" >&2; return 1; }
 }
 # git_config_own <dir>: 0 when <dir> is the top of a git repo whose config no other checkout shares (not a linked
 # worktree, not a folder below a repo's top), so setting core.hooksPath there touches only this hub (story H3)
