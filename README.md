@@ -454,6 +454,7 @@ Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, s
 - **Scheduled jobs** (`bin/schedule install`, launchd): the weekday morning briefing (`bin/briefing`, Haiku, read-only);
   `bin/monitor` every 30 minutes (with `HUB_MONITOR_TRIAGE=1`, a new ALERT gets one read-only triage by the monitor
   role, its report under `reports/monitor/`); and `bin/sync --auto` every 30 minutes; with `HUB_CHAT=telegram`, the chat job.
+  On an ADE Computer, which has no systemd, install records the jobs and `bin/schedule run` runs them.
 - **Chat (Telegram)**: `bin/chat setup` lists the one-time steps (a bot from @BotFather, `bin/keys set telegram`, the
   `telegram@claude-plugins-official` plugin, pairing, `/telegram:access policy allowlist`). `bin/chat start|stop|status`
   runs the hub's main session with the channel attached, never skipping permissions; only your paired account gets in.

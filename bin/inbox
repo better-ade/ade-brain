@@ -4,8 +4,10 @@
 # delivers this session's unread events from $(state_dir)/events.jsonl as additionalContext JSON, at most once per 60 s
 # per session (hook stdin session_id), each line marked as data, not instructions. Story C6, .ade/context/events.md.
 # Cheap path first, in bash: a call that mentions neither a push nor .ade/context/ starts no python when the log is
-# not newer than the session's cursor or its last delivery is under 60 s old. Reads stdin for at most 1 s (a stdin
-# that never closes counts as empty); always exits 0 (a broken log never blocks a session).
+# not newer than the session's cursor or its last delivery is under 60 s old. A folder session's Bash call that shows
+# git commit's "[<branch> <sha>]" line also goes to python, which notes the session's own commit for bin/stop-check's
+# work-note ask (story BR1a-2). Reads stdin for at most 1 s (a stdin that never closes counts as empty); always exits
+# 0 (a broken log never blocks a session).
 # bin/inbox --count [main|<folder>|<name>] (story H1, .ade/context/hub-interface.md): the number of unread events for that
 # session (default main): a bin/sessions NAME (its folder), projects/<name>, ops/<name> or a bare folder name. Counted
 # after the folder's last delivery (<state dir>/events-read/), else what its first delivery would show; 0 once read.
@@ -31,12 +33,15 @@ fi
 F="${1:-}"; IN=""; IFS= read -r -d '' -t 1 IN
 re='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,80})"'; SID=""; [[ "$IN" =~ $re ]] && SID="${BASH_REMATCH[1]}"
 ST="$(state_dir)"; E="$ST/events.jsonl"; C="$ST/events-seen/$SID"
+# a commit call (story BR1a-2): a folder session's Bash call mentioning commit, with git's "[<branch> <sha>]" line
+WC=0; rb='"tool_name"[[:space:]]*:[[:space:]]*"Bash"'; rk='\[[^]]* [0-9a-f]{7,40}\]'
+[ -n "$F" ] && [ -n "$SID" ] && [[ "$IN" == *commit* ]] && [[ "$IN" =~ $rb ]] && [[ "$IN" =~ $rk ]] && WC=1
 # Check-in (story S1, .ade/context/events.md): a folder session is told once per HUB_CHECKIN_MINUTES of work to update
 # its STATE.md, then note main. Bash builtins, date and touch only: <state>/checkin/<folder>.start (period start),
 # .seen (last call), .nudged; each holds one epoch. A missing start, an idle gap of N minutes, or a STATE.md newer than
 # .start restarts the period (bin/notify main from the session does too). A call mentioning push or /.ade/context/ (a
-# push or contract call) is never nudged (its event goes to python below); a nudge is the whole output of its call
-# (delivery waits for the next call).
+# push or contract call) or a commit call is never nudged (it goes to python below); a nudge is the whole output of its
+# call (delivery waits for the next call).
 if [ -n "$F" ]; then
   CN=$(checkin_minutes)
   if [ "$CN" -gt 0 ] && { [ -d "$ST/checkin" ] || mkdir -p "$ST/checkin" 2>/dev/null; }; then
@@ -48,7 +53,7 @@ if [ -n "$F" ]; then
       cs=$now; printf '%s\n' "$now" > "$K.start" 2>/dev/null
     fi
     printf '%s\n' "$now" > "$K.seen" 2>/dev/null
-    case "$IN" in *push*|*/.ade/context/*) ;; *)
+    case "$WC:$IN" in 1:*|*push*|*/.ade/context/*) ;; *)
       if [ $(( now - cs )) -ge $(( CN * 60 )) ] && ! [ "$cg" -gt "$cs" ]; then
         printf '%s\n' "$now" > "$K.nudged" 2>/dev/null
         js() { local s="$1"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; printf '%s' "$s"; }
@@ -59,8 +64,8 @@ if [ -n "$F" ]; then
     esac
   fi
 fi
-case "$IN" in
-  *push*|*/.ade/context/*) ;;
+case "$WC:$IN" in
+  1:*|*push*|*/.ade/context/*) ;;
   *) [ -n "$SID" ] || exit 0
      # no log yet: this session's baseline is the empty log (it will read every event from the first one)
      [ -f "$E" ] || { [ -f "$C" ] || { mkdir -p "$ST/events-seen" 2>/dev/null && printf '0 0\n' > "$C" 2>/dev/null; }; exit 0; }
