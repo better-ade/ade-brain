@@ -106,10 +106,11 @@ stale_repos() {
 # command and its children (so a pipe it holds open closes). Returns the command's status, or 124 if it was killed.
 # The watcher's exit says which (story TF1): 0 only when its sleep ran out, and from then on nothing stops it halfway. The
 # command can end before the watcher that killed its children does, so a live watcher does not mean "ended in time".
+# A deadline sleep does not take ("2sec") kills the command at once: it never runs without a limit.
 _timeout_fallback() {
   local s="$1" p w rc; shift
   "$@" & p=$!
-  ( sleep "$s" || exit 1; trap '' TERM; pkill -P "$p"; kill "$p"; exit 0 ) >/dev/null 2>&1 & w=$!
+  ( sleep "$s"; [ "$?" -le 128 ] || exit 1; trap '' TERM; pkill -P "$p"; kill "$p"; exit 0 ) >/dev/null 2>&1 & w=$!
   wait "$p" 2>/dev/null; rc=$?
   pkill -P "$w" 2>/dev/null; kill "$w" 2>/dev/null
   if wait "$w" 2>/dev/null; then return 124; fi

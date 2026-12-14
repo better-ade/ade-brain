@@ -47,9 +47,16 @@ deadline_kills_children() {
     n=0; while kill -0 "$p" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
     kill -0 "$p" 2>/dev/null && { kill "$p"; fail "deadline_kills_children: process $p still runs"; }
   done
-  return 0
+  n=$SECONDS; _timeout_fallback 1 sleep 12 2>/dev/null; assert_eq "$?" 124 "a command with no child"
+  [ $((SECONDS - n)) -lt 10 ] || fail "deadline_kills_children: a command with no child ran on ($((SECONDS - n)) s)"
 }
 
-deadline_is_124; deadline_under_load; in_time_keeps_status; deadline_kills_children
+bad_deadline_still_stops() {
+  local s=$SECONDS
+  _timeout_fallback 2sec sleep 12 2>/dev/null; assert_eq "$?" 124 "a deadline sleep does not take"
+  [ $((SECONDS - s)) -lt 10 ] || fail "bad_deadline_still_stops: the command ran with no limit ($((SECONDS - s)) s)"
+}
+
+deadline_is_124; deadline_under_load; in_time_keeps_status; deadline_kills_children; bad_deadline_still_stops
 rm -rf "$F"
 echo ok

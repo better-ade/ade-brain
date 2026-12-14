@@ -27,8 +27,15 @@ alive:
 2. `deadline_under_load`: 40 at once, each past its deadline, all return 124.
 3. `in_time_keeps_status`: a command that ends in time keeps its exit status (0 and 7) and its output, also with the
    slow watcher, and the caller does not wait for the deadline.
-4. `deadline_kills_children`: after the deadline, neither the command nor its child is still running.
+4. `deadline_kills_children`: after the deadline, neither the command nor its child is still running. A command with no
+   child is stopped too.
+5. `bad_deadline_still_stops`: a time limit `sleep` does not take (a mistyped `MONITOR_TIMEOUT`) ends the command at
+   once with 124, as before this story. It never runs without a limit. (Added in the fix round, 2026-12-14.)
 
 ## Out of scope
 GNU `timeout` and `gtimeout`, which a machine that has them still uses. A command that ignores TERM still holds the
 fallback, as before.
+
+## Known edge (accepted in the review)
+A command that ends in the last few hundredths of a second before its deadline can read as 124: the limit runs out while
+the caller is stopping the watcher. It is a false "did not answer", never a false success.
