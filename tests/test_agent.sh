@@ -48,6 +48,14 @@ glm_minimax_redaction() {
     printf '%s\n' "$out" | grep -qxF -- "$l" || fail "the name stays, only its value is hidden: [$l] in [$out]"; done
 }
 
+# SP5 AC8: an OpenRouter key is "sk-or-v1-" and 64 hex characters; hidden bare and named, its tail too
+openrouter_redaction() {
+  local O out l; O="sk-or-v1-$(hex 64)"; assert_eq "${#O}" "73" "the key's shape"
+  out="$(printf 'it said %s\nAuthorization: Bearer %s\nOPENROUTER_API_KEY=%s\nx-api-key: %s\n{"ANTHROPIC_AUTH_TOKEN": "%s"}\n' "$O" "$O" "$O" "$O" "$O" | redact)"
+  for l in "$O" "${O#sk-or-v1-}" "${O: -12}"; do printf '%s' "$out" | grep -qF -- "$l" && fail "an OpenRouter key is shown: $l in [$out]"; done
+  assert_eq "$(printf '%s\n' "$out" | grep -c '<hidden key>')" "5" "each key is hidden [$out]"
+}
+
 # SP2 fix round: a long single line is redacted in linear time (it was quadratic)
 redaction_is_linear() {
   local f t; f="$(mktemp)"
@@ -62,6 +70,6 @@ print(int((time.time() - s) * 1000))' "$REPO/bin/agent.py" "$f")" || fail "redac
 }
 
 
-ALL="kimi_qwen_redaction glm_minimax_redaction redaction_is_linear"
+ALL="kimi_qwen_redaction glm_minimax_redaction openrouter_redaction redaction_is_linear"
 for c in ${*:-$ALL}; do "$c"; done
 echo ok

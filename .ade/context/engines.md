@@ -2,7 +2,7 @@
 
 Spike for story SP (`docs/stories/SP-providers.md`). No product code. Tested on **Claude Code 2.1.319** (macOS, native
 install). DeepSeek was tested with the owner's key; Kimi and Qwen (story SP2, 2026-11-29) and GLM and MiniMax (story
-SP4, 2026-12-14) come from vendor docs only (no keys stored, no requests sent to them).
+SP4, 2026-12-14) and OpenRouter and Ollama (story SP5, 2026-12-14) come from vendor docs only (no keys stored, no requests sent to them).
 
 Method: every run used a fresh temp `CLAUDE_CONFIG_DIR`, `env -i` (no inherited shell variables), `DISABLE_AUTOUPDATER=1`,
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and a throwaway directory holding only dummy files (`notes.txt`,
@@ -20,8 +20,10 @@ spike output for the key value found nothing.
 | qwen | no-go until tested (Model Studio documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 | glm | no-go until tested (Z.ai documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 | minimax | no-go until tested (MiniMax documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| openrouter | no-go until tested (OpenRouter documents Claude Code support; no key, no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
+| ollama | no-go until tested (Ollama documents Claude Code support; no live run) | no-go until tested | no-go until tested | no-go until tested | no (off by rule) |
 
-Kimi and Qwen (story SP2) and GLM and MiniMax (story SP4) ship as rows with no go line; a feature turns go only after the
+Kimi and Qwen (story SP2), GLM and MiniMax (story SP4) and OpenRouter and Ollama (story SP5) ship as rows with no go line; a feature turns go only after the
 live spike below records its verdict here. GLM was dropped by the owner on 2026-11-29 (story SP2) and came back with
 story SP4 (owner, 2026-12-08); the findings from before the drop are in git history.
 
@@ -377,6 +379,83 @@ dummy folder, the provider layer's `env` block with the model in every slot, `cl
 - GLM: does a Standard API key work for Claude Code at this URL, and is `glm-5.4` served without the 1M beta header?
 - MiniMax: does it need the `context-1m` beta header for the long context, and does a pay-as-you-go key work?
 - MiniMax: does any Claude Code request send thinking `disabled` (a 400 there)? The logged runs above sent `adaptive`.
+
+## OpenRouter and Ollama (story SP5), vendor pages read 2026-12-14
+
+No key stored, no request sent to either, Ollama not started. All facts from the vendors' pages, read 2026-12-14.
+
+### OpenRouter
+
+| Item | Finding | Source |
+|---|---|---|
+| Base URL (in the `openrouter` row) | `https://openrouter.ai/api`. Not `/api/v1`: Claude Code appends `/v1/messages`, so the path doubles and answers 404 | https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration (the guide; its older address redirects there) |
+| Auth | `ANTHROPIC_AUTH_TOKEN` (sent as `Authorization: Bearer`), with `ANTHROPIC_API_KEY` set to the empty string; `apiKeyHelper` is also documented. Whether the extra `x-api-key` header our helper causes is accepted is not stated | the guide |
+| Cached login | "you must run `/logout` once" if Claude Code was signed in to Anthropic. A provider session has its own `CLAUDE_CONFIG_DIR`, so it should hold none; not tested | the guide |
+| Models | "only guaranteed to work with the Anthropic first-party provider". Its examples include `anthropic/claude-opus-5.5[1m]`, `~anthropic/claude-opus-latest[1m]` and `@preset/...`; the row refuses all three forms | the guide |
+
+- **Row values:** no model id. `any_model` takes `<vendor>/<model>[:tag]`, and the owner sets `HUB_OPENROUTER_MODEL`.
+
+### Ollama
+
+| Item | Finding | Source |
+|---|---|---|
+| Base URL (in the `ollama` row) | the page says `http://localhost:11434`; the row says `http://127.0.0.1:11434`, the same server without a name lookup | https://docs.ollama.com/api/anthropic-compatibility |
+| Auth | `ANTHROPIC_AUTH_TOKEN=ollama`, "required but ignored" | the same page |
+| Version | the pages read name no minimum. Story SP5 recorded 0.14 and later on 2026-12-09; not confirmed | none found |
+| Cloud models | a local server that is signed in to Ollama also runs cloud models, by id (`gemma4:cloud`, `kimi-k2.7-code:cloud`) | the same page; https://docs.ollama.com/integrations/claude-code; https://docs.ollama.com/cloud/models |
+| Turning cloud off | `OLLAMA_NO_CLOUD=1` on the server, or `"disable_ollama_cloud": true` in `~/.ollama/server.json`, then a restart | https://docs.ollama.com/faq |
+| Not supported | `tool_choice`, prompt caching, token counting | the same page |
+
+- **Row values:** no model id. `any_model` takes `<model>[:tag]`, and the owner sets `HUB_OLLAMA_MODEL`.
+- **An id tagged `cloud` or `...-cloud` is refused**, in any letter case: the local server would pass the session on to
+  Ollama's servers, and the loopback address does not prevent that.
+- **In the checkout**, such an id in an agent file, and `CLAUDE_CODE_SUBAGENT_MODEL` in its settings, are refused before launch
+  (the folders: "What a checkout loads", below).
+- **What the hub does not see.** Not seen by the hub: `/model` typed in a session; in the checkout or an added repo, a skill's
+  or command's model, `fallbackModel`, `modelOverrides` and a plugin's agents; a cloud model copied to another name
+  (`ollama cp`), which its id does not show; and, on OpenRouter, an agent file that names another vendor's model (that vendor
+  then gets that agent's prompts). Nor a file changed after the launch. On ollama the server's own switch (the row above)
+  covers all of these; the hub does not check it.
+- **Before ollama gets a go line**, both must hold: the list above is in the README, and the go record in the table below
+  shows that `OLLAMA_NO_CLOUD=1` was checked on the server.
+- **Proxy:** the request is plain http, so the settings carry `NO_PROXY` and `no_proxy` with the loopback address. Claude Code's
+  network page (read 2026-12-14, https://code.claude.com/docs/en/network-config) documents `NO_PROXY`; no real engine was run.
+
+### What a checkout loads (every provider; docs read 2026-12-14, no real engine run)
+Claude Code reads more than the folder a session starts in. `provider_checkout_refusal` (bin/lib.sh) checks these before launch:
+
+| File | Where Claude Code reads it | Page |
+|---|---|---|
+| `.claude/settings.json` | the starting folder only | https://code.claude.com/docs/en/settings |
+| `.claude/settings.local.json` | the repository root, or the main checkout for a linked worktree; a file an older version left in the starting folder too. Not in a home folder that is itself the repository root | the same page |
+| `.claude/agents` | every folder from the starting one up to the repository root, with subfolders; the main checkout's when a worktree's root has none | https://code.claude.com/docs/en/sub-agents, https://code.claude.com/docs/en/worktrees |
+| an `--add-dir` repo | its `.claude/agents`; no `env` from its settings | https://code.claude.com/docs/en/permissions |
+
+- **How the folders are found:** from the `.git` entry and its `commondir` file, not with `git`. So inherited `GIT_DIR`,
+  `GIT_WORK_TREE` or `GIT_COMMON_DIR`, a missing git and a folder git refuses (another owner) change nothing.
+- **Fails closed:** a `.git` file that cannot be read, or that points at a folder that is gone. After a move,
+  `git worktree repair` in the main checkout mends it; if git has pruned the worktree, add it again (`git worktree add`).
+- **No refusal:** no `.git` at all (only the starting folder's settings count); a submodule (its own root, with no other
+  checkout); a bare repository's worktree, unless the bare folder is named `.git`: then the folder that holds it is checked.
+- **Refused on purpose, though the docs do not say it loads:** local settings at a worktree's own root when the session starts
+  in a subfolder; local settings at a root another user owns; with no `.git`, agents in any folder above; for an added repo,
+  agents above it or in its main checkout.
+- **Not found:** the main checkout of a repository made with `--separate-git-dir`, seen from a linked worktree. Git does not
+  record it.
+
+### OpenRouter and Ollama: spike runs and verdicts
+
+| Date | Provider | Run | Verdict |
+|---|---|---|---|
+| 2026-12-14 | openrouter | none (no key; docs only) | no-go for every feature |
+| 2026-12-14 | ollama | none (docs only) | no-go for every feature |
+
+**The live spike (the owner runs it):** the six steps under "Kimi and Qwen: spike runs and verdicts", with
+`HUB_PROVIDERS_ALLOWED="anthropic openrouter ollama"`, `bin/keys set openrouter`, and `HUB_OPENROUTER_MODEL` and
+`HUB_OLLAMA_MODEL` set in `hub.conf`; then `bin/agent --live-test openrouter:sonnet` and `bin/agent --live-test
+ollama:sonnet` (the slot alias: `--live-test` takes no id with a `:` tag). It also answers:
+- OpenRouter: is the key accepted in both headers, and does the session start with `ANTHROPIC_API_KEY` absent, not empty?
+- Ollama, started with `OLLAMA_NO_CLOUD=1`: which version is needed, and does a model that fits the machine manage Claude Code's tool calls?
 
 ## Owner decisions this spike surfaces (not decided here)
 

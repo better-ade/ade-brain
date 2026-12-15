@@ -417,7 +417,11 @@ case "${1:-}" in
     done
     # then each stored key of your own (story K4), its name only
     for n in $(other_names); do printf '%-10s %-8s %s\n' "$n" stored "$n"; echo "  your own key: bin/secret $n reads it"; done ;;
-  set) [ $# -eq 2 ] || bad; s="$(key_ref "$2")" || exit 2; keychain
+  set) [ $# -eq 2 ] || bad
+    # a provider that takes no key (ollama, story SP5): a new one under its name would read as its key. One stored before is
+    # still the person's own: listed, shared and forgotten like any other
+    if provider_fixed_key "$2" >/dev/null; then echo "keys: $2 needs no key; nothing stored (a secret of your own under that name: bin/secret --set $2)" >&2; exit 2; fi
+    s="$(key_ref "$2")" || exit 2; keychain
     [ "$2" != anthropic ] || echo "keys: the Anthropic key is used by bin/agent --live-test; role runs use it only with HUB_AGENT_ANTHROPIC_KEY=1 in hub.conf (else the Claude login)" >&2
     # exec, so a signal reaches the store itself; bin/secret reads the value (never this script) and prints the note only
     # once the key is stored and read back. A failed, refused or cancelled store says nothing of the kind (story K1)
