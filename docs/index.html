@@ -635,6 +635,7 @@ flowchart LR
       <tr><td><code>HUB_AGENT_MODEL</code></td><td>new folder agents (<code>bin/new</code>) and <code>bin/work</code>'s specialist agents</td><td><code>bin/work --agent-model</code></td></tr>
       <tr><td><code>HUB_SUBAGENT_MODEL</code></td><td>subagents with no model of their own in <code>bin/work</code> sessions (fallback only)</td><td>an inherited <code>CLAUDE_CODE_SUBAGENT_MODEL</code> (e.g. ADE's)</td></tr>
       <tr><td><code>HUB_BRIEFING_MODEL</code></td><td>the briefing</td><td><code>AGENT_BRIEFING_MODEL</code></td></tr>
+      <tr><td><code>HUB_PROACTIVE_MODEL</code></td><td>the proactive scan (default <code>sonnet</code>)</td><td>edit <code>hub.conf</code></td></tr>
       <tr><td><code>HUB_CODE_OWNER</code></td><td>GitHub owner for bare repo names</td><td><code>AGENT_CODE_OWNER</code></td></tr>
       <tr><td><code>HUB_REPOS</code></td><td>repos <code>bin/doctor</code> checks you can read</td><td></td></tr>
       <tr><td><code>HUB_REMOTE_HOST</code>, <code>_USER</code>, <code>_PORT</code>, <code>_KEY</code>, <code>_DIR</code></td><td>the SSH box for <code>bin/remote</code></td><td><code>AGENT_REMOTE_*</code></td></tr>
@@ -665,6 +666,7 @@ flowchart LR
       <tr><td><code>HUB_AGENT_MODEL</code></td><td>seeds each folder agent's <code>model:</code> when <code>bin/new</code> makes it; default for <code>bin/work</code>'s specialist agents</td><td><code>bin/work --agent-model [name=]M</code>, or edit the agent file</td></tr>
       <tr><td><code>HUB_SUBAGENT_MODEL</code></td><td>the fallback <code>CLAUDE_CODE_SUBAGENT_MODEL</code> for <code>bin/work</code> sessions (subagents that name no model)</td><td>an inherited <code>CLAUDE_CODE_SUBAGENT_MODEL</code> (ADE's wins)</td></tr>
       <tr><td><code>HUB_BRIEFING_MODEL</code></td><td><code>bin/briefing</code></td><td><code>AGENT_BRIEFING_MODEL=M bin/briefing</code></td></tr>
+      <tr><td><code>HUB_PROACTIVE_MODEL</code></td><td><code>bin/proactive scan</code></td><td>edit <code>hub.conf</code></td></tr>
       <tr><td><code>HUB_CLAUDE</code></td><td><code>bin/work</code> and <code>bin/briefing</code>; start the hub-root session with this command too</td><td><code>bin/work --claude CMD</code>, <code>AGENT_CLAUDE=CMD</code></td></tr>
     </tbody>
   </table></div>
@@ -746,6 +748,7 @@ flowchart LR
       <tr><td><code>bin/sync</code> · <code>--yes</code> · <code>--auto</code></td><td>review, commit and push hub files</td></tr>
       <tr><td><code>bin/schedule install|uninstall|status</code></td><td>the launchd jobs</td></tr>
       <tr><td><code>bin/briefing</code></td><td>the morning briefing, now</td></tr>
+      <tr><td><code>bin/proactive scan</code>, <code>list</code></td><td>look for tasks in the hub, its GitHub repos and the tools you allowed, and ask about each on Telegram; the open tasks and the last scan's cost</td></tr>
       <tr><td><code>bin/monitor</code></td><td>run every monitor now</td></tr>
       <tr><td><code>bin/changes</code>, <code>bin/stop-check</code>, <code>bin/session-end</code></td><td>hooks (run by Claude Code, not by hand)</td></tr>
     </tbody>

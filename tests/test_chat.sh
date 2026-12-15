@@ -715,6 +715,42 @@ assert d["text"]=="Restart web?", d' "$FAKE/sent" "$r2" || fail "buttons payload
   c7_done
 }
 
+# ---- story PA2 (approved by the owner 2026-12-15): what others wrote in an ask opens no link and stays out of the journal
+no_link_preview() {   # every text message the hub sends has link previews off, so no link in it is opened before a tap
+  c7_setup
+  bin/chat say "see https://example.com/?q=words" || fail "say"; echo "Open https://example.com/1?" | bin/chat ask >/dev/null || fail "ask"
+  echo "Open https://example.com/2?" | AGENT_CHAT_BUTTONS=all bin/chat ask >/dev/null || fail "ask with buttons"
+  python3 - "$FAKE/sent" <<'PY' || fail "the payloads [$(cat "$FAKE/sent")]"
+import json, sys
+d = [json.loads(l) for l in open(sys.argv[1])]
+assert len(d) == 3 and ["reply_markup" in x for x in d] == [False, False, True], d
+assert all(x.get("link_preview_options") == {"is_disabled": True} for x in d), "a preview is on"
+PY
+  c7_done
+}
+
+proactive_text_not_journaled() {   # the journal is in git: an answered [proactive N] ask leaves its number there, not its task
+  c7_setup; J=journal/20*.md
+  # answered <1|2> <question>: ask it and answer it; its journal line is in got
+  # shellcheck disable=SC2086
+  answered() { rm -f $J; ref="$(printf '%s\n' "$2" | bin/chat ask)" || fail "ask [$2]"; said="$(echo "$1 $ref" | bin/chat answer --sender 99887766)" || fail "answer [$2]"
+    got="$(grep -v '^$' $J | grep -vE '^#')"; }
+  for a in "1 approved" "2 denied"; do v="${a#* }"
+    answered "${a% *}" "[proactive 12] ops/beta: Renew the zebra [cert] today
+why: zebra ends
+source: \"https://example.com/zebra\"
+risk: low, leaves the machine: no"
+    assert_eq "$got" "chat: $v $ref: [proactive 12]" "$v: the journal line"
+    grep -rq zebra journal && fail "$v: the task's text is in the journal: $(grep -r zebra journal)"
+    assert_eq "$said" "$v $ref: [proactive 12] ops/beta: Renew the zebra [cert] today" "$v: what answer prints"; done
+  # any other ask is journaled with its whole first line, one that only starts like the scan's too
+  for q in "Dispatch T-1.3 (high risk)?" "[proactive rollout] start it?" "[proactive 3 of the plan: go?" "[proactive ] go?" "[proactive 0x1] go?" \
+           "re: [proactive 3] go?" "[proactive] go?" "[proactive 3 4] go?"; do
+    answered 1 "$q
+a second line"; assert_eq "$got" "chat: approved $ref: $q" "an ordinary ask"; done
+  c7_done
+}
+
 # ---- story SC1: a broken secret check never reads as clean. asks_none: no ask was recorded
 asks_none() { [ -z "$(ls -A "$AGENT_STATE/chat/asks" 2>/dev/null)" ]; }
 ask_secret() {   # a secret-looking question exits 2 with the secret refusal and sends nothing; a plain one is sent
@@ -970,7 +1006,7 @@ answer_rules_documented() {
 }
 CHECKS="start_launches_channel_session token_short_lived_file missing_token_refuses skip_permissions_refused \
   single_instance stop_and_status start_lock_and_access mode_follows_lock no_terminal_session_ends same_folder_name schedule_installs_chat_job claude_md_forwarded_content_rule channels_from_conf state_per_orchestrator \
-  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
+  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered no_link_preview proactive_text_not_journaled ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
 run_check() { [ -z "${CHAT_CHECK_RAN:-}" ] || echo "$1" >> "$CHAT_CHECK_RAN"; "$1"; }
 if [ "${1:-}" = --each ]; then
   for c in $CHECKS; do
@@ -988,6 +1024,6 @@ start_launches_channel_session; token_short_lived_file; missing_token_refuses; s
 single_instance; stop_and_status; start_lock_and_access; mode_follows_lock; no_terminal_session_ends; same_folder_name; schedule_installs_chat_job; claude_md_forwarded_content_rule; channels_from_conf
 state_per_orchestrator
 env_kept_until_bot_pid; env_gone_when_session_ends; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
-telegram_style_rule; review_link_rule; answer_needs_owner_permission; answer_guarded; answer_rules_documented; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
+telegram_style_rule; review_link_rule; answer_needs_owner_permission; answer_guarded; answer_rules_documented; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; no_link_preview; proactive_text_not_journaled; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
 done_after_queued_notes; done_without_waiting_when_nothing_queued; done_holds_back_no_other_notes; done_after_a_failed_note
 echo ok

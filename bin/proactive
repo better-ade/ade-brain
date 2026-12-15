@@ -1,23 +1,51 @@
 #!/bin/bash
-# bin/proactive: proactive mode (epic PA). Story PA1, contract .ade/context/proactive.md: the tools the scan may read
-# with, the person's own list at $(state_dir)/proactive/tools (one name per line, mode 600).
+# bin/proactive: proactive mode (epic PA), contract .ade/context/proactive.md.
+#   bin/proactive scan    (story PA2) one headless read of the hub, its repos on GitHub and the allowed tools. Each task it
+#       finds is a file in $(state_dir)/proactive/tasks and one bin/chat ask. It starts no work. One scan at a time.
+#       HUB_PROACTIVE_MODEL (default sonnet), AGENT_TIMEOUT (seconds, default 540, at most 570).
+#   bin/proactive list    (story PA2) the open tasks, then the last scan's time and cost
+# Story PA1, the tools the scan may read with: the person's own list at $(state_dir)/proactive/tools (one name per line,
+# mode 600).
 #   bin/proactive tools                      the connected tools, read from a hub-root claude's own init events (no
 #       model turn: every prompt is blocked), each with its server and proposed or not proposed, allowed, new
 #   bin/proactive tools --allow [--server S | NAME...]   add every proposed tool, S's proposed tools, or the names given
 #   bin/proactive tools --forget [NAME...]   remove those names, or every name
 # --allow and --forget ask the person: y/N at a terminal; in an agent session one bin/chat ask and exit 3, then the
 # same command with --ref <ref> after the yes. --yes is refused.
-# Exit 0 done; 1 no, no answer, the tools did not settle, or a model turn started; 2 bad input or refused; 3 asked.
+# Exit 0 done; 1 no, no answer, the tools did not settle, a model turn started, a scan failed or one is running; 2 bad
+# input or refused; 3 asked.
 # The hub is the one this script lives in: a caller's $HUB, or a $CDPATH that sends `cd bin` elsewhere, would bring another
 # folder's bin/chat and its yes. Both are dropped, in the tests too (an agent can set AGENT_PLATFORM_TEST).
 set -u; unset HUB CDPATH
 D="$(cd "$(dirname "$0")" && pwd)"; . "$D/lib.sh"; H="$(hub_root)"; cd "$H" || exit 1
 umask 077
-usage() { echo "usage: bin/proactive tools [--allow [--server S | NAME...] | --forget [NAME...]] [--ref R]" >&2; exit 2; }
+usage() { echo "usage: bin/proactive scan | list | tools [--allow [--server S | NAME...] | --forget [NAME...]] [--ref R]" >&2; exit 2; }
 py() { python3 -I "$D/proactive.py" "$@"; }
 LIST="$(state_dir)/proactive/tools"
+# on_anthropic <command>: the hub root's claude reads the owner's mail and notes, so it runs on Anthropic's own API only
+# (ADR 0002). A shell or focus session set to another provider (AGENT_FOLDER or not) is refused before claude starts.
+on_anthropic() {
+  local w v all="CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY"
+  all="$all CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"   # each has its own base URL variable
+  w="$(AGENT_FOLDER="" orchestrator_endpoint_warning)"; [ -z "$w" ] || die "$1 refused: $w" 2
+  for v in $all; do [ -z "${!v:-}" ] || die "$1 refused: $v is set: the hub root runs on Anthropic's own API only (ADR 0002)" 2; done
+}
 
-[ "${1:-}" = tools ] || usage; shift
+case "${1:-}" in
+  scan) [ $# -eq 1 ] || usage
+    M="${HUB_PROACTIVE_MODEL:-sonnet}"; T="${AGENT_TIMEOUT:-540}"
+    [[ "$M" =~ ^[A-Za-z0-9][][A-Za-z0-9._:/-]*$ ]] || die "HUB_PROACTIVE_MODEL is not a model name" 2
+    [[ "$T" =~ ^[1-9][0-9]*$ ]] || die "AGENT_TIMEOUT must be a number of seconds" 2
+    if [ "${#T}" -gt 3 ] || [ "$T" -gt 570 ]; then T=570; fi   # as bin/agent
+    read -r c _ <<< "${HUB_CHANNELS-telegram}"; case " $(channel_types) " in *" $c "*) ;; *) c="" ;; esac
+    on_anthropic scan
+    # shellcheck disable=SC2046
+    unset $(agent_session_vars)
+    folders | py scan "$(claude_cmd)" "$(state_dir)" "$H" "$M" "$T" "$c"; exit $? ;;
+  list) [ $# -eq 1 ] || usage; py tasks "$(state_dir)" "$H"; exit $? ;;
+  tools) shift ;;
+  *) usage ;;
+esac
 op=list server="" ref="" names=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,6 +65,7 @@ esac
 
 # the connected tools: a hub-root claude with no agent-session variable (as bin/work's launcher) and no ade install
 read_tools() { (
+  on_anthropic tools
   # shellcheck disable=SC2046
   unset $(agent_session_vars); export AGENT_ADE_INSTALL=off
   py read "$(claude_cmd)" </dev/null ) || exit $?; }
