@@ -80,6 +80,7 @@ bin/init --persona staff-software-engineer --client "Beta Inc" --owner "Pat" >/d
 assert_contains hub.conf "HUB_NAME=beta-inc-staff-software-engineer" "derived name"
 assert_contains hub.conf "HUB_AUTO_SYNC=1" "auto sync on by default"
 assert_contains hub.conf "HUB_ONETIME_URL=https://us.onetimesecret.com" "the one-time link service (story I6)"
+assert_contains hub.conf "HUB_BROWSER_DESKTOP=on" "a new hub shows its agents' browsers on an ADE Computer's desktop (story V6)"
 for f in projects/app projects/proposals projects/client ops/environments; do [ -f "$f/STATE.md" ] || fail "default folder $f"
   grep -qF "/bin/changes $f\"" "$f/.claude/settings.json" || fail "$f hears hub changes (UserPromptSubmit)"; done
 
