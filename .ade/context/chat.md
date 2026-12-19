@@ -140,7 +140,7 @@
   `<state dir>/chat/asks/<ref>` (the question) and `<ref>.answer` (`approved|denied <UTC>`); a ref is five letters
   a-z without l. `answer` takes `1|2|approve|deny|yes|no [ref]` or the callback data; a bare answer needs exactly one
   pending ask; an answered ask never changes; each answer is one journal line `chat: <approved|denied> <ref>: <the
-  question's first line>`.
+  question's first line>`, only `[proactive <n>]` of it for an ask in that form (a proactive task, story PA2).
 
 ## Recovery (story R1)
 - `bin/chat say <text>`: one message to the paired owners. Exit 0 sent to all; 1 not sent to all, kept in
@@ -167,13 +167,28 @@
 - **Owner's Allow:** `.claude/settings.json` (hub root) `permissions.ask` holds `Bash(*bin/chat answer*)`,
   `Bash(*bin/chat to *)` (and the `ade chat` forms): recording an answer and sending as main raise a permission prompt,
   which the plugin shows the paired owner as Allow / Deny. `asked`, `agents`, `status`, `forward` do not.
+- **An answer is guarded in every session** (story CH4): the hub root's settings and every focus folder's
+  (`templates/folder-settings.json`) hold `Bash(*/chat *answer*)`, `Bash(*ade chat*answer*)`, `Bash(*chat/asks*)`,
+  `Edit(~/.agent-hub/**/chat/asks/**)` and `Write(~/.agent-hub/**/chat/asks/**)` in `permissions.ask`. They cover
+  `bin/chat answer` by its path, however it is spaced or quoted, and a command or tool that names the asks folder.
+  `--sender` is the caller's word, so it guards nothing by itself.
+  - A redirect into an answer file (`echo approved > .../asks/x.answer`) matches no ask rule: Claude Code does not
+    match one against a redirect's target. Both files also deny `Edit(~/.agent-hub/**/chat/asks/**)`, which blocks it.
+    So an agent's Edit and Write tools are refused there too, not asked about; `bin/chat answer` still asks.
+  - A folder made before this: `bin/doctor` names the missing rules, `bin/new --settings <folder>` adds them.
+  - They match a command's text, so any `bin/chat` command with "answer" after the verb asks too (`bin/chat say "the
+    answer is ..."`). A command built from variables, or a script that writes the file, is not caught: an agent runs as
+    the person's own user.
 - **Stdin only:** `to --sender <id> <agent>`, `ask` and `answer --sender <id>` read the owner's text from stdin (a
   quoted heredoc); an argument or an empty stdin exits 2. `to` and `answer` join lines with spaces; `ask` keeps the
   question's lines (story BR1a-2: trailing spaces cut, leading blank lines dropped), and `answer` journals only the
-  question's first line (`bin/learn`'s Telegram confirm keeps the note's text out of it). `ask` refuses a question that
+  question's first line (`bin/learn`'s Telegram confirm keeps the note's text out of it; a first line that starts with
+  `[proactive <n>]` is journaled as that alone, whoever asked). `ask` refuses a question that
   matches the event log's secret patterns (`events.py secret`), and one that check does not pass cleanly (exit 1 with
   nothing on stderr; story SC1: a crash never reads as clean), and cuts a question over 3500 characters to 3499 plus
   "…", never the reply line `reply 1 <ref> to approve, 2 <ref> to deny`.
+- **No link preview:** every message `chat.py send` makes (`say`, `ask`, `forward`, ...) carries
+  `link_preview_options.is_disabled`, so a link in the text is not opened before the person taps it (story PA2).
 - **Answers need the ref:** `1|2|approve|deny|yes|no <ref>` or `ask:(approve|deny):<ref>`; a bare one exits 2. A new ref
   is never one that exists in `asks/` (asked or answered); `AGENT_CHAT_REFS` (tests) fixes the sequence.
 - **`to` resolution:** the name must match a running agent; with a bare name, the hub folders of that name

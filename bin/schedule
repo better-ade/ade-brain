@@ -17,6 +17,7 @@
 # in an agent session, as root, on macOS, for a hub whose name another hub claims, with nothing recorded, and while
 # another runner of this hub lives; 1 when the state folder cannot be written.
 # Re-run install after pulling new jobs into the hub.
+# install is refused in an agent session, writing nothing (exit 2, story CT2): a person runs it.
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
 ALL="briefing monitor sync chat"; [ "$(platform)" != macos ] || ALL="$ALL recover"; LOGS="$(state_dir)/logs"
 JOBS="briefing monitor"; OFF=""
@@ -34,6 +35,10 @@ if [ "${1:-}" = run ]; then no() { echo "schedule: $*" >&2; exit 2; }
   [ -f "$RUN" ] || no "no jobs are recorded for this hub: run bin/schedule install on the ADE Computer first"
   o="$(hub_name_claim)" || no "the hub name $(hub_name) is already used by the hub at $o; set HUB_NAME in hub.conf"
 fi
+# install is a person's too (story CT2): its jobs start sessions and unattended commands from then on. A dry install as
+# well: it writes the files launchd loads at the next login
+if [ "${1:-}" = install ] && in_agent_session; then
+  echo "schedule: install starts unattended jobs on this machine: a person runs it in a terminal, never an agent session" >&2; exit 2; fi
 # the state folder, Keychain service and labels belong to the first hub with this name: a clashing hub gets no chat and
 # no recover job (bin/recover would act on the other hub's state)
 CLASH=""; [ "${1:-}" = install ] && { CLASH="$(hub_name_claim)" || true; }

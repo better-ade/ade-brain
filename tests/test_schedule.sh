@@ -39,6 +39,18 @@ schedule_path_node() { local u h f n=0; u="$(mktemp -d)"; h="$(mktemp -d)"; echo
   rm -f hub.conf; rm -rf "$u" "$h"; }
 schedule_path_node
 
+# story CT2: only a person installs the jobs. Each variable of an agent session is enough; nothing is written or loaded
+schedule_install_agent() { local v p l out rc; l="$(mktemp -d)"; printf '#!/bin/bash\necho "$*" >> "%s/calls"\n' "$l" > "$l/tool"; chmod +x "$l/tool"; mkdir "$l/bin"
+  for v in launchctl systemctl loginctl; do ln -s "$l/tool" "$l/bin/$v"; done
+  for p in macos linux; do for v in $(. bin/lib.sh; agent_session_vars); do
+    out="$(env PATH="$l/bin:$PATH" HOME="$l/home" AGENT_STATE="$l/state" AGENT_PLATFORM="$p" AGENT_LAUNCHAGENTS="$l/jobs" AGENT_SYSTEMD_USER_DIR="$l/jobs" "$v=1" bin/schedule install 2>&1)"; rc=$?
+    assert_eq "$rc" 2 "$p, $v: refused [$out]"; assert_eq "$out" "schedule: install starts unattended jobs on this machine: a person runs it in a terminal, never an agent session" "$p, $v: one line says why"
+    [ ! -e "$l/jobs" ] && [ ! -e "$l/state" ] && [ ! -e "$l/calls" ] || fail "$p, $v: something was written or loaded: $(ls -R "$l")"; done; done
+  AGENT_LAUNCHAGENTS="$l/jobs" SCHEDULE_DRY=1 CLAUDECODE=1 bin/schedule install > /dev/null 2>&1 && fail "a dry install writes the jobs launchd loads at login: refused too"
+  [ ! -e "$l/jobs" ] || fail "the dry install wrote a job"
+  out="$(PATH="$l/bin:$PATH" AGENT_LAUNCHAGENTS="$l/jobs" CLAUDECODE=1 bin/schedule status 2>&1)" || fail "status still answers an agent session: $out"; rm -rf "$l"; }
+schedule_install_agent
+
 # story CT1: an ADE Computer has no user service manager. install records the jobs, `bin/schedule run` runs them. Fakes
 # only: systemctl (fails while $F/nobus exists), the marker, the runner's clock, the job scripts, claude, bun and the
 # chat's sender. No systemd, no bot token, no Bot API. Every process a check starts holds a path under $R in its command

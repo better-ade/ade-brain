@@ -4,6 +4,37 @@
 
 - **Sync health monitor:** `templates/scripts/sync-health.sh` alerts on 2+ failed auto-sync runs or no good run for 2 h; `bin/sync --auto` now logs `blocked by gitleaks: <file>:<line> rule <id>` (redacted) when a commit is refused.
 
+## 1.4.0
+
+A hub can read other hubs, an update that needs a yes can get it from Telegram, and the schedule and Telegram run on an
+ADE Computer (HS3a, HS3b, U8, CT1). Also 1Password as a key store, work notes you confirm on Telegram and can search,
+key sharing with the newest age, and sessions, briefings and checks that follow each folder's checkouts.
+
+- **Link another hub, read-only (HS3a, HS3a-2):** `bin/link` links a hub you can read, and `bin/sync --auto` keeps it
+  fresh within a time budget. A hub still has one writer (ADR 0011). `bin/doctor` names a link that could not be
+  refreshed, and why.
+- **Read a linked hub safely (HS3b):** `bin/context hubs/<name>` is the only way its text reaches an agent: quoted,
+  capped, and from the commit that was fetched. Session start shows one line per link; the briefing and the brain read
+  none.
+- **Say yes to an update from Telegram (U8):** a release that changes hooks, permission rules or folder settings asks
+  in the chat when it is locked to you. Your `1 <ref>` and Allow apply that release and that plan only, after the same
+  checks. A clash still needs a terminal.
+- **The schedule and Telegram on an ADE Computer (CT1, CT2):** `bin/schedule install` there records the jobs, and
+  `bin/schedule run` keeps the chat, the sync, the monitor and the weekday briefing going. ADE Computer 0.1.6 and later
+  starts it. Only a person installs or runs the schedule, never an agent session, on any machine.
+- **Work notes you can search (BR1a-ii, BR1a-2, BR1a-h4):** the Stop hook asks once per session for a work note after
+  the session's own commit. You confirm one at your terminal or on Telegram, and the brain then finds it in its folder.
+  A commit id made of digits is no longer refused as a phone number.
+- **Keys from 1Password (OP1):** `HUB_SECRET_STORE=1password` with `HUB_OP_VAULT` in `hub.conf` reads keys from that
+  vault through `op` and keeps no copy. You add and delete items in 1Password itself.
+- **Work on a new repo in one command (W2):** `bin/work <folder> <repo>` registers a repo of the hub's own org that the
+  folder does not list yet, clones it and opens the session.
+- **Keys from age 1.4 (KP1):** `bin/keys share` and `receive` take the post-quantum keys that `age-keygen` now makes by
+  default. Sealing to one needs age 1.3 or later.
+- **Folders that use another folder's repos:** `bin/work` starts in the folder with the owners' checkouts added.
+  `bin/briefing <folder>` gives a short briefing for one folder, `bin/doctor` reports missing checkouts, and
+  `HUB_CODE_DIR` in `hub.conf` says where new ones are cloned.
+
 ## 1.3.0
 
 The agents record what the work taught, a brainstorm ends in a picker, and a hub server's node comes from nodejs.org

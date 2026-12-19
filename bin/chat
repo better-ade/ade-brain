@@ -487,7 +487,9 @@ EOF
     p="$(pending)"
     printf '%s\n' "$p" | grep -qx "$ref" || { echo "chat: no ask $ref is waiting" >&2; exit 2; }
     echo "$v $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$ASKS/$ref.answer"; q="$(head -1 "$ASKS/$ref")"
-    "$H/bin/journal" . "chat: $v $ref: $q"; echo "$v $ref: $q" ;;
+    # the scan's own form, [proactive <number>]: the task's text (mails, tickets) stays out of the journal, which is in git
+    j="$q"; re='^\[proactive [1-9][0-9]*\]'; [[ "$q" =~ $re ]] && j="${BASH_REMATCH[0]}"
+    "$H/bin/journal" . "chat: $v $ref: $j"; echo "$v $ref: $q" ;;
   asked) [ $# -eq 2 ] && [[ "$2" =~ ^[a-z]{5}$ ]] || usage; [ -f "$ASKS/$2" ] || { echo unknown; exit 2; }
     if [ -f "$ASKS/$2.answer" ]; then awk '{print $1; exit}' "$ASKS/$2.answer"; else echo pending; fi ;;
   logs) shift; n=50
