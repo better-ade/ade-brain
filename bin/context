@@ -30,6 +30,7 @@ if [ -n "${1:-}" ]; then
   case "$1" in hubs/*) show_linked "${1#hubs/}"; exit $?;; esac   # story HS3b: a linked hub, quoted; no session entry
   [ "${2:-}" = "--rules" ] && { session_mark "$1" ready; rules; echo; ade_session_line; echo; learned "$1"; }   # ready: the session started (bin/sessions; bin/work's stuck-start report)
   echo "# Context: $1"; if [ -f "$H/$1/STATE.md" ]; then cat "$H/$1/STATE.md"; else echo "(no STATE.md)"; fi
+  echo; echo "## Open alerts ($1)"; "$H/bin/open-alerts" "$1" | sed 's/^/  /'
   echo; echo "## Recent journal ($1)"; entries "$1" | fold_repeats | lastn 5
   exit 0
 fi
@@ -43,6 +44,7 @@ for f in $(folders); do
   if [ ! -f "$S" ]; then echo "  (no STATE.md)"; continue; fi
   for s in "Live" "Open" "Waiting on" "Next session starts with"; do out=$(section "$S" "$s"); [ -n "$out" ] && { echo " $s:"; echo "$out"; }; done
 done
+echo; echo "## Open alerts (ALERT lines with no later CLEARED line)"; "$H/bin/open-alerts" | sed "s/^/  /"
 echo; echo "## Recent journal"; entries | fold_repeats | lastn 8 | cut -c1-200
 b="$(learned)"; [ -z "$b" ] || { echo; printf '%s\n' "$b"; }
 pointers   # story HS3b: one line per linked hub, none of its text, after the person's own lines; none with AGENT_NO_LINKED=1

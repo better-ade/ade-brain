@@ -29,11 +29,11 @@ NOTE=""; [ -z "$F" ] && [ -x "$H/bin/update" ] && NOTE="$("$H/bin/update" --noti
 # story T1: an unattended run never installs ade (its own SessionStart hook runs bin/context too)
 if [ -n "$F" ]; then
   prompt="You are $(hub_name)'s $(persona_title) for ${HUB_OWNER:-the owner}, for the folder $F. Read the output of bin/context $F and $F/CLAUDE.md. Write this folder's briefing in under 12 lines: \
-1) what is live and healthy, 2) anything broken (ALERT or failed lines in the journal), 3) what is waiting on whom, 4) the top 3 tasks for today. Do not change anything."
+1) what is live and healthy, 2) anything broken (the Open alerts section of that output, and failed lines in the journal; an ALERT with a later CLEARED line is not broken), 3) what is waiting on whom, 4) the top 3 tasks for today. Do not change anything."
   LEARNED=""; NOTE=""
 else
   prompt="You are $(hub_name)'s $(persona_title) for ${HUB_OWNER:-the owner}. Read the output of bin/context. Write a morning briefing in under 25 lines: \
-1) what is live and whether it is healthy, 2) anything broken (ALERT or failed lines in the journal), \
+1) what is live and whether it is healthy, 2) anything broken (the Open alerts section of that output, and failed lines in the journal; an ALERT with a later CLEARED line is not broken), \
 3) what is waiting on ${HUB_OWNER:-the owner}, on the client, on others, 4) calls or deadlines coming up (dates in STATE.md), \
 5) the top 5 tasks for today with the folder for each.${HUB_BRIEFING_FOCUS:+ Also: $HUB_BRIEFING_FOCUS} Do not change anything.$LP"
 fi
