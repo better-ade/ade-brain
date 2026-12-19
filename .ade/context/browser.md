@@ -86,11 +86,30 @@ and files live. `ade browser login|forget` (ade-cli) runs `<hub>/bin/browser log
 Every folder's agent runs as the same Unix user, so the OS does not stop one folder's agent from reaching another
 folder's profile. The separation is policy, held by Claude Code permissions in the hub root and every folder's
 settings: `deny` `Read(~/.config/ade/browser/**)` and `Edit(~/.config/ade/browser/**)`; `ask` for the Playwright
-tools that act (`browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_press_key`,
-`browser_select_option`, `browser_evaluate`, as `mcp__playwright__*` and `mcp__plugin_browser_playwright__*`), for
-`Bash(*bin/browser login*)`, `Bash(*bin/browser forget*)`, `Bash(*ade browser*)`, and for edits to `hub.conf`
-(`Edit(...hub.conf)`, `Bash(*hub.conf*)`), which holds the profile switches. A Bash command that reads a profile
-by another path is not caught by these rules; true separation needs one Unix user per folder.
+tools that act (below), for `Bash(*bin/browser login*)`, `Bash(*bin/browser forget*)`, `Bash(*ade browser*)`, and
+for edits to `hub.conf` (`Edit(...hub.conf)`, `Bash(*hub.conf*)`), which holds the profile switches. A Bash command
+that reads a profile by another path is not caught by these rules; true separation needs one Unix user per folder.
+
+## Which Playwright tools ask (story V9a)
+The rules are in `templates/folder-settings.json` and the hub root's `.claude/settings.json`, each for both server
+names, `mcp__playwright__<tool>` (the folder's own server) and `mcp__plugin_browser_playwright__<tool>` (the plugin's).
+- `deny`: `browser_run_code_unsafe` (it runs the agent's code in the MCP server, outside the browser's sandbox;
+  `browser_evaluate` asks and runs in the page).
+- `ask`: every other act: `browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`,
+  `browser_press_key`, `browser_select_option`, `browser_evaluate`, `browser_drag`, `browser_drop`, `browser_hover`,
+  `browser_handle_dialog`, `browser_close`, `browser_resize`, `browser_emulate_media`.
+- Free: `browser_navigate`, `browser_navigate_back` and `browser_tabs`, in every folder made today (an isolated
+  headless browser, or the folder's own profile). V9 makes them ask in a folder on the person's own browser.
+- Never in `ask` or `deny`: the read-only tools (`readOnlyHint` true), today `browser_snapshot`,
+  `browser_take_screenshot`, `browser_find`, `browser_console_messages`, `browser_network_requests`,
+  `browser_network_request`, `browser_wait_for`.
+- `tests/fixtures/playwright-mcp-tools.json` is the pinned package's `tools/list` (no `--caps`, as `bin/browser` runs
+  it): `{"comment", "package", "tools": [{"name", "readOnly"}]}`; its comment holds the command that saves it again.
+  `tests/test_browser.sh` checks every act in it against both settings files and a folder made by `bin/new`, and fails
+  when `package` is not `browser_mcp_pkg`: a new pin needs the fixture saved again, and any new act a rule.
+- A folder made before V9a gets the rules from `bin/new --settings <folder>` (keeping a `.bak`), or from `bin/update`,
+  whose settings merge adds them to every folder and the hub root after the owner's yes (a change to
+  `templates/folder-settings.json` and to permission rules).
 
 ## Install and status (`bin/server`, `.ade/context/server.md`)
 - `bin/server install` adds `xvfb x11vnc novnc websockify` to its packages and, when Chromium is missing, runs the

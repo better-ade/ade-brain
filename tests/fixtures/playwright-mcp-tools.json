@@ -1,0 +1,106 @@
+{
+  "comment": "The pinned Playwright MCP's tools/list (bin/lib.sh browser_mcp_pkg; no --caps, as bin/browser runs it), cut to each tool's name and annotations.readOnlyHint. tests/test_browser.sh (story V9a) checks that every act asks or is denied, and fails when the pin moves and this file is not saved again. Save it again from the hub root with: P=\"$(bash -c '. bin/lib.sh; browser_mcp_pkg')\"; (printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ade\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}'; sleep 8) | npx -y \"$P\" | P=\"$P\" python3 -c 'import json, os, sys; f = \"tests/fixtures/playwright-mcp-tools.json\"; t = [m for m in map(json.loads, filter(str.strip, sys.stdin)) if m.get(\"id\") == 2][0][\"result\"][\"tools\"]; d = {\"comment\": json.load(open(f))[\"comment\"], \"package\": os.environ[\"P\"], \"tools\": [{\"name\": x[\"name\"], \"readOnly\": x.get(\"annotations\", {}).get(\"readOnlyHint\") is True} for x in t]}; open(f, \"w\").write(json.dumps(d, indent=2) + \"\\n\")'",
+  "package": "@playwright/mcp@0.0.84",
+  "tools": [
+    {
+      "name": "browser_close",
+      "readOnly": false
+    },
+    {
+      "name": "browser_resize",
+      "readOnly": false
+    },
+    {
+      "name": "browser_console_messages",
+      "readOnly": true
+    },
+    {
+      "name": "browser_handle_dialog",
+      "readOnly": false
+    },
+    {
+      "name": "browser_emulate_media",
+      "readOnly": false
+    },
+    {
+      "name": "browser_evaluate",
+      "readOnly": false
+    },
+    {
+      "name": "browser_file_upload",
+      "readOnly": false
+    },
+    {
+      "name": "browser_drop",
+      "readOnly": false
+    },
+    {
+      "name": "browser_find",
+      "readOnly": true
+    },
+    {
+      "name": "browser_fill_form",
+      "readOnly": false
+    },
+    {
+      "name": "browser_press_key",
+      "readOnly": false
+    },
+    {
+      "name": "browser_type",
+      "readOnly": false
+    },
+    {
+      "name": "browser_navigate",
+      "readOnly": false
+    },
+    {
+      "name": "browser_navigate_back",
+      "readOnly": false
+    },
+    {
+      "name": "browser_network_requests",
+      "readOnly": true
+    },
+    {
+      "name": "browser_network_request",
+      "readOnly": true
+    },
+    {
+      "name": "browser_run_code_unsafe",
+      "readOnly": false
+    },
+    {
+      "name": "browser_take_screenshot",
+      "readOnly": true
+    },
+    {
+      "name": "browser_snapshot",
+      "readOnly": true
+    },
+    {
+      "name": "browser_click",
+      "readOnly": false
+    },
+    {
+      "name": "browser_drag",
+      "readOnly": false
+    },
+    {
+      "name": "browser_hover",
+      "readOnly": false
+    },
+    {
+      "name": "browser_select_option",
+      "readOnly": false
+    },
+    {
+      "name": "browser_tabs",
+      "readOnly": false
+    },
+    {
+      "name": "browser_wait_for",
+      "readOnly": true
+    }
+  ]
+}

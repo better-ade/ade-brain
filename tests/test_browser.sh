@@ -188,12 +188,9 @@ ask_first_unchanged() {   # AC5, and the permissions that hold for every browser
   for a in --allow-unrestricted-file-access --no-sandbox --caps --allowed-origins --blocked-origins --ignore-https-errors; do grep -qx -- "$a" "$S/args" && fail "the hub changes the plugin's rules ($a)"; done
   grep -Eqi 'browser.? plugin.*ask-first' templates/hub/CLAUDE.md && grep -qi 'telegram' templates/hub/CLAUDE.md || fail "the hub rules keep the browser plugin's ask-first rules, asked over Telegram on the server"
   for f in templates/folder-settings.json .claude/settings.json projects/acme/.claude/settings.json; do
-    python3 - "$f" <<'PY' || fail "$f: the browser's acting tools, its sign-in and forget, and hub.conf edits ask; profiles are never read"
+    python3 - "$f" <<'PY' || fail "$f: the browser's sign-in and forget, and hub.conf edits ask; profiles are never read (its tools: browser_acts_all_ask)"
 import json, sys
 p = json.load(open(sys.argv[1]))["permissions"]; ask, deny = p["ask"], p.get("deny", [])
-for t in ("browser_click", "browser_type", "browser_fill_form", "browser_file_upload", "browser_press_key", "browser_select_option", "browser_evaluate"):
-    for srv in ("playwright", "plugin_browser_playwright"):
-        assert "mcp__%s__%s" % (srv, t) in ask, (srv, t)
 for r in ("Bash(*bin/browser login*)", "Bash(*bin/browser forget*)", "Bash(*ade browser*)", "Bash(*hub.conf*)"):
     assert r in ask, r
 assert any(r.startswith("Edit(") and r.endswith("/hub.conf)") for r in ask), "hub.conf edits"
@@ -387,6 +384,79 @@ desktop_on_for_new_hubs() {   # AC10 (the new hub's value: tests/test_init.sh, b
   grep -q '^HUB_BROWSER_DESKTOP=on$' bin/init || fail "bin/init writes it on for a new hub"
 }
 
+# story V9a: the pinned Playwright MCP's own tools/list, saved from the package: {comment, package, tools: [{name, readOnly}]}
+TOOLS=tests/fixtures/playwright-mcp-tools.json
+SETTINGS3="templates/folder-settings.json .claude/settings.json projects/acme/.claude/settings.json"
+# browser_rules acts|reads|unsafe <settings.json>: one V9a check of the fixture's tools against the file's ask and deny,
+# for both server names (the folder's own playwright server, the browser plugin's)
+browser_rules() { python3 - "$1" "$2" "$TOOLS" <<'PY'
+import json, sys
+check, f, fx = sys.argv[1:4]
+p = json.load(open(f))["permissions"]; ask, deny = p.get("ask", []), p.get("deny", [])
+tools = json.load(open(fx))["tools"]
+FREE = {"browser_navigate", "browser_navigate_back", "browser_tabs"}   # ask only in a folder on the person's own browser (V9)
+SRV = ("playwright", "plugin_browser_playwright")
+assert FREE <= {t["name"] for t in tools if not t["readOnly"]}, "the three free tools are acts of this pin"
+for t in tools:
+    for srv in SRV:
+        rule = "mcp__%s__%s" % (srv, t["name"])
+        if check == "acts" and not t["readOnly"]:
+            if t["name"] in FREE: assert rule not in ask and rule not in deny, "free in every folder made today: " + rule
+            else: assert rule in ask or rule in deny, "an act that neither asks nor is denied: " + rule
+        if check == "reads" and t["readOnly"]: assert rule not in ask and rule not in deny, "looking never asks: " + rule
+if check == "unsafe":
+    for srv in SRV: assert "mcp__%s__browser_run_code_unsafe" % srv in deny, "run_code_unsafe is not denied: " + srv
+PY
+}
+browser_acts_all_ask() {   # V9a AC1: every act of the pinned MCP asks or is denied; navigate, navigate_back and tabs stay free
+  local f; for f in $SETTINGS3; do browser_rules acts "$f" || fail "$f: every browser act asks or is denied, but navigate, navigate_back and tabs"; done
+}
+browser_reads_never_ask() {   # V9a AC2: no read-only tool of the pinned MCP is in ask or deny
+  local f; for f in $SETTINGS3; do browser_rules reads "$f" || fail "$f: a read-only browser tool asks or is denied"; done
+}
+run_code_unsafe_denied() {   # V9a AC3: browser_run_code_unsafe is denied for both server names
+  local f; for f in $SETTINGS3; do browser_rules unsafe "$f" || fail "$f: browser_run_code_unsafe is denied"; done
+}
+tools_fixture_matches_pin() {   # V9a AC4: the fixture comes from the pinned package; a new pin without a new fixture fails
+  [ -f "$TOOLS" ] || fail "no $TOOLS (the pinned Playwright MCP's tools/list)"
+  assert_eq "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["package"])' "$TOOLS")" "$(bash -c '. bin/lib.sh; browser_mcp_pkg')" "the fixture is the pinned package's tools/list (save it again with the command in its comment)"
+  python3 - "$TOOLS" <<'PY' || fail "$TOOLS: one row per tool (its name and readOnly flag) and, in its comment, the command that saves it again"
+import json, sys
+d = json.load(open(sys.argv[1])); n = [t["name"] for t in d["tools"]]
+assert n and len(n) == len(set(n)), n
+assert all(set(t) == {"name", "readOnly"} and t["name"].startswith("browser_") and isinstance(t["readOnly"], bool) for t in d["tools"]), d["tools"]
+assert list(d)[0] == "comment" and "tools/list" in d["comment"] and "browser_mcp_pkg" in d["comment"], d.get("comment")
+PY
+}
+folder_settings_rerendered() {   # V9a AC5: a folder made from the template before V9a gets its rules from bin/new --settings, with a .bak
+  local f=projects/old-rules; local s="$f/.claude/settings.json"
+  bin/new "$f" >/dev/null || fail "bin/new $f"
+  # its settings as the template before V9a rendered them: the same file without V9a's 16 rules
+  python3 - "$s" <<'PY' || fail "could not write $s as before V9a"
+import json, sys
+d = json.load(open(sys.argv[1])); p = d["permissions"]
+t = ["browser_" + x for x in ("drag", "drop", "hover", "handle_dialog", "close", "resize", "emulate_media", "run_code_unsafe")]
+v9a = {"mcp__%s__%s" % (srv, x) for srv in ("playwright", "plugin_browser_playwright") for x in t}
+p["ask"] = [r for r in p["ask"] if r not in v9a]; p["deny"] = [r for r in p["deny"] if r not in v9a]
+open(sys.argv[1], "w").write(json.dumps(d, indent=2) + "\n")
+PY
+  cp "$s" "$S/old-settings.json"; browser_rules acts "$s" 2>/dev/null && fail "the settings before V9a already have its rules"
+  bin/new --settings "$f" >/dev/null || fail "bin/new --settings $f"
+  cmp -s "$s.bak" "$S/old-settings.json" || fail "bin/new --settings keeps the old settings as $s.bak"
+  for c in acts reads unsafe; do browser_rules "$c" "$s" || fail "$s after bin/new --settings: the new rules ($c)"; done
+  # bin/update brings the same 16 rules to such a folder (its settings merge, templates/owned-paths), after the owner's yes
+  python3 - bin/update.py "$S/old-settings.json" "$s" <<'PY' || fail "bin/update's settings merge adds V9a's rules to a folder from before it"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("upd", sys.argv[1]); u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
+old, new = json.load(open(sys.argv[2])), json.load(open(sys.argv[3]))
+m, ch = u.settings_delta(old, old, new, 2)
+srt = lambda d: dict(d, permissions={k: sorted(v) for k, v in d["permissions"].items()})   # the merge appends what it adds
+assert srt(m) == srt(new), m
+want = {("+", "permissions." + k, r) for k in ("ask", "deny") for r in set(new["permissions"][k]) - set(old["permissions"][k])}
+assert set(ch) == want and len(want) == 16, (ch, want)
+PY
+  grep -qF 'WHY+=("a change to templates/folder-settings.json")' bin/update || fail "bin/update waits for the owner's yes to a folder-settings change"
+}
 browser_run_node_first() {   # V7 AC6: on Linux, run execs npx with ~/.local/node/bin first when its node is there
   make_chromium; conf '# none'; rm -rf "$HOME/.local/node" "$S/npx.path"
   AGENT_PLATFORM=linux bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
@@ -454,7 +524,7 @@ browser_macos_login_fails_closed() {   # macOS: a Chromium that fails, or hands 
     alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; done
   rm -rf "$HOME/Library"
 }
-ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first
+ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_acts_all_ask browser_reads_never_ask run_code_unsafe_denied tools_fixture_matches_pin folder_settings_rerendered browser_run_node_first
   desktop_shows_browser headless_elsewhere desktop_from_conf_only login_on_desktop login_desktop_ends login_desktop_fails_closed
   login_desktop_refusals login_desktop_late_handoff login_desktop_stale_lock login_desktop_refusal_stops_chromium
   contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs"
