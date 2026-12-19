@@ -108,4 +108,67 @@ The person's own browser (V9). Making navigation ask in today's folders. Allowed
 the plugin's rules say the hub never sets them.
 
 ## Verification record
-None yet.
+Run by the reviewer (a subagent that did not build it), on 9a8aaa8 in the story's worktree. Its only change from the
+commit was one untracked story file, `docs/stories/V9-...md`. There was one full run, and it was green the first time.
+```
+bash tests/run.sh   # 2026-12-19 16:39:20 to 17:41:03 (UTC+8): exit 0, 73 ok, 0 FAIL, 3702 s
+...
+ok    test_browser.sh
+...
+ok    test_events.sh
+...
+ok    test_update.sh
+ok    test_work.sh
+ok    e2e_adopt.sh
+ok    e2e_keys_link.sh
+ok    e2e_keys.sh
+ok    e2e_share.sh
+EXIT=0
+```
+- **Where it ran:** macOS, with bash 5.3 first on the `PATH`. The whole of `tests/test_browser.sh` also ran on bash
+  3.2.57 at 9a8aaa8 and exited 0. The builder's red check (`test_events.sh` `hooks_never_block_or_hang`) passed in this run.
+- **The fixture is the real package:** the reviewer saved `tools/list` again from `@playwright/mcp@0.0.84`. It is the same
+  as `tests/fixtures/playwright-mcp-tools.json`: 25 tools, 7 read-only, in the same order. The plugin's own arguments
+  (`--headless --isolated`, ade-skills `plugins/browser/.mcp.json`, also pinned to 0.0.84) give the same list.
+- **Tests**, in `tests/test_browser.sh`. The breaks were made on a scratch copy of 9a8aaa8:
+
+| Criterion | Test | Fails when the change is undone or broken |
+|---|---|---|
+| 1 | `browser_acts_all_ask` | yes: with ced4ac8's two settings files; with one plugin rule removed from the hub's file only; with navigate made to ask |
+| 2 | `browser_reads_never_ask` | yes, when `browser_snapshot` is put in `ask`. With ced4ac8's settings it passes, because this held before V9a |
+| 3 | `run_code_unsafe_denied` | yes: with ced4ac8's settings; with the plugin's rule moved from `deny` to `ask` (criterion 1 passes there) |
+| 4 | `tools_fixture_matches_pin` | yes, when the pin moves to 0.0.85 and the fixture does not |
+| 5 | `folder_settings_rerendered` | yes: with ced4ac8's settings; when `bin/new --settings` makes no `.bak` |
+
+- **Review** (high risk): a thorough pass and one adversarial pass, with no material finding in the change. The JSON is
+  valid with no duplicate rules. Both server names are covered, and the plugin's names match those in real Claude Code
+  session logs. The read-only tools and navigate, navigate_back and tabs have no rule. The change stays within the story.
+  `bin/new --settings` and `bin/update` (owned-paths `settings`, after the owner's yes) carry the rules to existing folders.
+- **Not tested:** Linux, CI on this branch, and a live Claude Code session matching the rules.
+
+## Open points (2026-12-19, from the review; found in the package's code, none run in a browser, none fixed here)
+1. **Navigate can run page code.** In 0.0.84, `browser_navigate` and `browser_tabs` (`new` with a `url`) accept
+   `javascript:` URLs, and only `file:` is blocked (`checkUrlAndNavigate` and `checkUrlAllowed` in playwright-core's
+   `coreBundle.js`). So a free tool may do what `browser_evaluate` asks for. It was free before V9a, and this story keeps
+   it free. The owner decides on a follow-up, for example a PreToolUse hook that refuses any scheme but http(s).
+2. **Read-only tools can write files.** `browser_snapshot`, `browser_find`, `browser_console_messages`,
+   `browser_network_requests`, `browser_network_request` and `browser_take_screenshot` take a `filename`, resolved inside
+   the MCP server's workspace: the folder, or the hub root for the plugin's server. `browser_network_request` with
+   `part: response-body` writes the fetched body as it came. With a free navigate, that can overwrite a folder's
+   `.claude/settings.json` or `.mcp.json`. Criterion 2 now keeps these tools free.
+3. **The environment can add tools.** `bin/browser run` passes the environment to `npx`. With `PLAYWRIGHT_MCP_CAPS` set
+   (or `PLAYWRIGHT_MCP_CONFIG` naming capabilities), 0.0.84 lists 72 tools. Of the 47 extra, 20 act and have no rule:
+   `browser_cookie_set`, `browser_route`, `browser_set_storage_state`, `browser_mouse_click_xy` and others.
+4. **WebMCP tools (for V9).** Unless `--no-webmcp` is passed, 0.0.84 adds tools that a page registers, as
+   `webmcp_<name>`. No fixed rule can name them. Today they stay off, because Chromium is launched without
+   `--enable-features=WebMCP`. That check is skipped when Playwright connects to a browser it did not launch, which is V9's
+   case.
+5. **Nothing ties the plugin's pin to `browser_mcp_pkg`.** If ade-skills moves first, new acts under
+   `mcp__plugin_browser_playwright__` have no rule, and no test here fails.
+6. **Only the fixture's `package` field is checked.** If a row and its rule are removed together, criteria 1 to 4 still
+   pass. Only the count of 16 in criterion 5 catches it.
+7. **`bin/doctor` does not warn about a folder made before V9a.** It does warn for CH4's ask rules and for the paste and
+   ssh guards. Until `bin/update` or `bin/new --settings` runs, such a folder keeps the seven acts free and
+   `run_code_unsafe` allowed.
+8. **Facts the owner should know.** `browser_tabs` `close` does what `browser_close` now asks for. Local session logs
+   show 65 earlier calls of `mcp__plugin_browser_playwright__browser_run_code_unsafe`, which is now denied.
