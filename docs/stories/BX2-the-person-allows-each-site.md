@@ -99,4 +99,31 @@ Wildcards. Subframes on other origins (the agent reads and acts in the main fram
 lists. Blocking a request before it is sent (`Fetch`).
 
 ## Verification record
-None yet.
+2026-12-19, reviewer, fix round 90ce56a (better-ade/ade-browser-extension PR #2), `bash tests/run.sh`, exit 0:
+```
+ok    extension tests (20 top-level)
+ok    gitleaks
+ok
+```
+CI on PR #2: `ci / verify` pass, `ci-linux / verify` pass.
+Review (high: one adversarial pass): **Not Done.** F1-F5, S1-S3, N1, N3 fixed, and a named test fails for each one when
+it is reverted. Still open, material: the after-check does not run when a command throws. A command that reads, then
+throws an error that holds what it read, sends that content to the agent while the page sits off the list. Tests that
+still pass with the code broken (minor): taking out `await calls` in `runCommand`, the share check after the turn in
+`cdp`, and "the newest read wins" in `pageEntry`. After one fix round this goes to the owner.
+
+2026-12-19, reviewer, fix round 2 6042cfd (the owner approved it, limited to the finding above and the three test gaps),
+`bash tests/run.sh`, exit 0:
+```
+ok    extension tests (20 top-level)
+ok    gitleaks
+ok
+```
+CI on PR #2 at 6042cfd: `ci / verify` pass, `ci-linux / verify` pass.
+**Done.** A command that throws after a read now answers "the page changed while the command ran; try again" when the
+page moved, so what it read stays out of the error. Tests fail when the fix is reverted, when the check is skipped on an
+error, when the flag holds the error itself (a throw of undefined), when the error is swallowed, and when each of the
+three guarded lines is taken out. The first round's mutants are all still caught. Follow-ups, none blocking: compare
+`frame.loaderId` (a reload in place, BX9); a timeout for a Chrome call that never answers (BX5); the popup's Paused
+during a pending back or forward; pushState gives a new entry id ("try again" on busy single-page apps); BX5 must not
+send `Page.getFrameTree` output to the agent.
