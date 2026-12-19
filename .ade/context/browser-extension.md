@@ -19,7 +19,7 @@ storage key (BX2), the host and socket (BX3), the commands (BX5, BX6).
 - `{"type":"hello","browser":"chrome"|"brave"}` first, on connect. `brave` when `navigator.userAgentData.brands` names
   Brave (or `navigator.brave` is there); Chrome and Chromium are `chrome`.
 - `{"type":"shared","folder","hub","origin","code"}` after the person shared a tab and the CDP session is attached.
-  `origin` is the tab's origin when Chrome gives the tab's URL, else `null`. `code` is the one the host listed.
+  `origin` is the tab's origin (since BX2 always an allowed one, never `null`). `code` is the one the host listed.
 - `{"type":"stopped","folder","hub","reason"}` when a share that was announced ends. Reasons: `person` (Stop),
   `tab closed` (the tab closed, or Chrome closed the target), `browser` (Chrome detached the session, as when the person
   cancels Chrome's bar), `the agent's session ended` (`closed` for that folder, or the host disconnected), `idle`
@@ -58,7 +58,24 @@ storage key (BX2), the host and socket (BX3), the commands (BX5, BX6).
   and is empty otherwise.
 
 ## Storage
-BX1 stores nothing. BX2 keys the site list by `<hub id>|<folder>` in `chrome.storage`.
+Only the site list (BX2, below) is stored.
+
+## Site list (story BX2)
+- `chrome.storage.local`, key `<hub id>|<folder>`, value a list of exact origins (`URL.origin` of an http or https URL,
+  no `*`). No list for a hub id holding `|`. An empty list leaves no key. `extension/sites.js`: `originOf`, `createSites`.
+- Popup to service worker, popup only: `{"type":"allow","hub","folder","origin"}` (refused when that folder and hub is
+  neither waiting nor shared, or when the origin is not exact: `"only http and https sites can be allowed"`) and
+  `{"type":"remove","hub","folder","origin"}`; both answer `{"ok":true}` or `{"ok":false,"error"}`. The host can't change
+  a list. `state` adds `sites` to each waiting entry and to `shared`, plus `shared.origin` and `shared.paused`.
+- `share` is refused, with nothing attached, unless the tab's origin is on the folder's list; `shared.origin` is then
+  never `null`.
+- After the id check, every command reads `Page.getNavigationHistory` (the entry at `currentIndex`; never
+  `chrome.tabs.get`). Off the list: `site not allowed: "<origin>"; add it from the ADE Browser button` (JSON-quoted;
+  `"this page"` when not http or https). A failed read while shared: the share ends with `tab closed` and the command
+  answers `"tab closed"`.
+- `Page.navigate`: `checkCdp` refuses a `url` whose protocol is not `http:` or `https:` (`not allowed: Page.navigate to
+  a page that is not http or https`); `cdp` then refuses a target off the list (the text above) and sends the parsed
+  `href`. The share pauses when `tabs.onUpdated` shows the tab off the list; the host is not told.
 
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node
