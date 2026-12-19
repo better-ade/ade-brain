@@ -2,6 +2,8 @@
 
 Status: **Approved** (2026-12-19: the owner asked for the Chrome and Brave store, then said "ok" to this story on the stories page). Built after BX7. The submission is the owner's, in their own account.
 
+Order change (owner, 2026-12-19: "we need to submit the extension to app store", "chrome store", "or brave store"): the extension repo's half (items 1 to 4, ACs 1 to 6) is built now, after BX2, so the package is ready to upload. The hub's half (items 5 to 7, ACs 7 to 9) still comes after BX7.
+
 Risk: **high**. It publishes, to a public store, an extension that drives a signed-in browser.
 
 After: BX1 to BX6, BX9, BX10 and BX7. The store reviews a working extension, and BX7 is the first story where
@@ -55,7 +57,8 @@ browsers. BX4 already writes the host file to Brave's folder.
    - icons at 16, 48 and 128 px, which the manifest names;
    - one to five screenshots at 1280×800;
    - a 440×280 promo tile.
-   The screenshots are taken from the BX8 CI Chromium run on a fixture page, never from a real signed-in site.
+   The screenshots are taken in a headless Chromium on a fixture page (BX8 is not built yet), never from a real
+   signed-in site.
 5. **The store's id.** After the first upload, the owner copies the public key from the dashboard's Package tab. The
    extension repo's manifest `key` is set to it, so unpacked development copies and the store copy share one id, and
    that id is added to the hub's `bin/browser-extension-ids`.
@@ -83,7 +86,7 @@ browsers. BX4 already writes the host file to Brave's folder.
    - `listing.md` has a summary of at most 132 characters, a single purpose, and the privacy answers;
    - it has one justification for each permission in the manifest, checked against the manifest so neither side can
      drift.
-5. **privacy_policy_present**: `docs/privacy/ade-browser.md` names what is read, where it goes, and what is never sent.
+5. **privacy_policy_present**: `docs/privacy.md` names what is read, where it goes, and what is never sent.
    `listing.md` links to it.
 6. **store_assets_sized**: The icons are 16, 48 and 128 px. There are one to five screenshots at 1280×800, and the
    promo tile is 440×280. The PNG headers are read in the test.
