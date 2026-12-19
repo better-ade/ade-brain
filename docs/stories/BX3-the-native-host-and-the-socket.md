@@ -139,4 +139,75 @@ New files, as added lines (a sketch).
 The host manifest and its install (BX4). The MCP server (BX5). Windows named pipes. Ask rules for the socket and the files (BX10).
 
 ## Verification record
-None yet.
+Run by the reviewer (a subagent that did not build it), on 752ed06 in the story's worktree, with a clean tree. Verdict:
+**Ready.** There were two full runs. The first was red: `FAIL  test_update.sh (timed out after 600s)`, 74 ok, exit 1,
+ending 2026-12-19 23:27 (UTC+8). The Mac's load average was about 35 from other work at the time. The diff touches neither
+`tests/test_update.sh` nor `bin/update`, and that test passed on both CI jobs and in the second run, which was green:
+```
+bash tests/run.sh   # 2026-12-19 23:29:19 to 2026-12-20 00:38:55 (UTC+8): exit 0, 75 ok, 0 FAIL, 4176 s
+...
+ok    test_browser_host.sh
+ok    test_browser.sh
+...
+ok    test_timeout.sh
+ok    test_update.sh
+ok    test_work.sh
+ok    e2e_adopt.sh
+ok    e2e_keys_link.sh
+ok    e2e_keys.sh
+ok    e2e_share.sh
+EXIT=0
+SECONDS=4176
+```
+- **CI** (PR #173, run 50496335471, head 752ed06, conclusion success): `ci / verify  pass  52m49s`,
+  `ci-linux / verify  pass  32m18s`. No line was cancelled or skipped.
+- **Where it ran:** macOS (Darwin 25.6), bash 5.3 first on the `PATH`. Linux: CI, plus a throwaway container (below).
+- **Tests**, in `tests/test_browser_host.sh`, all ten called by its `ALL` list. 53 breaks were made on a scratch copy of
+  752ed06, never in the worktree. 36 made the file fail. Each criterion's guard broke it:
+
+| Criterion | Test | Breaks that fail it |
+|---|---|---|
+| 1 | `frames_round_trip` | a stray `print` to stdout; NaN allowed in JSON |
+| 2 | `size_limits` | no limit on Chrome's frames; a too-large frame not failing the commands in flight; no 1 MB check on a command to Chrome |
+| 3 | `origin_checked` | the origin's trailing `/` optional; a bad line in `bin/browser-extension-ids` skipped |
+| 4 | `socket_dir_safe` | mode not checked; `stat` for `lstat`; path length not checked; `TMPDIR` used; the override honoured without the flag; socket 0666 |
+| 5 | `register_checks` | no hub check; no `ACCESS.md` check; any folder name; a second server for a folder; no code check; a second register on one connection |
+| 6 | `routing_and_unshared_message` | the server's own id sent to Chrome; a reply not removed after use; no answer timeout; a server that does not read kept open |
+| 7 | `one_browser_at_a_time` | the lock ignored; no live-socket check; a stale socket treated as live |
+| 8 | `exit_cleans_up` | socket not removed at exit; no SIGTERM handler |
+| 9 | `share_bound_to_its_server` | no peer uid check; no `closed` on disconnect; the share not bound to its connection |
+| 10 | `browser_and_code_must_match` | no code check; no browser check; a refusal with no `closed` or no error to the server; `waiting` not filtered by browser |
+
+- **The 17 that survived** guard more than the criteria ask. One is equivalent (dropping the link check, since `lstat`
+  plus `S_ISDIR` still skips a link). The share binding has two guards, and only removing both fails the file. The
+  reviewer ran probes against the real host for each of the others, and the host behaved as the contract says.
+- **Review** (high risk): a thorough pass and one adversarial pass, with no material finding. Probes, run against the real
+  host: a server frame over 4 MiB, or a 0xFFFFFFFF header, closes only that connection, and the extension gets `closed`.
+  A 65 MiB frame from Chrome is dropped and the commands in flight are answered. A 60 MiB reply is routed in 0.4 s while
+  another server's commands keep flowing. With the host's fd limit at 64 and 149 connections, it stays up, answers
+  `hello` in 0.2 s and recovers. With stdout gone, it exits 0 and removes its socket. At exit, a socket that replaced its
+  own is left alone. A second `hello`, a duplicate id, a peer with no credentials, an error that is not a string and an
+  unknown reason are each handled. Test options are ignored without `AGENT_PLATFORM_TEST=1`, and no real run sets it.
+  Cross-user, in throwaway container `bx3-review-probe` (ubuntu:24.04, `--rm`, removed after): another user cannot connect
+  (EACCES). A squatted open `/tmp/ade-<uid>` is refused, so the host falls back to `~/.ade-run`. A squatted link is
+  skipped, with nothing written into it. A peer of another uid that reaches the socket is closed, and the lock cannot be
+  opened by another user. The refusal text to the extension holds no paths. The template is clean: no names, hosts,
+  accounts or secrets in the diff. The change stays within the story.
+- **Not tested:** a live Chrome or Brave (BX8), and Snap's private `/tmp` (BX4).
+
+## Open points (2026-12-20, from the review; none blocking, none fixed here)
+1. **`stopped` can reach the wrong server.** `bin/browser_host.py:413` falls back to `self.servers.get(folder)`. The BX1
+   extension sends `stopped` after any `closed`, so after a refused share the server also gets "the share ended (the
+   agent's session ended)". If server A shares, disconnects and B registers the same folder, B gets a `stopped` for a share
+   it never had. Fix: send `stopped` only to `self.shares.pop(folder, None)`.
+2. **Guards with no test** (probes confirmed each one): the close on a server frame over `MAX_FROM_SERVER` (483-485), the
+   test options gated by the flag (577-582), a peer with no credentials (457-463), a second `hello`, a duplicate id, a
+   share for another hub, leaving a socket that replaced its own at exit, the lock's `O_NOFOLLOW`, home taken from the
+   account rather than `HOME`, the 1 MiB limit on frames to the browser, an unknown `reason`, an error that is not a string.
+3. **The person never sees why a share was refused.** The extension ignores `{"type":"error"}` (background.js `onHost`),
+   so "another browser" or a code mismatch shows only as "the share ended (the agent's session ended)".
+4. **The test kit is slow on big frames.** `tests/browser_host_kit.py` `Srv._fill` appends to `bytes`. A 60 MiB reply
+   takes 55 s there, and 0.4 s with a `bytearray`.
+5. **`~/.ade-run` is checked and then used by its path.** That is safe unless the home folder is writable by others.
+   macOS ACLs are not checked (the peer check backs this up). BX5's MCP server should check the host's peer uid too.
+6. **`test_update.sh` can pass its 600 s limit on a loaded Mac** (the first run above).
