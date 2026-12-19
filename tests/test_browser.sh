@@ -6,7 +6,8 @@
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state"
-export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_PLATFORM=linux; unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES
+export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_PLATFORM=linux AGENT_COMPUTER_IMAGE="$S/no-computer"   # no ADE Computer unless a test makes one
+unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES DISPLAY HUB_BROWSER_DESKTOP
 trap 'for p in $(cat "$S"/*.pid 2>/dev/null); do kill "$p" 2>/dev/null; done; rm -rf "$S" "$(dirname "$HUB")" "$CLAUDE_HOME" "$(dirname "$AGENT_SYNC_LOG")" "$(dirname "$AGENT_SYNC_LOCK")"' EXIT
 bin/new projects/acme >/dev/null; bin/new projects/beta >/dev/null; bin/new projects/ops-x >/dev/null; bin/new ops/x >/dev/null
 # each fake records its argv, env and pid, then stays up until killed; $S/<name>-dies makes it exit at once.
@@ -187,12 +188,9 @@ ask_first_unchanged() {   # AC5, and the permissions that hold for every browser
   for a in --allow-unrestricted-file-access --no-sandbox --caps --allowed-origins --blocked-origins --ignore-https-errors; do grep -qx -- "$a" "$S/args" && fail "the hub changes the plugin's rules ($a)"; done
   grep -Eqi 'browser.? plugin.*ask-first' templates/hub/CLAUDE.md && grep -qi 'telegram' templates/hub/CLAUDE.md || fail "the hub rules keep the browser plugin's ask-first rules, asked over Telegram on the server"
   for f in templates/folder-settings.json .claude/settings.json projects/acme/.claude/settings.json; do
-    python3 - "$f" <<'PY' || fail "$f: the browser's acting tools, its sign-in and forget, and hub.conf edits ask; profiles are never read"
+    python3 - "$f" <<'PY' || fail "$f: the browser's sign-in and forget, and hub.conf edits ask; profiles are never read (its tools: browser_acts_all_ask)"
 import json, sys
 p = json.load(open(sys.argv[1]))["permissions"]; ask, deny = p["ask"], p.get("deny", [])
-for t in ("browser_click", "browser_type", "browser_fill_form", "browser_file_upload", "browser_press_key", "browser_select_option", "browser_evaluate"):
-    for srv in ("playwright", "plugin_browser_playwright"):
-        assert "mcp__%s__%s" % (srv, t) in ask, (srv, t)
 for r in ("Bash(*bin/browser login*)", "Bash(*bin/browser forget*)", "Bash(*ade browser*)", "Bash(*hub.conf*)"):
     assert r in ask, r
 assert any(r.startswith("Edit(") and r.endswith("/hub.conf)") for r in ask), "hub.conf edits"
@@ -200,6 +198,264 @@ assert "Read(~/.config/ade/browser/**)" in deny, deny
 PY
   done
   grep -qi 'policy' .ade/context/browser.md && grep -qi 'same Unix user' .ade/context/browser.md || fail "the contract says folder isolation is policy, not a Unix boundary"
+}
+printf '#!/bin/bash\n[ ! -e "$S/no-x" ]\n' > "$S/bin/xdpyinfo"; chmod +x "$S/bin/xdpyinfo"   # the display answers, unless $S/no-x
+computer() { echo 0.1.0 > "$S/computer"; rm -f "$S/no-x"; export AGENT_COMPUTER_IMAGE="$S/computer" DISPLAY=:1; }   # an ADE Computer's desktop
+no_computer() { rm -f "$S/computer" "$S/no-x"; export AGENT_COMPUTER_IMAGE="$S/no-computer"; unset DISPLAY; }
+no_view_tools() {   # prints PATH without Xvfb, x11vnc and websockify: the fakes and any real ones (CI runners have Xvfb)
+  rm -rf "$S/path"; python3 - "$S/path" <<'PY'
+import os, sys
+out, keep, n = sys.argv[1], [], 0
+for d in os.environ["PATH"].split(":"):
+    if not os.path.isdir(d): continue
+    if not any(os.path.exists(os.path.join(d, t)) for t in ("Xvfb", "x11vnc", "websockify")): keep.append(d); continue
+    n += 1; f = os.path.join(out, str(n)); os.makedirs(f); keep.append(f)
+    for e in os.listdir(d):
+        if e not in ("Xvfb", "x11vnc", "websockify"): os.symlink(os.path.join(d, e), os.path.join(f, e))
+print(":".join(keep))
+PY
+}
+desktop_shows_browser() {   # AC1
+  make_chromium; computer; local v
+  for v in "on :1" "1 :1.0" "on unix:1"; do set -- $v; conf "HUB_BROWSER_DESKTOP=$1"; export DISPLAY="$2"; mcp_args projects/acme > "$S/args"
+    [ -s "$S/args" ] && ! grep -qx -- --headless "$S/args" || fail "a window on the desktop ($v): $(cat "$S/args")"; done
+  export DISPLAY=:1; conf 'HUB_BROWSER_DESKTOP=on'; mcp_args projects/acme > "$S/args"
+  [ "$(arg_after --browser "$S/args")" = chromium ] && grep -qx -- --isolated "$S/args" || fail "Chromium, isolated by default"
+  assert_eq "$(arg_after --output-dir "$S/args")" "$HUB/projects/acme/reports/browser" "files stay in the folder"
+  conf 'HUB_BROWSER_DESKTOP=on' 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; mcp_args projects/acme > "$S/args"
+  assert_eq "$(arg_after --user-data-dir "$S/args")" "$P_ACME" "profile mode on the desktop"; grep -qx -- --headless "$S/args" && fail "profile mode shows too"
+  rm -f "$S/npx.argv"; bin/browser run projects/acme; [ -s "$S/npx.argv" ] || fail "run ran"
+  grep -qx -- --headless "$S/npx.argv" && fail "run passes the same arguments"
+  no_computer
+}
+headless_elsewhere() {   # AC2
+  make_chromium; conf 'HUB_BROWSER_DESKTOP=on'; local c
+  grep -q 'local m=/etc/ade-computer-image;' bin/lib.sh || fail "only the container's marker counts (the tests move it)"
+  for c in "none :1" "mark -" "mark localhost:10.0" "mark host:1" "no-x :1"; do set -- $c
+    rm -f "$S/computer" "$S/no-x"; [ "$1" = none ] || echo 0.1.0 > "$S/computer"; [ "$1" = no-x ] && touch "$S/no-x"
+    export AGENT_COMPUTER_IMAGE="$S/computer"; if [ "$2" = - ]; then unset DISPLAY; else export DISPLAY="$2"; fi
+    mcp_args projects/acme | grep -qx -- --headless || fail "headless: $c"; done
+  if command -v timeout >/dev/null 2>&1; then computer; printf '#!/bin/bash\nsleep 30\n' > "$S/bin/xdpyinfo"; t0=$SECONDS
+    mcp_args projects/acme | grep -qx -- --headless || fail "headless: a display that never answers"
+    [ $((SECONDS - t0)) -lt 10 ] || fail "a display that never answers: mcp waited $((SECONDS - t0)) s"
+    printf '#!/bin/bash\n[ ! -e "$S/no-x" ]\n' > "$S/bin/xdpyinfo"; fi
+  computer; for c in '# none' 'HUB_BROWSER_DESKTOP=off' 'HUB_BROWSER_DESKTOP=0' 'HUB_BROWSER_DESKTOP=ON'; do conf "$c"
+    mcp_args projects/acme 2> "$S/err" | grep -qx -- --headless || fail "headless: $c"; done
+  assert_contains "$S/err" "must be on or off" "a value other than on or off (1 or 0) is refused"
+  no_computer
+}
+desktop_from_conf_only() {   # AC3
+  make_chromium; computer; conf '# none'; local o l
+  o="$(HUB_BROWSER_DESKTOP=on bin/browser mcp projects/acme)" && [ -n "$o" ] || fail "mcp ran"
+  grep -q -- --headless <<<"$o" || fail "the environment does not set HUB_BROWSER_DESKTOP"
+  mkdir -p .local   # the forms tests/test_paste_guard.sh:179 checks for its own switch
+  for l in 'HUB_BROWSER_DESKTOP=on' 'readonly HUB_BROWSER_DESKTOP=on' 'hub_policy_vars() { echo X; }; HUB_BROWSER_DESKTOP=on' 'unset() { :; }; HUB_BROWSER_DESKTOP=on' \
+      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }' '/usr/bin/env() { printf on; }' 'BROWSER_DESKTOP_SW=on'; do
+    echo "$l" > .local/hub.conf; o="$(bin/browser mcp projects/acme 2>/dev/null)"
+    [ -n "$o" ] && grep -q -- --headless <<<"$o" || fail ".local/hub.conf does not set it ($l)"; done
+  rm -f .local/hub.conf; conf 'HUB_BROWSER_DESKTOP=on'
+  # outside the tests the marker is /etc/ade-computer-image, whatever AGENT_COMPUTER_IMAGE says (skipped on an ADE Computer)
+  if [ -e /etc/ade-computer-image ]; then echo "skip: desktop_from_conf_only's last check (on an ADE Computer)" >&2
+  else o="$(env -u AGENT_PLATFORM_TEST bin/browser mcp projects/acme)" && grep -q -- --headless <<<"$o" ||
+    fail "AGENT_COMPUTER_IMAGE counts only with the test flag"; fi
+  no_computer
+}
+login_on_desktop() {   # AC4
+  make_chromium; computer; local np t wp busy ag; wp="$(free_port)"   # the switch is off: login uses the desktop anyway
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' "HUB_BROWSER_VIEW_PORT=$wp"; rm -f "$S"/*.argv "$S"/*.env "$S"/*.pid "$S/close-browser" "$S/entered"
+  python3 -c "$LISTEN" "$wp" & busy=$!; sleep 0.5   # the view's port is taken, as on an ADE Computer
+  python3 -c 'import time; time.sleep(30)' --remote-debugging-pipe & ag=$!   # an agent's browser, as Playwright starts it
+  np="$(no_view_tools)"   # the desktop needs none of them
+  { sleep 3; echo && touch "$S/entered"; } 2>/dev/null | { PATH="$np" bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"
+    echo $? > "$S/rc"; }
+  kill "$busy" "$ag" 2>/dev/null; wait "$busy" "$ag" 2>/dev/null
+  assert_eq "$(cat "$S/rc")" 0 "login on the desktop: $(cat "$S/err")"; [ -e "$S/entered" ] || fail "it waited for Enter"
+  grep -qx "DISPLAY=:1" "$S/chrome.env" || fail "Chromium on the computer's own display"
+  grep -qx -- "--user-data-dir=$P_ACME" "$S/chrome.argv" && grep -qx -- "--disk-cache-dir=$P_ACME/cache" "$S/chrome.argv" &&
+    grep -qx "https://tool.example/login" "$S/chrome.argv" || fail "the folder's profile: $(cat "$S/chrome.argv")"
+  grep -qx -- "--class=ade-sign-in" "$S/chrome.argv" && grep -qx -- "--window-name=ADE sign-in: projects/acme" "$S/chrome.argv" ||
+    fail "login's window is marked: $(cat "$S/chrome.argv")"
+  for t in Xvfb x11vnc websockify; do [ -e "$S/$t.argv" ] && fail "$t started on the desktop"; done
+  grep -qi -E 'password|ssh -N|vnc\.html' "$S/out" && fail "no password, tunnel or view address: $(cat "$S/out")"
+  assert_contains "$S/out" "desktop" "says where it opened"
+  assert_contains "$S/out" "ADE sign-in: projects/acme" "names its window"
+  assert_contains "$S/out" "agents are browsing" "warns that an agent's window can take the keyboard"
+  sleep 0.5; alive chrome && fail "Enter closes Chromium"
+  no_computer
+}
+login_desktop_ends() {   # AC5
+  make_chromium; computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; rm -f "$S"/*.argv "$S"/*.env "$S"/*.pid "$S/close-browser"
+  local np tp lp i t; np="$(no_view_tools)"
+  # the fakes of Xvfb, x11vnc and websockify stay on PATH this time: none of them starts. Closed after 7 s (within 5 s fails)
+  ( sleep 7; touch "$S/close-browser" ) & tp=$!; sleep 40 | bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 & lp=$!
+  for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "closing the browser ends it"; }; wait "$tp"; rm -f "$S/close-browser"
+  grep -qx "DISPLAY=:1" "$S/chrome.env" || fail "it opened on the desktop: $(cat "$S/out")"
+  for t in Xvfb x11vnc websockify; do [ -e "$S/$t.argv" ] && fail "$t started on the desktop (its fake was on PATH)"; done
+  assert_contains "$S/out" "browser: closed;" "says it was closed"
+  rm -f "$S"/*.env "$S"/*.pid; ( sleep 7; touch "$S/close-browser" ) & tp=$!   # an end of input does not close it
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 < /dev/null & lp=$!
+  sleep 3; kill -0 "$lp" 2>/dev/null || fail "an end of input closed it on the desktop: $(cat "$S/out")"
+  for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "after an end of input, closing the browser ends it"; }; wait "$tp"; rm -f "$S/close-browser"
+  assert_contains "$S/out" "close the browser to end it" "with no terminal, it says to close the browser"
+  mkdir -p "$S/pg"; printf '#!/bin/bash\n[ -e "$S/agents" ]\n' > "$S/pg/pgrep"; chmod +x "$S/pg/pgrep"
+  { sleep 2; echo; } | PATH="$S/pg:$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1
+  grep -q "agents are browsing" "$S/out" && fail "no agent browsing: no warning: $(cat "$S/out")"
+  touch "$S/agents"; { sleep 2; echo; } | PATH="$S/pg:$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1
+  rm -f "$S/agents"; assert_contains "$S/out" "agents are browsing" "an agent browsing: the warning"
+  rm -f "$S"/*.env "$S"/*.pid; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=0.1'
+  sleep 40 | PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 & lp=$!
+  for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "it outlived its deadline"; }; sleep 0.5; alive chrome && fail "Chromium outlived the deadline"
+  assert_contains "$S/out" "is open on" "it opened on the desktop"
+  assert_contains "$S/out" "closed after 0.1 minutes (HUB_BROWSER_VIEW_MINUTES)" "says the time ran out"
+  no_computer
+}
+login_desktop_fails_closed() {   # AC6
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; mkdir -p "$(dirname "$CH")"; local np; np="$(no_view_tools)"
+  printf '#!/bin/bash\nexit 1\n' > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" </dev/null; assert_eq "$?" 1 "Chromium did not start"
+  assert_contains "$S/err" "did not start on this computer's desktop" "says why"; grep -q "is open on" "$S/out" && fail "says nothing opened: $(cat "$S/out")"
+  printf '#!/bin/bash\nsleep 2\n' > "$CH"   # it starts, then stops within 5 s
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" </dev/null; assert_eq "$?" 1 "Chromium stopped at once"
+  assert_contains "$S/err" "stopped right after it started" "says why"
+  make_chromium; no_computer
+}
+login_desktop_refusals() {   # AC7
+  make_chromium; computer; conf '# none'; local np d st; np="$(no_view_tools)"
+  bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 2 "profile mode off"
+  assert_contains "$S/err" "HUB_BROWSER_PROFILE_PROJECTS_ACME=1" "says how"
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; bin/browser login projects/acme 'javascript:alert(1)' >/dev/null 2>&1 </dev/null; assert_eq "$?" 2 "only http(s)"
+  ( umask 077; mkdir -p "$P_ACME" ); ln -sfn "host-$$" "$P_ACME/SingletonLock"; rm -f "$S/chrome.pid"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 1 "the profile is open"
+  assert_contains "$S/err" "is open in Chromium" "says why"; [ -e "$S/chrome.pid" ] && fail "no second Chromium on an open profile"; rm -f "$P_ACME/SingletonLock"
+  for d in localhost:10.0 :1; do [ "$d" = :1 ] && touch "$S/no-x"   # a forwarded display; a local one no X server answers
+    DISPLAY="$d" bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null
+    assert_eq "$?" 1 "no local display ($d)"; assert_contains "$S/err" "login opens on its desktop" "says why"
+    [ -e "$S/chrome.pid" ] && fail "no Chromium without a local display ($d)"; done; rm -f "$S/no-x"
+  # an agent opens the profile as login starts: Chromium hands the page to the agent's window (login's exits, or stays)
+  printf '#!/bin/bash\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\n[ -z "${STAY:-}" ] || sleep 5\n' "$$" > "$CH"
+  for st in "" 1; do STAY="$st" PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" </dev/null
+    assert_eq "$?" 1 "the page went to another Chromium (STAY=$st)"; assert_contains "$S/err" "do not sign in" "says not to sign in there"
+    grep -q "is open on" "$S/out" && fail "says nothing opened: $(cat "$S/out")"; rm -f "$P_ACME/SingletonLock"; done
+  make_chromium; no_computer
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_PORT=80x'   # off the desktop, a bad view port is exit 2
+  bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 2 "a bad HUB_BROWSER_VIEW_PORT"
+  assert_contains "$S/err" "must be a port number" "says why"
+}
+login_desktop_late_handoff() {   # the page went to another Chromium after the 1 s check: login still says not to sign in
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  printf '#!/bin/bash\nfor a; do case "$a" in --user-data-dir=*) u="${a#*=}" ;; esac; done\nsleep 1.5; ln -sfn "host-%s" "$u/SingletonLock"\n' "$$" > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" < /dev/null; assert_eq "$?" 1 "a late handoff"
+  assert_contains "$S/err" "do not sign in" "a late handoff: says not to sign in there"; rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+login_desktop_stale_lock() {   # a lock naming a dead process is not another Chromium
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np dp; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  sh -c 'exit 0' & dp=$!; wait "$dp"; ln -sfn "host-$dp" "$P_ACME/SingletonLock"   # stale: Chromium replaces it as it starts
+  printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) u="${a#*=}" ;; esac; done\nsleep 1.5; ln -sfn "host-$$" "$u/SingletonLock"\nsleep 8\n' > "$CH"; chmod +x "$CH"
+  { sleep 4; echo; } | PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "a stale lock: $(cat "$S/err")"
+  rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+login_desktop_refusal_stops_chromium() {   # a refused login stops its own Chromium
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\nsleep 5\n' "$$" > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > /dev/null 2>&1 < /dev/null; assert_eq "$?" 1 "refused"
+  sleep 0.5; alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+contract_says_desktop() {   # AC8
+  grep -q '^## On an ADE Computer (story V6)' .ade/context/browser.md && grep -q 'HUB_BROWSER_DESKTOP' .ade/context/browser.md &&
+    grep -q 'forwarded `host:N` never counts' .ade/context/browser.md && grep -q 'Never sign in, or type a secret' .ade/context/browser.md &&
+    grep -q '"ADE sign-in: <folder>"' .ade/context/browser.md && grep -q 'first stop the agents' .ade/context/browser.md &&
+    grep -q 'never in your window' templates/hub/CLAUDE.md && grep -q 'HUB_BROWSER_DESKTOP' .ade/context/per-machine.md ||
+    fail "the contract, the hub rules and per-machine say when the browser shows on the desktop and where to sign in"
+}
+login_desktop_sandbox() {   # AC9
+  make_chromium; computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np r; np="$(no_view_tools)"; mkdir -p "$S/ns"
+  for r in 1 0; do printf '#!/bin/bash\nexit %s\n' "$r" > "$S/ns/unshare"; chmod +x "$S/ns/unshare"; rm -f "$S/chrome.argv" "$S"/*.pid
+    { sleep 2; echo; } | PATH="$S/ns:$np" bin/browser login projects/acme https://tool.example/ >/dev/null 2>&1
+    [ -s "$S/chrome.argv" ] || fail "Chromium started (unshare exits $r)"
+    if [ "$r" = 1 ]; then grep -qx -- --no-sandbox "$S/chrome.argv" || fail "no user namespace: --no-sandbox"
+    else grep -qx -- --no-sandbox "$S/chrome.argv" && fail "a user namespace: the sandbox stays on"; fi; done
+  no_computer
+}
+desktop_on_for_new_hubs() {   # AC10 (the new hub's value: tests/test_init.sh, below)
+  grep -q 'HUB_BROWSER_DESKTOP' templates/hub.conf.defaults && fail "not in hub.conf.defaults: an update never turns it on in an existing hub"
+  grep -q '^HUB_BROWSER_DESKTOP=on$' bin/init || fail "bin/init writes it on for a new hub"
+}
+
+# story V9a: the pinned Playwright MCP's own tools/list, saved from the package: {comment, package, tools: [{name, readOnly}]}
+TOOLS=tests/fixtures/playwright-mcp-tools.json
+SETTINGS3="templates/folder-settings.json .claude/settings.json projects/acme/.claude/settings.json"
+# browser_rules acts|reads|unsafe <settings.json>: one V9a check of the fixture's tools against the file's ask and deny,
+# for both server names (the folder's own playwright server, the browser plugin's)
+browser_rules() { python3 - "$1" "$2" "$TOOLS" <<'PY'
+import json, sys
+check, f, fx = sys.argv[1:4]
+p = json.load(open(f))["permissions"]; ask, deny = p.get("ask", []), p.get("deny", [])
+tools = json.load(open(fx))["tools"]
+FREE = {"browser_navigate", "browser_navigate_back", "browser_tabs"}   # ask only in a folder on the person's own browser (V9)
+SRV = ("playwright", "plugin_browser_playwright")
+assert FREE <= {t["name"] for t in tools if not t["readOnly"]}, "the three free tools are acts of this pin"
+for t in tools:
+    for srv in SRV:
+        rule = "mcp__%s__%s" % (srv, t["name"])
+        if check == "acts" and not t["readOnly"]:
+            if t["name"] in FREE: assert rule not in ask and rule not in deny, "free in every folder made today: " + rule
+            else: assert rule in ask or rule in deny, "an act that neither asks nor is denied: " + rule
+        if check == "reads" and t["readOnly"]: assert rule not in ask and rule not in deny, "looking never asks: " + rule
+if check == "unsafe":
+    for srv in SRV: assert "mcp__%s__browser_run_code_unsafe" % srv in deny, "run_code_unsafe is not denied: " + srv
+PY
+}
+browser_acts_all_ask() {   # V9a AC1: every act of the pinned MCP asks or is denied; navigate, navigate_back and tabs stay free
+  local f; for f in $SETTINGS3; do browser_rules acts "$f" || fail "$f: every browser act asks or is denied, but navigate, navigate_back and tabs"; done
+}
+browser_reads_never_ask() {   # V9a AC2: no read-only tool of the pinned MCP is in ask or deny
+  local f; for f in $SETTINGS3; do browser_rules reads "$f" || fail "$f: a read-only browser tool asks or is denied"; done
+}
+run_code_unsafe_denied() {   # V9a AC3: browser_run_code_unsafe is denied for both server names
+  local f; for f in $SETTINGS3; do browser_rules unsafe "$f" || fail "$f: browser_run_code_unsafe is denied"; done
+}
+tools_fixture_matches_pin() {   # V9a AC4: the fixture comes from the pinned package; a new pin without a new fixture fails
+  [ -f "$TOOLS" ] || fail "no $TOOLS (the pinned Playwright MCP's tools/list)"
+  assert_eq "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["package"])' "$TOOLS")" "$(bash -c '. bin/lib.sh; browser_mcp_pkg')" "the fixture is the pinned package's tools/list (save it again with the command in its comment)"
+  python3 - "$TOOLS" <<'PY' || fail "$TOOLS: one row per tool (its name and readOnly flag) and, in its comment, the command that saves it again"
+import json, sys
+d = json.load(open(sys.argv[1])); n = [t["name"] for t in d["tools"]]
+assert n and len(n) == len(set(n)), n
+assert all(set(t) == {"name", "readOnly"} and t["name"].startswith("browser_") and isinstance(t["readOnly"], bool) for t in d["tools"]), d["tools"]
+assert list(d)[0] == "comment" and "tools/list" in d["comment"] and "browser_mcp_pkg" in d["comment"], d.get("comment")
+PY
+}
+folder_settings_rerendered() {   # V9a AC5: a folder made from the template before V9a gets its rules from bin/new --settings, with a .bak
+  local f=projects/old-rules; local s="$f/.claude/settings.json"
+  bin/new "$f" >/dev/null || fail "bin/new $f"
+  # its settings as the template before V9a rendered them: the same file without V9a's 16 rules
+  python3 - "$s" <<'PY' || fail "could not write $s as before V9a"
+import json, sys
+d = json.load(open(sys.argv[1])); p = d["permissions"]
+t = ["browser_" + x for x in ("drag", "drop", "hover", "handle_dialog", "close", "resize", "emulate_media", "run_code_unsafe")]
+v9a = {"mcp__%s__%s" % (srv, x) for srv in ("playwright", "plugin_browser_playwright") for x in t}
+p["ask"] = [r for r in p["ask"] if r not in v9a]; p["deny"] = [r for r in p["deny"] if r not in v9a]
+open(sys.argv[1], "w").write(json.dumps(d, indent=2) + "\n")
+PY
+  cp "$s" "$S/old-settings.json"; browser_rules acts "$s" 2>/dev/null && fail "the settings before V9a already have its rules"
+  bin/new --settings "$f" >/dev/null || fail "bin/new --settings $f"
+  cmp -s "$s.bak" "$S/old-settings.json" || fail "bin/new --settings keeps the old settings as $s.bak"
+  for c in acts reads unsafe; do browser_rules "$c" "$s" || fail "$s after bin/new --settings: the new rules ($c)"; done
+  # bin/update brings the same 16 rules to such a folder (its settings merge, templates/owned-paths), after the owner's yes
+  python3 - bin/update.py "$S/old-settings.json" "$s" <<'PY' || fail "bin/update's settings merge adds V9a's rules to a folder from before it"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("upd", sys.argv[1]); u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
+old, new = json.load(open(sys.argv[2])), json.load(open(sys.argv[3]))
+m, ch = u.settings_delta(old, old, new, 2)
+srt = lambda d: dict(d, permissions={k: sorted(v) for k, v in d["permissions"].items()})   # the merge appends what it adds
+assert srt(m) == srt(new), m
+want = {("+", "permissions." + k, r) for k in ("ask", "deny") for r in set(new["permissions"][k]) - set(old["permissions"][k])}
+assert set(ch) == want and len(want) == 16, (ch, want)
+PY
+  grep -qF 'WHY+=("a change to templates/folder-settings.json")' bin/update || fail "bin/update waits for the owner's yes to a folder-settings change"
 }
 browser_run_node_first() {   # V7 AC6: on Linux, run execs npx with ~/.local/node/bin first when its node is there
   make_chromium; conf '# none'; rm -rf "$HOME/.local/node" "$S/npx.path"
@@ -268,6 +524,9 @@ browser_macos_login_fails_closed() {   # macOS: a Chromium that fails, or hands 
     alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; done
   rm -rf "$HOME/Library"
 }
-ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first"
+ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_acts_all_ask browser_reads_never_ask run_code_unsafe_denied tools_fixture_matches_pin folder_settings_rerendered browser_run_node_first
+  desktop_shows_browser headless_elsewhere desktop_from_conf_only login_on_desktop login_desktop_ends login_desktop_fails_closed
+  login_desktop_refusals login_desktop_late_handoff login_desktop_stale_lock login_desktop_refusal_stops_chromium
+  contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok

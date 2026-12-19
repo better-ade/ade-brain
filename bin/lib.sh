@@ -656,11 +656,12 @@ method_repo() { echo "${AGENT_METHOD_REPO:-https://github.com/better-ade/ade-met
 # the template (ade-brain) a hub takes its releases from (story U1, ADR 0008); .ade/template.json's repo wins in bin/update
 template_repo() { echo "${AGENT_TEMPLATE_REPO:-https://github.com/better-ade/ade-brain}"; }
 # the keys only the committed hub.conf sets (never the environment, never .local/hub.conf)
-hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
+hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD HUB_BROWSER_DESKTOP $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
 # hub.conf (written by bin/init): who this agent is and what it can reach. Names and locations only, never secrets.
 # AGENT_* environment variables override it (tests use them). Provider choice, role tables, hub ownership, HUB_AGENT_ANTHROPIC_KEY,
-# HUB_PASTE_GUARD (bin/paste-guard, story K2) and HUB_OP_VAULT (the 1password store, story OP1) come only from hub.conf.
-unset HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD
+# HUB_PASTE_GUARD (bin/paste-guard, story K2), HUB_OP_VAULT (the 1password store, story OP1) and HUB_BROWSER_DESKTOP (story V6)
+# come only from hub.conf.
+unset HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD HUB_BROWSER_DESKTOP
 for _v in $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); do unset "$_v"; done; unset _v   # role tables and browser profile switches too
 unset HUB_ADE_INSTALL   # story T1: the ade install switch comes from hub.conf / .local/hub.conf only
 unset HUB_UPDATE   # story U1: auto|ask|off comes from hub.conf / .local/hub.conf only
@@ -670,8 +671,8 @@ unset HUB_OPENROUTER_MODEL HUB_OPENROUTER_SMALL_MODEL HUB_OLLAMA_MODEL HUB_OLLAM
 [ -f "$(hub_root)/hub.conf" ] && . "$(hub_root)/hub.conf"
 # .local/hub.conf (story I1, .ade/context/per-machine.md): this machine's values (HUB_CLAUDE, HUB_CLAUDE_CONFIG_DIR,
 # HUB_REMOTE_KEY, HUB_BRAIN_PATHS, HUB_USER), never committed; read after hub.conf, so a key set there wins. The hub's
-# shared policy (provider choice, ownership, role tables, the agent key's name, the secret store, browser profile
-# switches) stays the committed hub.conf's alone.
+# shared policy (provider choice, ownership, role tables, the agent key's name, the secret store, the browser's profile
+# and desktop switches) stays the committed hub.conf's alone.
 if [ -f "$(hub_root)/.local/hub.conf" ]; then
   _keep=""; for _v in $(hub_policy_vars); do declare -p "$_v" >/dev/null 2>&1 && _keep="$_keep$(printf '%s=%q' "$_v" "${!_v}")"$'\n'; done
   . "$(hub_root)/.local/hub.conf"
@@ -1129,6 +1130,19 @@ browser_profile_on() { local v; v="$(browser_profile_var "$1")"; [ "${!v:-}" = 1
 browser_profile_path() { echo "$(browser_root)/$(browser_profile_key "$1")"; }
 # browser_mcp_pkg: the one pinned Playwright MCP: bin/browser run execs it, bin/server installs its own Playwright's Chromium
 browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
+# ade_desktop: an ADE Computer (ade_computer above: its container's marker, /etc/ade-computer-image; /etc/ade-computer is
+# on plain machines too) with a local display that answers (DISPLAY=:N, :N.S or unix:N, and xdpyinfo, as the image's
+# health check; a forwarded host:N never counts). bin/browser login uses it whenever it holds (story V6).
+ade_desktop() { ade_computer && [[ "${DISPLAY:-}" =~ ^(unix)?:[0-9]+(\.[0-9]+)?$ ]] || return 1
+  if command -v timeout >/dev/null 2>&1; then timeout 3 xdpyinfo; else xdpyinfo; fi >/dev/null 2>&1; }   # as the image's health check
+# browser_desktop: the agents' browsers show there too: HUB_BROWSER_DESKTOP=on (or 1) in the committed hub.conf; off, 0
+# or unset: headless; any other value is refused, and they stay headless. bin/browser reads it from the committed
+# hub.conf, in a fresh Bash with an empty environment, before this file sources .local/hub.conf (BROWSER_DESKTOP_SW,
+# readonly), so nothing .local/hub.conf does (readonly, a redefined unset, hub_policy_vars or env) reaches it
+browser_desktop() { local v
+  v="${BROWSER_DESKTOP_SW:-off}"   # bin/browser reads it before .local/hub.conf is sourced
+  case "$v" in on|1) ade_desktop ;; off|0) return 1 ;;
+    *) echo "browser: HUB_BROWSER_DESKTOP must be on or off (1 or 0) in hub.conf; the browser stays headless" >&2; return 1 ;; esac; }
 # hub_node_path: on Linux, ~/.local/node/bin first when its node is there (the node ade and bin/server install, V7)
 hub_node_path() { [ "$(platform)" = linux ] && [ -x "$HOME/.local/node/bin/node" ] || return 0
   case "$PATH" in "$HOME/.local/node/bin:"*) ;; *) PATH="$HOME/.local/node/bin:$PATH"; export PATH; hash -r ;; esac; }
