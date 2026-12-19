@@ -71,7 +71,8 @@ def send(argv):
         if api is None: return 1
     for chat_id in to:
         if chat_id in got: continue   # it reached this owner on an earlier try
-        p = {"chat_id": chat_id, "text": text[:4096]}
+        # no preview: one would open a link in the text (a mail's, in an ask) before the person taps it (story PA2)
+        p = {"chat_id": chat_id, "text": text[:4096], "link_preview_options": {"is_disabled": True}}
         if reply: p["reply_parameters"] = {"message_id": reply, "allow_sending_without_reply": True}
         if ref:
             p["reply_markup"] = {"inline_keyboard": [[{"text": "Approve", "callback_data": "ask:approve:" + ref},

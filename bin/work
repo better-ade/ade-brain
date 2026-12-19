@@ -137,10 +137,13 @@ elif [ "$PROV" != anthropic ]; then
   for a in ${POS[@]+"${POS[@]}"} $([ "$CONT" = 0 ] || echo --continue) $([ -z "$RES" ] || echo --resume); do case "$a" in --resume|--resume=*|--continue|-r|-c)
     echo "work: a provider session does not resume history ($a would send it to $PROV); start a new session (--resume leak, .ade/context/engines.md)" >&2; exit 2 ;; esac; done
   PMODELS="$(provider_models "$PROV")"
-  [ -z "$MODEL" ] || provider_model_ok "$PROV" "$MODEL" || { echo "work: --model $MODEL is not a $PROV model ($PMODELS)" >&2; exit 2; }
+  [ -z "$MODEL" ] || provider_model_ok "$PROV" "$MODEL" || {
+    why="$(provider_model_barred "$PROV" "$MODEL")" && why="--model: $why" || why="--model $MODEL is not a $PROV model ($PMODELS)"; echo "work: $why" >&2; exit 2; }
   PM="$(provider_model_var "$PROV")"; PS="$(provider_small_var "$PROV")"
   why="$(provider_conf_models_refusal "$PROV")"; [ -z "$why" ] || { echo "work: $why" >&2; exit 2; }
   P_MAIN="$(provider_model_id "$PROV" "${!PM:-$(provider_field "$PROV" model)}")"; P_SMALL="$(provider_model_id "$PROV" "${!PS:-$(provider_field "$PROV" small)}")"
+  # a row with no id of its own (story SP5): a sub-agent names a slot or an id hub.conf set
+  ! provider_field "$PROV" any_model >/dev/null || PMODELS="opus sonnet haiku $P_MAIN $P_SMALL"
   REMOTE=0
 fi
 F="${POS[0]:-}"; F="${F%/}"; WANT="${POS[1]:-}"   # projects/x/ (tab completion) = projects/x
@@ -192,7 +195,7 @@ elif [ "$(platform)" != macos ]; then
   echo "work: AGENT_TERMINAL=${AGENT_TERMINAL}: Terminal and iTerm windows are macOS only; on $(platform) sessions open in tmux" >&2; exit 2
 fi
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # single-quoted for the launcher, a ' inside kept
-A="$H/$F/ACCESS.md"; EXTRA=""   # --add-dir flags for a folder that only uses repos owned elsewhere
+A="$H/$F/ACCESS.md"; EXTRA=""; ADDED=()   # --add-dir flags for a folder that only uses repos owned elsewhere, and those repos
 # Code table rows (or rows appended later with an absolute checkout) as "<repo>|<checkout>" (first = default); a "(...)"
 # repo is a placeholder unless its checkout is a path ("(no remote)", as ade project add writes a repo with no remote)
 code_rows() { [ -f "$A" ] || return 0; awk -F'|' '/^## /{c=($0=="## Code")} /^\|/{n=$2; k=$3; gsub(/^[ \t]+|[ \t]+$/,"",n); gsub(/^[ \t]+|[ \t]+$/,"",k);
@@ -246,7 +249,7 @@ elif [ -z "$WANT" ] && ! echo "$rows" | awk -F'|' '$2 ~ /[^ ]/{f=1} END{exit !f}
     if [ "$o" = hub ]; then p="$H"; else
       p=$(awk -F'|' -v r="$n" '/^\|/{a=$2; k=$3; gsub(/^[ \t]+|[ \t]+$/,"",a); gsub(/^[ \t]+|[ \t]+$/,"",k); if(a==r && k ~ /^[\/~]/){print k; exit}}' "$H/$o/ACCESS.md" 2>/dev/null)
       p="${p/#\~/$HOME}"; fi
-    if [ -n "$p" ] && [ -d "$p" ]; then EXTRA="$EXTRA --add-dir $(sq "$p")"; else echo "work: $n: no checkout found in $o" >&2; fi
+    if [ -n "$p" ] && [ -d "$p" ]; then EXTRA="$EXTRA --add-dir $(sq "$p")"; ADDED+=("$p"); else echo "work: $n: no checkout found in $o" >&2; fi
   done < <(awk -F'|' '/^\|/ && /checkout owned by /{n=$2; gsub(/^[ \t]+|[ \t]+$/,"",n); o=$0; sub(/.*checkout owned by /,"",o); sub(/[ |].*/,"",o); print n "|" o}' "$A")
 else
   repo="${row%%|*}"; name="${repo##*/}"; dir="${row#*|}"; dir="${dir/#\~/$HOME}"
@@ -272,8 +275,8 @@ elif ls "$H/$F/.claude/agents/"*.md >/dev/null 2>&1; then
   # the hub's agent model goes first, so any --agent-model on the command line overrides it
   # (not in a provider session: HUB_AGENT_MODEL may be a full Anthropic id)
   [ "$PROV" = anthropic ] && [ -n "${HUB_AGENT_MODEL:-}" ] && [[ "$HUB_AGENT_MODEL" =~ ^[A-Za-z0-9._:/-]+$ ]] && ASET="model  $HUB_AGENT_MODEL"$'\n'"$ASET"
-  agents=$(WORK_ASET="$ASET" WORK_PROVIDER="$PROV" WORK_MODELS="${PMODELS:-}" python3 - "$H/$F/.claude/agents/"*.md <<'PY'
-import json, sys, os
+  agents=$(WORK_ASET="$ASET" WORK_PROVIDER="$PROV" WORK_MODELS="${PMODELS:-}" WORK_NOT_MODEL="$(provider_field "$PROV" not_model)" WORK_NOT_WHY="$(provider_field "$PROV" not_model_why)" python3 - "$H/$F/.claude/agents/"*.md <<'PY'
+import json, re, sys, os
 out = {}
 prov = os.environ.get("WORK_PROVIDER", "anthropic")
 for p in sys.argv[1:]:
@@ -298,7 +301,9 @@ for k, n, v in sorted(sets, key=lambda s: s[1] != ""):
     if n and n not in out: sys.exit("work: no agent '%s' in this folder" % n)
     for name in ([n] if n else out): out[name][k] = v
 models = os.environ.get("WORK_MODELS", "").split()
+barred = os.environ.get("WORK_NOT_MODEL")
 for name, a in out.items():
+    if barred and re.search(barred, a.get("model", "")): sys.exit("work: agent %s: %s" % (name, os.environ["WORK_NOT_WHY"]))
     if models and "model" in a and a["model"] not in models:
         sys.exit("work: agent %s model %s is not a %s model (%s)" % (name, a["model"], prov, " ".join(models)))
 print(json.dumps(out, separators=(",", ":")))
@@ -337,8 +342,9 @@ elif [ "$PROV" = anthropic ]; then
   cmd="cd $(sq "$dir") && AGENT_FOLDER='$F' $CL --settings $(sq "$MS")$EXTRA"; MSHOW=0
 else
   SEC="$(provider_field "$PROV" secret)"; CD="$H/.local/providers/$PROV"; SCRUB="$(provider_scrub_vars)"
+  ! provider_field "$PROV" any_model >/dev/null || SCRUB="$SCRUB CLAUDE_CODE_SUBAGENT_MODEL"   # such a row's models come from hub.conf (story SP5)
   why="$(provider_config_refusal "$PROV")"; [ -z "$why" ] || { echo "work: $why" >&2; exit 2; }
-  why="$(provider_checkout_refusal "$PROV" "$dir")"; [ -z "$why" ] || { echo "work: $why" >&2; exit 2; }
+  why="$(provider_checkout_refusal "$PROV" "$dir" ${ADDED[@]+"${ADDED[@]}"})"; [ -z "$why" ] || { echo "work: $why" >&2; exit 2; }
   # fail closed: Claude Code never starts against another provider without its key (it would send the Anthropic login there)
   if [ "${WORK_DRY:-}" != 1 ]; then
     provider_key_ok "$PROV" || { echo "work: no $(provider_field "$PROV" label) in the Keychain; store it with: bin/secret --set $SEC" >&2; exit 1; }

@@ -1,4 +1,4 @@
-# Browser automation on the server or an ADE Computer (contract, stories V3, V6)
+# Browser automation on the server, a Mac or an ADE Computer (contract, stories V3, V6)
 
 Agents on the server use the Playwright MCP with headless Chromium; on an ADE Computer, Chromium can show on its desktop
 (below). The ade-skills `browser` plugin owns the ask-first rules (no form submit, purchase or message without the
@@ -14,6 +14,9 @@ and files live. `ade browser login|forget` (ade-cli) runs `<hub>/bin/browser log
   with that folder's arguments, on Linux with `~/.local/node/bin` first (`hub_node_path`; the pin needs node 20, V7).
   `bin/server install` installs Chromium with that same package's Playwright:
   `npx -y @playwright/mcp@0.0.84 install-browser --with-deps chromium` (system libraries via sudo).
+- `run` first makes sure Chromium is there (`browser_ensure` in `bin/lib.sh`): when none is found it runs the same pin's
+  `install-browser chromium`, without OS packages, all output on stderr (stdout is the MCP stream). That first run
+  downloads about 150 MB and an MCP client may time out meanwhile; `bin/browser install` does it ahead of time.
 
 ## `bin/browser`
 - The hub is the one the script lives in; `$HUB` counts only when `AGENT_PLATFORM_TEST=1` (tests).
@@ -32,6 +35,11 @@ and files live. `ade browser login|forget` (ade-cli) runs `<hub>/bin/browser log
   Only when x11vnc and websockify are alive and listening does it print the `ssh -N -L` tunnel, the address and the
   password; otherwise it stops everything, prints no password and exits 1. Enter, closing the browser, or
   `HUB_BROWSER_VIEW_MINUTES` (default 10) ends the view and every process it started; the temp folder is removed.
+- `login` on macOS uses no Xvfb, VNC or tunnel: after the same checks (profile mode, URL, minutes, profile not open) it
+  installs a missing Chromium, opens a real window on the folder's profile, and ends when that Chromium is quit (Cmd-Q)
+  or `HUB_BROWSER_VIEW_MINUTES` runs out. A stopped login closes its Chromium. It exits 1 when Chromium stops with an
+  error, and when another Chromium (an agent's) took the page: then it says not to sign in there.
+- `install` installs Chromium when it is missing (no OS packages; on Ubuntu `bin/server install` adds those).
 - `forget <folder>` deletes the profile (cache included); refused (exit 1) when the profile root or the profile is a
   link, or while its `SingletonLock` names a live process.
 - `status` prints `ready  chromium <path>` or `missing ...` (exit 1).
@@ -42,7 +50,8 @@ and files live. `ade browser login|forget` (ade-cli) runs `<hub>/bin/browser log
 - Profile mode is opt-in per folder in `hub.conf`: `HUB_BROWSER_PROFILE_<KEY>=1` (key upper-case, `-` as `_`:
   `HUB_BROWSER_PROFILE_PROJECTS_ACME`). Every `HUB_BROWSER_PROFILE_*` is unset before `hub.conf` is sourced, so the
   environment cannot turn it on. Folder names are `[a-z0-9-]` (bin/new), so no two folders share a key.
-- Chromium is Playwright's (`${PLAYWRIGHT_BROWSERS_PATH:-~/.cache/ms-playwright}/chromium-*/chrome-linux*/chrome`).
+- Chromium is Playwright's (`${PLAYWRIGHT_BROWSERS_PATH:-~/.cache/ms-playwright}/chromium-*/chrome-linux*/chrome`);
+  on macOS `${PLAYWRIGHT_BROWSERS_PATH:-~/Library/Caches/ms-playwright}/chromium-*/chrome-mac*/*.app/Contents/MacOS/*`.
 
 ## On an ADE Computer (story V6)
 - `ade_desktop` (`bin/lib.sh`) holds in an ADE Computer's container (`/etc/ade-computer-image`; a plain machine's

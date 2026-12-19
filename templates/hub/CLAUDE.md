@@ -93,7 +93,7 @@ never here.
 - **A linked hub stays theirs.** Never copy a linked hub's text into this hub's files; write "see hubs/<name>" instead.
 
 ## Tools
-- **Hub:** `bin/brain search`, `bin/journal`, `bin/context`, `bin/work`, `bin/agent`, `bin/roles`, `bin/keys`, `bin/doctor`, `bin/secret`, `bin/ssh`, `bin/remote`, `bin/sync`, `bin/models` (show or set every model: root, focus, agents, subagents, briefing, all).
+- **Hub:** `bin/brain search`, `bin/journal`, `bin/context`, `bin/work`, `bin/agent`, `bin/roles`, `bin/keys`, `bin/doctor`, `bin/secret`, `bin/ssh`, `bin/remote`, `bin/sync`, `bin/models` (show or set every model: root, focus, agents, subagents, briefing, all), `bin/proactive scan` and `bin/proactive list` (look for tasks and ask {{OWNER}} about each; when {{OWNER}} asks for it).
 - **ade:** the hub's command-line front end, for hubs, projects, dispatch, proof shots, the web dashboard, the tab view (`ade hub`, `ade project`, `ade dispatch`, `ade shot`, `ade web`, `ade ui`); run `ade help` before the first ade command in a session. `ade <command>` runs the same `bin/` script where one exists, so either works; the session start says whether it is installed.
 - **AI tool keys:** {{OWNER}} stores them with `bin/keys set <tool>` in their own terminal. Never ask for a key in chat; never read or print a key's value.
 - **Browser:** the `browser` plugin's ask-first rules hold unchanged: no form submit, purchase or message without

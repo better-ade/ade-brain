@@ -6,7 +6,7 @@
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state"
-export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_COMPUTER_IMAGE="$S/no-computer"   # no ADE Computer unless a test makes one
+export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_PLATFORM=linux AGENT_COMPUTER_IMAGE="$S/no-computer"   # no ADE Computer unless a test makes one
 unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES DISPLAY HUB_BROWSER_DESKTOP
 trap 'for p in $(cat "$S"/*.pid 2>/dev/null); do kill "$p" 2>/dev/null; done; rm -rf "$S" "$(dirname "$HUB")" "$CLAUDE_HOME" "$(dirname "$AGENT_SYNC_LOG")" "$(dirname "$AGENT_SYNC_LOCK")"' EXIT
 bin/new projects/acme >/dev/null; bin/new projects/beta >/dev/null; bin/new projects/ops-x >/dev/null; bin/new ops/x >/dev/null
@@ -32,7 +32,7 @@ printf '%s\n' "\$@" > "\$S/websockify.argv"; echo \$\$ > "\$S/websockify.pid"; [
 for a; do case "\$a" in 127.0.0.1:*) port="\${a#127.0.0.1:}"; break ;; esac; done
 exec python3 -c '$LISTEN' "\$port"
 STUB
-printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "$S/npx.argv"; printf "%%s\\n" "$PATH" > "$S/npx.path"\n' > "$S/bin/npx"   # PATH: story V7
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "$S/npx.argv"; printf "%%s\\n" "$PATH" > "$S/npx.path"; printf "%%s\\n" "$*" >> "$S/npx.calls"\n' > "$S/bin/npx"   # PATH: story V7
 CH="$HOME/.cache/ms-playwright/chromium-1234/chrome-linux/chrome"
 # Chromium: holds SingletonLock (<host>-<pid>) in its profile while up, and writes its disk cache where it is told
 make_chromium() { mkdir -p "$(dirname "$CH")"; cat > "$CH" <<'STUB'
@@ -400,7 +400,61 @@ browser_run_node_first() {   # V7 AC6: on Linux, run execs npx with ~/.local/nod
   rm -rf "$HOME/.local/node"
 }
 
-ALL="server_installs_chromium isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first
+browser_macos_and_autoinstall() {   # macOS finds Playwright's Chromium; run and install always make sure it is there
+  conf '# none'; rm -rf "$HOME/.cache" "$HOME/Library"; rm -f "$S/npx.calls"
+  local M="$HOME/Library/Caches/ms-playwright/chromium-1252/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+  AGENT_PLATFORM=macos bin/browser status > "$S/out" 2>&1; assert_eq "$?" 1 "macOS: no Chromium yet"
+  mkdir -p "$(dirname "$M")"; printf '#!/bin/bash\n' > "$M"; chmod +x "$M"
+  AGENT_PLATFORM=macos bin/browser status > "$S/out" 2>&1; assert_eq "$?" 0 "macOS: Chromium found in ~/Library/Caches"
+  grep -qx "ready  chromium $M" "$S/out" || fail "macOS status: $(cat "$S/out")"
+  AGENT_PLATFORM=macos bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  grep -q install-browser "$S/npx.calls" && fail "Chromium is there: no install: $(cat "$S/npx.calls")"
+  rm -rf "$HOME/Library" "$S/npx.calls"
+  AGENT_PLATFORM=macos bin/browser run projects/acme 2> "$S/err" || fail "run: $(cat "$S/err")"
+  assert_eq "$(sed -n 1p "$S/npx.calls")" "-y @playwright/mcp@0.0.84 install-browser chromium" "run installs a missing Chromium first"
+  sed -n 2p "$S/npx.calls" | grep -q -- '--browser chromium' || fail "then starts the MCP: $(cat "$S/npx.calls")"
+  rm -f "$S/npx.calls"; AGENT_PLATFORM=macos bin/browser install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  assert_eq "$(cat "$S/npx.calls")" "-y @playwright/mcp@0.0.84 install-browser chromium" "bin/browser install"
+  bin/browser bogus 2> "$S/err"; assert_eq "$?" 2 "unknown command still usage"
+}
+browser_macos_login_window() {   # macOS: login opens a real Chromium window on the folder's profile; no Xvfb, VNC or view
+  make_chromium; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=1'; rm -rf "$HOME/Library"; rm -f "$S"/*.argv "$S"/*.pid "$S/close-browser" "$S/rc"
+  local M="$HOME/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+  mkdir -p "$(dirname "$M")"; cp "$CH" "$M"
+  { sleep 2; touch "$S/close-browser"; } & local w=$!
+  AGENT_PLATFORM=macos HUB_BROWSER_VIEW_MINUTES=1 bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "macOS login: $(cat "$S/err")"; wait "$w"
+  grep -qx -- "--user-data-dir=$P_ACME" "$S/chrome.argv" && grep -qx "https://tool.example/login" "$S/chrome.argv" || fail "Chromium on the folder's profile: $(cat "$S/chrome.argv")"
+  [ -e "$S/Xvfb.argv" ] || [ -e "$S/x11vnc.argv" ] || [ -e "$S/websockify.argv" ] && fail "no Xvfb, x11vnc or websockify on macOS"
+  grep -q "^DISPLAY=" "$S/chrome.env" && fail "no private display"
+  # a killed login takes its Chromium with it, so the profile is free again
+  rm -f "$S/close-browser" "$S"/*.pid "$S/chrome.argv"
+  AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err" & local l=$! c="" i
+  for i in $(seq 1 40); do [ -s "$S/chrome.argv" ] && c="$(pgrep -P "$l" -f "user-data-dir=$P_ACME")" && [ -n "$c" ] && break; sleep 0.25; done
+  [ -n "$c" ] || fail "the login did not start Chromium: $(cat "$S/err")"
+  kill -TERM "$l"; wait "$l" 2>/dev/null; for i in $(seq 1 20); do kill -0 "$c" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$c" 2>/dev/null && { kill "$c"; fail "a killed login left Chromium open on the profile"; }
+  # no Chromium yet: login installs it first, and says so when that fails
+  rm -rf "$HOME/Library" "$S/npx.calls"
+  AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "macOS login: the install brought no Chromium"
+  assert_eq "$(cat "$S/npx.calls" 2>/dev/null)" "-y @playwright/mcp@0.0.84 install-browser chromium" "macOS login installs a missing Chromium"
+  grep -q "bin/server install" "$S/err" && fail "bin/server install is Ubuntu's advice, not a Mac's: $(cat "$S/err")"
+  rm -f "$S/close-browser"; conf '# none'; AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login 2> "$S/err"; assert_eq "$?" 2 "profile mode off: still refused"
+}
+browser_macos_login_fails_closed() {   # macOS: a Chromium that fails, or hands the page to another one, is never "saved"
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=1'; rm -rf "$HOME/Library"; ( umask 077; mkdir -p "$P_ACME" ); rm -f "$P_ACME/SingletonLock"
+  local M="$HOME/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" stay
+  mkdir -p "$(dirname "$M")"; printf '#!/bin/bash\nexit 21\n' > "$M"; chmod +x "$M"
+  AGENT_PLATFORM=macos bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "Chromium failed: $(cat "$S/out")"
+  assert_contains "$S/err" "Chromium stopped with an error" "says Chromium failed"; grep -q "is saved" "$S/out" && fail "a failed Chromium saved nothing: $(cat "$S/out")"
+  # an agent's Chromium took the profile after the check (its lock names another live process): ours exits 0, or stays
+  for stay in 0 30; do
+    printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\n[ %s = 0 ] || exec sleep %s\n' "$$" "$stay" "$stay" > "$M"
+    AGENT_PLATFORM=macos HUB_BROWSER_VIEW_MINUTES=0.1 bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"; assert_eq "$?" 1 "another Chromium has the page (stay $stay): $(cat "$S/out")"
+    assert_contains "$S/err" "do not sign in" "says not to sign in there"; grep -q "is saved" "$S/out" && fail "nothing was saved: $(cat "$S/out")"
+    alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; done
+  rm -rf "$HOME/Library"
+}
+ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_run_node_first
   desktop_shows_browser headless_elsewhere desktop_from_conf_only login_on_desktop login_desktop_ends login_desktop_fails_closed
   login_desktop_refusals login_desktop_late_handoff login_desktop_stale_lock login_desktop_refusal_stops_chromium
   contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs"

@@ -53,7 +53,8 @@ elsewhere); never as root (exit 2); needs `sudo` (`sudo -v`, exit 2 without).
    pins with `AGENT_SERVER_SHA_FILE` (`<tool>-<arch> <sha256>` lines). Then Docker's daemon.json and service (below).
 4. **Hub**: the code folder `${AGENT_CODE_DIR:-~/Project}` (bin/work clones each checkout there on first use) and
    `bin/schedule install` when any job is absent (`bin/schedule status`, which lists only the jobs install would install,
-   so `HUB_AUTO_SYNC=0` reruns change nothing). The units' PATH starts with `~/.local/node/bin` (V7); units installed
+   so `HUB_AUTO_SYNC=0` reruns change nothing). In an agent session it leaves the jobs out and says a person
+   runs `bin/schedule install` (story CT2). The units' PATH starts with `~/.local/node/bin` (V7); units installed
    before keep their PATH until the next `bin/schedule install` (`bin/browser run` puts it first itself).
 5. Prints the one manual step: `claude` (the Pro or Max login, over SSH), then `bin/keys set telegram`; with Docker
    (below), the optional group command.
