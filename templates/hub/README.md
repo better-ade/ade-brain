@@ -42,12 +42,14 @@ A task runs one of four ways; the main agent names the one it picks when it star
 | `bin/brain search "<words>"` | search every section of the hub (keywords + meaning); `bin/brain index` refreshes |
 | `bin/learn confirm`, `bin/learn list\|show\|edit\|forget` | what the hub learned about you (`memory/users/<you>/`): agents capture with `bin/learn feedback` and `bin/learn profile`; nothing loads until you confirm it in your own terminal; then each session starts with your rules for that folder |
 | `bin/remote <cmd>` | a command on the remote box over SSH |
-| `ade keys`, `bin/keys set <tool\|name>` | the AI tools' keys (anthropic, deepseek, kimi, qwen, gemini, telegram): stored or missing; set one at a hidden prompt; any other name is a key of your own (`bin/secret <name>` reads it) |
+| `ade keys`, `bin/keys set <tool\|name>` | the AI tools' keys (anthropic, deepseek, kimi, qwen, glm, minimax, openrouter, gemini, telegram; ollama, a local model, needs none): stored or missing; set one at a hidden prompt; any other name is a key of your own (`bin/secret <name>` reads it) |
 | `bin/secret <name>` | a secret from the Keychain (`--set`, `--has`, `--forget`, `--list`) |
 | `bin/doctor` | what this Mac can reach; never prints a secret |
 | `bin/briefing`, `bin/schedule install` | the morning briefing; the launchd jobs (briefing, monitor, sync, recover at login, chat with `HUB_CHAT=telegram`) |
 | `bin/chat setup`, `bin/chat start\|stop\|status` | the main session on Telegram (paired account only) |
 | `bin/choose <file>`, `bin/choose --chat <file>` | a brainstorm's options as one ADE page to pick from (`.local/choices/`), or one numbered Telegram message |
+| `bin/proactive scan`, `bin/proactive list` | one read-only look at the hub, its GitHub repos and the tools you allowed; each task it finds is one Telegram ask, and it starts no work; `list` shows the open tasks and the last scan's cost |
+| `bin/proactive tools` (`--allow [--server S]`, `--forget`) | the connected tools the proactive scan may read with, each proposed or not; you allow or forget them (`~/.agent-hub/{{NAME}}/proactive/tools`) at a y/N, or with one Telegram ask |
 | `bin/recover` | after a crash or reboot: stale locks, dead agents (ticket blocked, work kept), a torn event log, a full disk; `bin/doctor` shows the same checks |
 | `bin/monitor` | run every folder's `monitors.d/*.sh`; journal status changes and ALERTs, notify on ALERT |
 | `bin/work --model M --agent-model [name=]M` | override this hub's models for one session (defaults in `hub.conf`; subagents with no model use an inherited `CLAUDE_CODE_SUBAGENT_MODEL`, else `HUB_SUBAGENT_MODEL`) |

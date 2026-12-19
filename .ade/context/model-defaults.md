@@ -13,6 +13,7 @@ replaces the shell's, so the hub never writes model variables into `.claude/sett
   a definition's `model:` still wins. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is never set. A hub-root session gets only
   what its environment (ADE) gives it.
 - `HUB_BRIEFING_MODEL` (`--briefing-model`, default `haiku`): `bin/briefing`.
+- `HUB_PROACTIVE_MODEL` (default `sonnet`, not asked by `bin/init`, not a `bin/models` scope): `bin/proactive scan`.
 - BMAD (`_bmad/custom/`, from ade-method, story C1): `bmad-build` builds on the owner's builder model (default Opus 5.5)
   and scales review to risk: low none, medium the quick review on the subagent default (no model passed), high the
   thorough review on the builder's model. `bmad-code-review` has `review = "quick"` (thorough on request). ADRs 0003, 0005.

@@ -241,6 +241,7 @@ memory and skills into the right place wherever you run it, and `bin/doctor` say
 | `HUB_AGENT_MODEL` | folder agents (`.claude/agents/*.md`) | `bin/work --agent-model [name=]M`, or edit the agent file |
 | `HUB_SUBAGENT_MODEL` | subagents with no model of their own, in `bin/work` sessions (fallback) | an inherited `CLAUDE_CODE_SUBAGENT_MODEL` (e.g. ADE's) |
 | `HUB_BRIEFING_MODEL` | `bin/briefing` | `AGENT_BRIEFING_MODEL=M bin/briefing` |
+| `HUB_PROACTIVE_MODEL` (default `sonnet`) | `bin/proactive scan` | edit `hub.conf` |
 | `HUB_CLAUDE` | every session the hub starts | `bin/work --claude CMD`, `AGENT_CLAUDE=CMD` |
 
 Focus sessions run as the same install and account as whoever starts them: `bin/work` resolves a bare command on the
@@ -251,7 +252,8 @@ When a focus session runs on another account than the hub's, `bin/work` links th
 says so), so what the session remembers still reaches the hub. For hub-root sessions on another account, run
 `bin/setup --config-dir <that account's dir>`; `bin/doctor` names a shell account that lacks the link.
 
-Other providers (OpenRouter, Ollama, a second account) work through a wrapper command passed as `--claude`.
+A second account works through a wrapper command passed as `--claude`. For OpenRouter and Ollama see
+"Providers behind Claude Code"; until those rows are tested, a wrapper is the way to use them.
 
 ## Saving tokens
 
@@ -277,7 +279,7 @@ hands read-only work to a **role**, and the hub decides which model runs it:
 ```bash
 bin/roles                                                  # each role, its model, why any candidate was skipped
 bin/keys                                                   # each AI tool: key stored or missing, and what it still needs
-bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, gemini)
+bin/keys set kimi                                          # store a tool's key from a hidden prompt (deepseek, kimi, qwen, glm, minimax, openrouter, gemini; ollama, a local model, needs none)
 bin/keys set fishaudio                                     # a key of your own: any name, read with bin/secret fishaudio
 bin/agent --role reviewer --folder projects/app < task.md  # the task comes on stdin, never as an argument
 ```
@@ -318,11 +320,11 @@ hosts ask first. Details: `.ade/context/access.md`.
 
 ## Keeping your keys safe
 
-- **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, gemini, telegram):
-  `ade keys` lists them and asks for the missing ones, or `bin/keys set <tool>` sets one; both ask at a hidden prompt.
-  Any other secret, such as a name from `bin/init --secret` or a server password: `bin/secret --set <name>`, the same
-  hidden prompt and store. Never put a key on a command line, in a chat with an agent, or in a file such as `.env`:
-  agents are told never to ask for one.
+- **Type a key once, in your own terminal.** An AI tool's key (anthropic, deepseek, kimi, qwen, glm, minimax,
+  openrouter, gemini, telegram; ollama, a local model, needs none): `bin/keys set <tool>` sets any of them; `ade keys` lists them all and asks for a missing DeepSeek, GLM
+  or Gemini key. Both ask at a hidden prompt. Any other secret, such as a name from `bin/init --secret` or a server
+  password: `bin/secret --set <name>`, the same hidden prompt and store. Never put a key on a command line, in a chat
+  with an agent, or in a file such as `.env`: agents are told never to ask for one.
 - **It lives in a real secret store.** The macOS Keychain by default; on Linux a file store only you can read
   (folders `0700`, files `0600`; `bin/doctor` calls it the weaker store). Choose `pass` with `HUB_SECRET_STORE` in
   `hub.conf`, the only place that can set it (pass commits the encrypted entry to its own git repo, if you keep one).
@@ -391,8 +393,8 @@ bin/keys receive https://us.onetimesecret.com/secret/…   # the recipient: fetc
 
 ## Providers behind Claude Code
 
-A focus session can run Claude Code against DeepSeek instead of Anthropic; Kimi (Moonshot AI) and Qwen (Alibaba Cloud
-Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
+A focus session can run Claude Code against DeepSeek instead of Anthropic; Kimi (Moonshot AI), Qwen (Alibaba Cloud
+Model Studio), GLM (Z.ai), MiniMax, OpenRouter and Ollama (a model on this machine) have rows too, disabled until tested. The CLI stays Claude Code, so hooks,
 `--agents` and session end work as before; only the endpoint and models change. Rows live in `bin/lib.sh`
 (contract: `.ade/context/providers.md`).
 
@@ -421,9 +423,19 @@ Model Studio) have rows too, disabled until tested. The CLI stays Claude Code, s
   your Anthropic default. Claude Code's first-run prompts may show once there.
 - **Data sharing:** everything the session reads goes to DeepSeek (code, notes, tool output). That is the owner's
   decision per hub, recorded in ADR 0002; do not use it for client work.
-- Kimi and Qwen are disabled until they pass the same checks as DeepSeek: every feature is a no-go until the owner's
-  live spike records a verdict in `.ade/context/engines.md`. Both are owner-only too (`bin/keys set kimi|qwen`).
+- Kimi, Qwen, GLM, MiniMax, OpenRouter and Ollama are disabled until they pass the same checks as DeepSeek: every feature
+  is a no-go until the owner's live spike records a verdict in `.ade/context/engines.md`. All six are owner-only too
+  (`bin/keys set kimi|qwen|glm|minimax|openrouter`; Ollama takes no key). MiniMax's guide asks for an M Plan key, and its data terms could not be read.
   Meta is not offered.
+- OpenRouter and Ollama have no default model: set `HUB_OPENROUTER_MODEL` (`<vendor>/<model>`) or `HUB_OLLAMA_MODEL`
+  (`<model>:<tag>`) in `hub.conf`. OpenRouter passes each prompt on to that model's vendor. Requests to
+  Ollama go to the server on this machine, never through a proxy. That server can itself run a model on Ollama's servers, so
+  an id tagged `cloud` or `...-cloud` is refused in `hub.conf`, in `--model`, and in the `.claude/agents` of the checkout
+  and of the repos a session adds.
+- Not seen by the hub: `/model` typed in a session; in the checkout or an added repo, a skill's or command's model,
+  `fallbackModel`, `modelOverrides` and a plugin's agents; a cloud model copied to another name (`ollama cp`); and, on
+  OpenRouter, an agent file that names another vendor's model (that vendor then gets that agent's prompts).
+  `OLLAMA_NO_CLOUD=1` on the Ollama server turns cloud models off, whatever names them.
 
 ## What a hub has
 

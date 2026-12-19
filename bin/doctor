@@ -59,8 +59,11 @@ for p in ${HUB_PROVIDERS_ALLOWED:-}; do
   # anthropic and gemini (an engine, story E1) have no row; any other id without one was dropped (story SP2)
   case "$p" in anthropic|gemini) continue ;; esac
   providers | tr ' ' '\n' | grep -qxF -- "$p" || { line MISSING "provider" "$p is no longer in bin/lib.sh; remove it from HUB_PROVIDERS_ALLOWED"; continue; }
-  s="$(provider_field "$p" secret)" || continue; l="$(provider_field "$p" label)"
-  "$H/bin/secret" --has "$s" && line OK "$l" "$s in the Keychain" || line MISSING "$l" "$s: bin/secret --set $s"
+  s="$(provider_field "$p" secret)"; l="$(provider_field "$p" label)"
+  off="$(provider_feature_go "$p" focus || provider_feature_go "$p" delegation || echo " (nothing can use it yet: $(provider_no_go_reason "$p" focus))")"
+  if provider_fixed_key "$p" >/dev/null; then line OK "$l" "no key needed$off"   # a model server on this machine (story SP5)
+  elif [ -z "$s" ]; then line MISSING "$l" "$(provider_no_key_reason "$p")"
+  else "$H/bin/secret" --has "$s" && line OK "$l" "$s in the Keychain" || line MISSING "$l" "$s: bin/secret --set $s$off"; fi
   [ -z "$(provider_hub_refusal "$p")" ] || line MISSING "client hub" "HUB_PROVIDERS_ALLOWED lists $p, which needs HUB_OWNED_BY_OWNER=1 (owner's own hubs only, ADR 0002); remove it"
 done
 # the method (story C1): one row, the drifted files by name only, never their contents
@@ -89,8 +92,15 @@ for f in $(folders); do s="$H/$f/.claude/settings.json"; [ -f "$s" ] || continue
   grep -q '/bin/ssh-guard' "$s" || line WARN "settings $f" "no ssh guard (raw ssh and production hosts would not ask): bin/new --settings $f"
   if grep -qE '"command": "\\"/[^"\\]*\\"/bin/' "$s" || grep -qE '"(Edit|Write)\(/[^/*"][^"]*/(hub\.conf|memory/users/\*\*)\)"' "$s"; then
     line WARN "settings $f" "settings.json names a hub path (a folder from before story I1): bin/setup"
-  else miss=""; for a in 'Edit(//**/hub.conf)' 'Edit(//**/memory/users/**)' 'Write(//**/memory/users/**)' 'Edit(//**/ops/access/**)' 'Write(//**/ops/access/**)'; do grep -qF "\"$a\"" "$s" || miss="$miss $a"; done
-    [ -z "$miss" ] || line WARN "settings $f" "no ask${miss} from the template (bin/new --settings $f)"; fi
+  # the ask rules a folder must have; the five about a chat answer are story CH4's
+  else miss=""; for a in 'Edit(//**/hub.conf)' 'Edit(//**/memory/users/**)' 'Write(//**/memory/users/**)' 'Edit(//**/ops/access/**)' 'Write(//**/ops/access/**)' \
+    'Bash(*/chat *answer*)' 'Bash(*ade chat*answer*)' 'Bash(*chat/asks*)' 'Edit(~/.agent-hub/**/chat/asks/**)' 'Write(~/.agent-hub/**/chat/asks/**)'; do
+    grep -qF "\"$a\"" "$s" || miss="$miss $a"; done
+    [ -z "$miss" ] || line WARN "settings $f" "no ask${miss} from the template (bin/new --settings $f)"
+    # story CH4: only this deny rule stops a redirect into an answer file. An ask rule has the same text: read the deny list
+    a='Edit(~/.agent-hub/**/chat/asks/**)'
+    python3 -I -c 'import json, sys; sys.exit(sys.argv[2] not in json.load(open(sys.argv[1]))["permissions"]["deny"])' "$s" "$a" 2>/dev/null ||
+      line WARN "settings $f" "no deny $a from the template (bin/new --settings $f)"; fi
   l="$H/$f/.claude/settings.local.json"
   if [ ! -f "$l" ]; then line MISSING "settings $f" "no .claude/settings.local.json (this machine's claudeMdExcludes): bin/setup"
   elif ! grep -qF "\"$H/CLAUDE.md\"" "$l"; then line WARN "settings $f" "settings.local.json does not exclude this hub's CLAUDE.md: bin/setup"; fi
