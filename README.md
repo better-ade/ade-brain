@@ -510,7 +510,7 @@ Model Studio), GLM (Z.ai), MiniMax, OpenRouter and Ollama (a model on this machi
   The patterns behind them: `docs/shipping-changes-safely.md`.
 - **Sync health monitor:** `templates/scripts/sync-health.sh` (copy into a folder's `monitors.d/`) alerts when the last 2+
   `bin/sync --auto` runs failed (count, first failure time, and the file and rule gitleaks blocked, never the value) or when
-  no run has succeeded for over 2 h. Quiet when healthy.
+  no run has succeeded for over 2 h: one alert per outage, closed by a `CLEARED` line when sync recovers. Quiet when healthy.
 - **BMAD v6** skills in `.claude/skills/` for PRDs, specs, stories, builds and reviews, under the ADE rules (`.ade/rules.md`).
   Token defaults (`_bmad/custom/`, synced from ade-method by `bin/method sync`): code is built on the owner's builder
   model (default Opus 5.5); review scales with risk (low none, medium the quick review, high the thorough review on the
