@@ -96,6 +96,55 @@ Only the site list (BX2, below) is stored.
   above; `"this page"` for an entry Chrome hides), and the share must still stand; only `{"entryId"}` is sent.
 - BX2 adds `Page.getFrameTree` (read-only) to `ALLOWED`, which then holds 15 methods.
 
+## Native host (story BX3)
+In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin>`, standard library only. Tests:
+`tests/test_browser_host.sh` with `tests/browser_host_kit.py` (a fake Chrome on stdin and stdout, fake servers).
+- **Start.** The origin must be exactly `chrome-extension://<id>/` with `<id>` in `bin/browser-extension-ids` (lines
+  starting `#` and empty lines, then one id per line, 32 letters a-p; any other line, or no id, refuses every start).
+  Refused: exit 1, nothing on stdout, no socket. Exit 0 when stdin closes, on SIGTERM, SIGHUP or SIGINT, or when stdout
+  breaks. stdout carries frames only; logs go to stderr as `browser-host: ...`.
+- **Frames**, to the extension and on the socket alike: a 4-byte length in native byte order, then UTF-8 JSON, one object.
+  Not an object, not UTF-8, `NaN`, `Infinity`, `1e999` or nested too deep: skipped and logged (`a bad frame`); a server
+  gets `{"type":"error","error"}`. To Chrome at most 1 MiB (`MAX_TO_CHROME`). From Chrome at most 64 MiB
+  (`MAX_FROM_CHROME`): a longer frame is dropped as it arrives and every command in flight answers `the browser sent too
+  much`. From a server at most 4 MiB (`MAX_FROM_SERVER`), else the connection closes; a server with over 128 MiB unread
+  (`MAX_SERVER_BACKLOG`) is closed when the next message for it comes.
+- **Socket folder**: `/tmp/ade-<uid>`, else `<home from the account>/.ade-run`, never from `XDG_RUNTIME_DIR`, `TMPDIR` or
+  `HOME`. Used only when it is a folder (not a link), owned by the effective uid, mode exactly 0700, and
+  `<folder>/browser.sock` is under 100 bytes; a missing one is made 0700. Each skip logs `not using <folder> for the
+  socket: <why>`. None left: `{"type":"error","error":"no safe folder for the socket (/tmp/ade-<uid> or ~/.ade-run); the
+  host's log says why"}`, exit 1. Tests only, with `AGENT_PLATFORM_TEST=1`: `ADE_BROWSER_SOCK_DIR` is the one candidate
+  (same checks, no fallback), and `--max-from-chrome <bytes>` and `--answer-seconds <s>` may follow the origin; without
+  the flag both are ignored.
+- **Files**: `browser.lock` (0600, an exclusive `flock` for the host's life, left in place) and `browser.sock` (0600,
+  removed on exit while it is still this host's). The lock held, or under it a socket that answers a connect:
+  `{"type":"error","error":"another browser is already connected"}`, exit 1. A socket nobody answers is replaced.
+- **Peer**: each connection's uid (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS) must be the host's effective uid,
+  else it is closed (`closed a connection from another user`); no credentials counts as another user.
+- **Server to host**, first `{"type":"register","folder","hub","browser","code"}`: `hub` a path whose real path is the
+  host's hub (the folder above `bin/`), `folder` `projects/<x>` or `ops/<x>` with an `ACCESS.md`, `browser` `chrome` or
+  `brave`, `code` 4 to 32 letters, digits or `-`. Answers `{"type":"registered","folder","hub":<hub id>,"hubName":<the hub
+  folder's name>}` or `{"type":"error","error"}` (`this host serves the hub at <hub>, not <given>`, `no folder ...`,
+  `browser must be chrome or brave, ...`, `the code must be 4 to 32 letters, digits or -`, `<folder> already has a
+  server`, `this connection already registered <folder>`). One server per folder; it frees when the connection closes.
+- Then commands `{"id","cmd","args"}` (`id` a whole number or a string of 1 to 128 characters, `cmd` 1 to 128 characters,
+  `args` an object, default `{}`), answered under the server's id: `{"id","ok":true,"result"}` or `{"id","ok":false,
+  "error"}`. The host's own errors: `register first`; `a command with this id is already running`; no share: `open Chrome
+  or Brave and share a tab with <folder> from the ADE Browser button; the code it shows must be <code>`; over 1 MiB as a
+  frame for Chrome: `the command is over 1 MB, the most the browser takes`; no reply in 30 s (`ANSWER_SECONDS`): `the
+  browser did not answer`. A reply with `ok` not `true` and no string `error` reads `the browser gave no error text`.
+- The extension gets `{"id","folder","hub","cmd","args"}` with the host's id (whole numbers from 1). A reply for an id not
+  in flight (late, repeated, or its server gone) is dropped.
+- **Host to server** events: `{"type":"stopped","folder","reason","message"}` (`stopped by the person` for `person`, else
+  `the share ended (<reason>)`; a reason not in the list reads `unknown`), and `{"type":"error","error":"refused: <why>"}`
+  when a share of its folder is refused.
+- **Host to extension**, beyond the list above: `waiting` names only servers whose `browser` is the `hello`'s; it is sent on
+  `hello`, on such a register, and when such a server goes. A second `hello` for the other browser is refused. New:
+  `{"type":"error","error"}`, an extension that doesn't know it can skip it. A refused `shared` gets `refused: <why>`
+  (another hub, `no server is waiting for <folder>`, `the server for <folder> asked for <x>, not <y>`, `the code for
+  <folder> is not the one its server registered`), then `{"type":"closed","folder","hub"}` to end that share. When a
+  registered server's connection closes, the extension gets `closed` for its folder and the share is gone.
+
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node
 fails it), checks one passing top-level test per acceptance criterion, then scans the history with gitleaks. `extension/package.json` says `"type":"module"`.
