@@ -1,0 +1,7 @@
+#!/bin/sh
+# bin/browser-host: the native messaging host the ADE Browser extension starts with connectNative('dev.ade.browser')
+# (story BX3; contract .ade/context/browser-extension.md, "Native host"). Chrome passes the caller's origin
+# (chrome-extension://<id>/) as the first argument and starts it with a bare environment: set a PATH, then run the
+# python host beside this file. stdout carries native-messaging frames only.
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; export PATH
+exec python3 -I "$(dirname "$0")/browser_host.py" "$@"
