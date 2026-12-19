@@ -52,7 +52,7 @@ storage key (BX2), the host and socket (BX3), the commands (BX5, BX6).
 ## CDP
 - Every CDP call goes through `cdp` in `extension/background.js`, the only `chrome.debugger.sendCommand` in
   `extension/`, which calls `checkCdp` (`extension/cdp-policy.js`) first and runs only for the share the command belongs
-  to. `ALLOWED` is a frozen list of 14 methods; `Runtime.callFunctionOn` needs a `functionDeclaration` that is one of
+  to. `ALLOWED` is a frozen list of 15 methods (BX2 added the read-only `Page.getFrameTree`); `Runtime.callFunctionOn` needs a `functionDeclaration` that is one of
   `FIXED_FUNCTIONS` (frozen, empty in BX1). Refusals read `not allowed: <method>`.
 - `chrome.debugger.attach({tabId}, "1.3")` happens only in `share`. The toolbar badge reads `ADE` while a tab is shared
   and is empty otherwise.
@@ -66,16 +66,35 @@ Only the site list (BX2, below) is stored.
 - Popup to service worker, popup only: `{"type":"allow","hub","folder","origin"}` (refused when that folder and hub is
   neither waiting nor shared, or when the origin is not exact: `"only http and https sites can be allowed"`) and
   `{"type":"remove","hub","folder","origin"}`; both answer `{"ok":true}` or `{"ok":false,"error"}`. The host can't change
-  a list. `state` adds `sites` to each waiting entry and to `shared`, plus `shared.origin` and `shared.paused`.
-- `share` is refused, with nothing attached, unless the tab's origin is on the folder's list; `shared.origin` is then
-  never `null`.
-- After the id check, every command reads `Page.getNavigationHistory` (the entry at `currentIndex`; never
-  `chrome.tabs.get`). Off the list: `site not allowed: "<origin>"; add it from the ADE Browser button` (JSON-quoted;
-  `"this page"` when not http or https). A failed read while shared: the share ends with `tab closed` and the command
-  answers `"tab closed"`.
+  a list. `state` adds `sites` to each waiting entry and to `shared`, plus `shared.origin` and `shared.paused`. The popup
+  shows the hub id where `hubName` is empty.
+- `share` is refused, with nothing attached, unless the tab's origin is on the folder's list; the `shared` message
+  carries that allowed origin. Once attached, the service worker reads the page's history again, since the tab may have
+  moved meanwhile. `state`'s `shared.origin` follows the page (the newest history read): `null` on a page that is not
+  http or https, and `shared.paused` is then true.
+- Commands run one at a time in a share, in the order they came. One waiting its turn counts as running for the id
+  check, and Stop answers it.
+- After the id check, before a command runs, the guard reads `Page.getNavigationHistory` (the entry at `currentIndex`,
+  which may be a back or forward still loading; never `chrome.tabs.get`), then `Page.getFrameTree` (the main frame's
+  committed `url`). Both origins must be on the list. Off the list: `site not allowed: "<origin>"; add it from the ADE
+  Browser button` (JSON-quoted; `"this page"` when not http or https). A failed read while shared: the share ends with
+  `tab closed` and the command answers `"tab closed"`.
+- When the command has run, both are read again: unless the history entry's `id` and origin and the main frame's origin
+  are the ones the guard saw, it answers `the page changed while the command ran; try again`. A command's own CDP calls
+  also run one after another. After a read or an act, the page is checked the same way before the next call. A
+  navigation (`Page.navigate`, `Page.navigateToHistoryEntry`) moves the page by design, so its own answer is never
+  refused for that; the next call runs the whole guard on the page it landed on. A call made once the command has
+  finished is refused: `the command has finished`.
+- `cdp` copies a call's params once, as plain JSON, the moment the call is made (`not allowed: params that are not plain
+  data` when they can't be); what the caller changes later never reaches the checks or Chrome.
 - `Page.navigate`: `checkCdp` refuses a `url` whose protocol is not `http:` or `https:` (`not allowed: Page.navigate to
-  a page that is not http or https`); `cdp` then refuses a target off the list (the text above) and sends the parsed
-  `href`. The share pauses when `tabs.onUpdated` shows the tab off the list; the host is not told.
+  a page that is not http or https`); `cdp` then refuses a target off the list (the text above), checks the share still
+  stands, and sends the parsed `href`. The share pauses when `tabs.onUpdated` shows the tab off the list; the host is
+  not told.
+- `Page.navigateToHistoryEntry`: `entryId` must be an integer naming an entry in the tab's history (`not allowed:
+  Page.navigateToHistoryEntry to an entry not in the tab's history`), that entry's origin must be on the list (the text
+  above; `"this page"` for an entry Chrome hides), and the share must still stand; only `{"entryId"}` is sent.
+- BX2 adds `Page.getFrameTree` (read-only) to `ALLOWED`, which then holds 15 methods.
 
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node

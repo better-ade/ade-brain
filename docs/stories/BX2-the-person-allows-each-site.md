@@ -2,6 +2,9 @@
 
 Status: **Approved** (owner picked C on the picker, 2026-12-19: "let's build a chrome extension please", "pick C"; then "yes please" to building BX1 to BX8 in order, one at a time). Not built.
 Revised 2026-12-19 after the review (findings A7, E1, E2, E3, V2); the owner sees the diff before the build.
+Fix round 2026-12-19 (build review F1-F5): commands in a share run one at a time and the page is checked again after
+each; `Page.navigateToHistoryEntry` is list-checked; the guard also requires the main frame's committed URL (from
+`Page.getFrameTree`, added to the allowlist) on the list, because a pending back or forward shows in the history first.
 Risk: **high** (access: which sites an agent may read and act on, in the person's signed-in browser).
 Verification: `bash tests/run.sh`.
 After: BX1.
