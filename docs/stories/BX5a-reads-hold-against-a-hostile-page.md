@@ -44,4 +44,20 @@ After: BX6 (built on its branches).
 - The act fixes from the BX6 review (BX6a). Field checks before typing (BX9).
 
 ## Verification record
-None yet.
+Reviewer, 2026-12-20, on ade-brain e73e7fc3 (PR #177) and ade-browser-extension d08ea148 (PR #6), both worktrees clean.
+- ade-brain `bash tests/run.sh`: exit 0 in 4,833 s; 77 of 77 lines `ok` (73 test files and 4 e2e), among them
+  `ok    test_browser_mcp.sh`, `ok    test_events.sh`, `ok    test_browser_host.sh`. No reruns.
+- ade-browser-extension `bash tests/run.sh`: exit 0 in 15.6 s; `ok    extension tests (45 top-level)`, `ok    gitleaks`,
+  `ok` (node --test: 240 pass, 0 fail).
+- CI: #177 ci/verify pass (56m38s), ci-linux/verify pass (39m46s); #6 ci/verify pass (17s), ci-linux/verify pass (11s).
+- Tests: AC1 secret_pattern_linear (test_browser_mcp.sh, test_events.sh); AC2 title_and_url_masked_before_cut (hub and
+  extension read.test.mjs); AC3 screenshot_refuses_a_link_mid_path; AC4 format_characters_replaced; AC5
+  wait_never_matches_masked_text; AC6 contract_records_the_change. Mutants on scratch copies: 15 (12 hub, 3 extension),
+  14 caught. The one that survived cuts the outline before masking it; that order predates BX5a, no AC covers it, and a
+  conforming extension can't reach it.
+- Review (risk high): the build's review plus one adversarial pass by the reviewer. No material finding. Minor
+  follow-ups: the JWT pattern is still quadratic (about 16 s per snapshot on a 200,000-character "eyJ" outline), and the
+  contract's "masking takes linear time" named more than the URL pattern (reworded in the commit that adds this record);
+  a key across the extension's 4,000 cut can still leak its head after a long secret run; a search-only folder in the
+  output path is refused; Cf also replaces ZWJ and ZWNJ inside words.
+- Done.

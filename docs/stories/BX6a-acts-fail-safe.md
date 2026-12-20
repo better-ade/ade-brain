@@ -60,4 +60,18 @@ After: BX5a. **Must be built before BX7 turns the act tools on.**
 - Checking where an act lands (BX9). Ask rules for navigate (BX7). Real Chrome (BX8 confirms the dialog probe).
 
 ## Verification record
-None yet.
+Reviewer, 2026-12-20, on ade-brain e73e7fc3 (PR #177) and ade-browser-extension d08ea148 (PR #6), both worktrees clean.
+- ade-brain `bash tests/run.sh`: exit 0 in 4,833 s; 77 of 77 lines `ok` (73 test files and 4 e2e), among them
+  `ok    test_browser_mcp.sh`, `ok    test_events.sh`, `ok    test_browser_host.sh`. No reruns.
+- ade-browser-extension `bash tests/run.sh`: exit 0 in 15.6 s; `ok    extension tests (45 top-level)`, `ok    gitleaks`,
+  `ok` (node --test: 240 pass, 0 fail).
+- CI: #177 ci/verify pass (56m38s), ci-linux/verify pass (39m46s); #6 ci/verify pass (17s), ci-linux/verify pass (11s).
+- Tests: AC1 late_command_not_run (extension act.test.mjs and hub); AC2 mouse_door_only_left_clicks; AC3
+  dialog_at_share_refused; AC4 same_document_navigation_clears_refs; AC5 refs_go_on_after_restart; AC6
+  fixed_function_needs_an_item; AC7 non_string_error_framed (hub); AC8 contract_lists_known_limits (hub). Mutants on
+  scratch copies: 36 (25 extension, 11 hub), all caught.
+- Review (risk high): the build's review plus one adversarial pass by the reviewer. No material finding. Minor
+  follow-ups: a stop in the middle of an act says "was not run" though part of it ran (reaches the agent only when the
+  host is late past its own deadline); lastRef in chrome.storage.session is also cleared on an extension reload or
+  update, which the contract and Known limits don't say. The dialog probe gets its real-Chrome check in BX8.
+- Done.

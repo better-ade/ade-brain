@@ -219,8 +219,8 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
     extension's 4,000. Any cut adds an unindented last line, `(truncated: ...)`.
   - Masking: `SECRETS` from `bin/events.py` (loaded from beside the server) replaces matches with `[redacted]` in the
     url, the title, the outline and browser errors, before quoting and cutting. A wait for text searches the masked
-    page, so a masked key never matches (BX5a). The URL pattern starts a match only where a scheme starts, so masking
-    takes linear time (BX5a). If they can't be loaded, the snapshot and text waits are refused before any command, and a
+    page, so a masked key never matches (BX5a). The URL pattern starts a match only where a scheme starts, so that
+    pattern takes linear time (BX5a); the JWT pattern is still slow on a very long run (a follow-up). If they can't be loaded, the snapshot and text waits are refused before any command, and a
     browser error is not shown. The refusal names `bin/events.py`. Screenshots are not masked; the tool's description
     says so.
   - Screenshots: the PNG (its signature checked) is saved in `--output-dir` as `page-<UTC yyyymmdd-HHMMSS>[-n].png`,
