@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Sync health monitor:** `templates/scripts/sync-health.sh` alerts on 2+ failed auto-sync runs or no good run for 2 h, one alert per outage, cleared when sync recovers; `bin/sync --auto` now logs `blocked by gitleaks: <file>:<line> rule <id>` (redacted) when a commit is refused.
+
 ## 1.4.0
 
 A hub can read other hubs, an update that needs a yes can get it from Telegram, and the schedule and Telegram run on an
