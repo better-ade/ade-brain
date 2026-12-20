@@ -4,7 +4,8 @@
 # (tests/browser_mcp_kit.py); one test runs the real bin/browser-host with tests/browser_host_kit.py's fake Chrome. Every
 # server here runs on a temp socket folder under AGENT_PLATFORM_TEST=1, so a test never reaches the person's live host.
 # BX5's AC2 and AC4, and BX6's AC1 to AC9, run in the extension's repo. Story BX5a: reads hold against a hostile page
-# (AC1 to AC6 here; AC1 also in tests/test_events.sh, AC2 also in the extension's repo).
+# (AC1 to AC6 here; AC1 also in tests/test_events.sh, AC2 also in the extension's repo). Story BX6a: acts fail safe
+# (AC1's hub half, AC7 and AC8 here; the rest in the extension's repo).
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 for f in projects/a projects/b; do mkdir -p "$f"; echo "# access" > "$f/ACCESS.md"; done
@@ -514,6 +515,90 @@ assert "(?<![a-z0-9+.-])" in e, "events.md: the URL pattern's lookbehind"
 PY
 }
 
-ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change"
+late_command_not_run() {   # BX6a AC1 (the hub's half; the extension's refusal is its own repo's test): an act the
+  # browser holds past 35 s answers that it may still happen, and a read keeps its answer; the host's own answer at 30 s
+  # says the same for an act; the extension's "waited too long" shows as it is for an act; the late answers are dropped
+  # and the next calls work, with the timed-out act never sent again. Real time: about 35 s (the act and the read wait
+  # side by side).
+  kit <<PY || fail late_command_not_run
+$PRE
+import threading
+LATE = "the browser did not answer in 35 seconds"
+ACT_LATE = LATE + "; the act may still happen: take a new snapshot before trying again"
+WAITED = "the command waited too long and was not run"
+gate, mode = threading.Event(), {"v": None}
+def answer(cmd, args, n):
+    if n == 1 and cmd in ("click", "snapshot"):
+        gate.wait(60)                                           # held past the server's 35 s
+    if mode["v"] is not None:
+        raise Err(mode["v"])
+    return "clicked" if cmd == "click" else page_answer()(cmd, args, n)
+h = FakeHost(answer); a = Mcp(); b = Mcp(); a.init(); b.init()
+t0 = time.time()
+ia = a.start("tools/call", {"name": "browser_click", "arguments": {"ref": "e3"}})
+ib = b.start("tools/call", {"name": "browser_snapshot", "arguments": {}})
+ra, rb = a.reply(ia, 60)["result"], b.reply(ib, 60)["result"]
+assert time.time() - t0 >= 34, time.time() - t0
+failed(ra, ACT_LATE)
+failed(rb, LATE)
+gate.set()
+assert ok(a.call("browser_click", {"ref": "e3"})) == "clicked"
+ok(b.call("browser_snapshot"))
+assert [c["cmd"] for c in h.cmds].count("click") == 2, h.cmds  # the one that timed out, once, and the next
+mode["v"] = "the browser did not answer"                        # bin/browser-host's own answer after 30 s
+failed(a.call("browser_type", {"ref": "e2", "text": "x"}), ACT_LATE)
+below_data(failed(b.call("browser_snapshot")), "the browser did not answer")
+mode["v"] = WAITED
+failed(a.call("browser_press_key", {"key": "Enter"}), WAITED)
+below_data(failed(b.call("browser_snapshot")), WAITED)
+assert a.close() == 0 and b.close() == 0 and a.bad is None and b.bad is None
+h.stop()
+PY
+}
+
+non_string_error_framed() {   # BX6a AC7: an error that is not text (from a host that breaks the contract) is framed as
+  # any other browser error, for an act and a read, and the server keeps running
+  kit <<PY || fail non_string_error_framed
+$PRE
+mode = {"v": None}
+def answer(cmd, args, n):
+    if mode["v"] is not None:
+        raise Err(mode["v"])
+    return "clicked" if cmd == "click" else page_answer()(cmd, args, n)
+h = FakeHost(answer); m = Mcp(); m.init()
+for v in ({"a": 1}, [1], {"that ref is stale; take a new snapshot": 1}, 5, True):
+    mode["v"] = v
+    for name, a in (("browser_click", {"ref": "e3"}), ("browser_snapshot", {})):
+        t = failed(m.call(name, a))
+        assert t.startswith("The browser answered with an error.\n"), (v, name, t)
+        below_data(t, "the browser gave no error text")
+    mode["v"] = None
+    assert ok(m.call("browser_click", {"ref": "e3"})) == "clicked"
+    ok(m.call("browser_snapshot"))
+assert "Traceback" not in m.stderr(), m.stderr()
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+contract_lists_known_limits() {   # BX6a AC8: the contract's act section lists the known limits and says the password
+  # check sees through open shadow roots; it and the CDP section record BX6a's rules
+  kit "$REPO/.ade/context/browser-extension.md" <<PY || fail contract_lists_known_limits
+$PRE
+c = open(sys.argv[1]).read()
+act = c[c.index("## Act commands (story BX6)"):]
+act = " ".join(act[:act.index("\n## ")].split())
+for want in ("Known limits", "through open shadow roots", "closed ones: BX9", "the command waited too long and was not run",
+             "the act may still happen", "Page.navigatedWithinDocument", "chrome.storage.session",
+             "the page shows a dialog; close it and share again"):
+    assert want in act, "the act section does not say: " + want
+cdp = c[c.index("## CDP"):]
+cdp = " ".join(cdp[:cdp.index("\n## ")].split())
+for want in ("Input.dispatchMouseEvent", "mouseReleased", "objectId", "executionContextId"):
+    assert want in cdp, "the CDP section does not say: " + want
+PY
+}
+
+ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change late_command_not_run non_string_error_framed contract_lists_known_limits"
 for t in ${@:-$ALL}; do reset; "$t"; done
 echo ok

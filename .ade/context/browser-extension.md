@@ -56,11 +56,17 @@ storage key (BX2), the host and socket (BX3), the read commands and the MCP serv
   `FIXED_FUNCTIONS` (frozen; empty in BX1, BX6 adds `isPassword` and `selectOption`). Refusals read `not allowed:
   <method>`. BX6: `Input.dispatchKeyEvent` with a `commands` field, or `modifiers` other than 0, is refused (`not
   allowed: Input.dispatchKeyEvent with commands or modifiers`).
+- BX6a: `Input.dispatchMouseEvent` passes only with `type` `mouseMoved`, `mousePressed` or `mouseReleased`, `button`
+  `none` or `left` (a missing one is refused), and `modifiers` absent or 0 (`not allowed: Input.dispatchMouseEvent other
+  than a plain left click's move, press or release`). `Runtime.callFunctionOn` needs a non-empty string `objectId` and
+  no `executionContextId` or `uniqueContextId` (`not allowed: Runtime.callFunctionOn on anything but an item (an
+  objectId)`). `ALLOWED` is unchanged.
 - `chrome.debugger.attach({tabId}, "1.3")` happens only in `share`. The toolbar badge reads `ADE` while a tab is shared
   and is empty otherwise.
 
 ## Storage
-Only the site list (BX2, below) is stored.
+The site list (BX2, below) in `chrome.storage.local`, and since BX6a the last ref number handed out (`lastRef`, a whole
+number) in `chrome.storage.session`, which pages and content scripts can't read and a browser restart clears.
 
 ## Site list (story BX2)
 - `chrome.storage.local`, key `<hub id>|<folder>`, value a list of exact origins (`URL.origin` of an http or https URL,
@@ -230,7 +236,7 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   - A connection the host closed is noticed before the next call. A command that finds it closed is sent again once on
     a new connection; a fresh connection that drops gives an error. So a host restart needs no server restart, but the
     person shares again. Events (`stopped`, `error`) are logged. No answer in 35 s: `the browser did not answer in 35
-    seconds`. One request at a time.
+    seconds` (an act says more, BX6a: below). One request at a time.
 
 ## Act commands (story BX6)
 - **Extension** (`extension/act.js`, `ACT_COMMANDS`; each under BX2's guard before the command and before each of its
@@ -251,22 +257,53 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   - `navigate_back` `{}` answers `"went back"`: `Page.getNavigationHistory`, then `Page.navigateToHistoryEntry` of the
     entry before the current one (the door checks its site). At the first entry: `no earlier page in this tab`.
 - **Fixed errors**: `that ref is stale; take a new snapshot` (a ref not in the latest snapshot, a ref from an earlier
-  share, or any ref after a main-frame navigation); `that item is not visible; take a new snapshot` (scroll, box or node lookup fails, or the box
-  is zero-sized; no event sent); `the page shows a dialog; close it in the browser`; `the person types passwords` (the
-  item, or where focus went through shadow roots, is a password field); `the field could not be checked` (focus in a
-  frame, or no clear answer); `that item is not a list to pick from`, `no option has that value or label`, `that list
-  takes one value`, `that list is disabled`, `the list could not be set`; BX2's `the page changed while the command ran;
-  try again` (the page moved before one of the act's calls).
+  share, or any ref after a main-frame navigation); `that item is not visible; take a new snapshot` (scroll, box or node
+  lookup fails, or the box is zero-sized; no event sent); `the page shows a dialog; close it in the browser`; `the
+  person types passwords` (the item, or where focus went through open shadow roots (closed ones: BX9), is a password
+  field); `the field could not be checked` (focus in a frame, or no clear answer); `that item is not a list to pick
+  from`, `no option has that value or label`, `that list takes one value`, `that list is disabled`, `the list could not
+  be set`; BX2's `the page changed while the command ran; try again` (the page moved before one of the act's calls).
 - **Events** (`chrome.debugger.onEvent`, heard only; none is a sent method): the share sends `Page.enable` through the
   door after attach and before it is ready; if that fails the tab is not shared (`the tab was not shared: <error>`).
   `Page.frameNavigated` whose frame names no non-empty `parentId` clears every ref; a command that used a ref then makes
   no more calls but a navigation, and a snapshot running across it keeps no refs. Refs count on across shares (one
   counter for the service worker's life), so an earlier share's ref is stale even after the new share's first
-  snapshot; a service-worker restart ends the share and starts again from `e1`. `Page.javascriptDialogOpening` sets
+  snapshot. A service-worker restart ends the share; since BX6a numbering goes on after it (below).
+  `Page.javascriptDialogOpening` sets
   the share's dialog until `Page.javascriptDialogClosed`: while set, every command (reads too) answers the dialog text at
   once with no CDP call; one opening mid-command answers that command at once, and its held calls send nothing more. The
   extension never answers a dialog.
 - An act is not checked against the page after its last call (the act may move the page); a read still is.
+- **Story BX6a** (acts fail safe):
+  - Never late: the extension notes when each command arrives. One that arrived more than 30 s ago (the host's limit)
+    is not started: `the command waited too long and was not run`, with no CDP call. An act checks the same limit
+    before each of its calls, so one Chrome held past 30 s sends nothing more.
+  - Dialog at share: after `Page.enable` the share reads `Accessibility.getFullAXTree` `{depth: 1}` through the door,
+    which needs the page's main thread. If both don't answer within 2 s the tab is detached and not shared: `the page
+    shows a dialog; close it and share again`. A failed read is not shared either (`the tab was not shared: <error>`).
+  - `Page.navigatedWithinDocument` for the main frame (its id learned from each `Page.getFrameTree` read) clears every
+    ref, as `Page.frameNavigated` does. One for another frame does not; one with no frame id, or before the main frame
+    is known, does.
+  - Refs across a restart: each share reads `lastRef` from `chrome.storage.session` before it attaches, and numbering
+    goes on from the larger of it and the worker's own count, so a ref from before the restart is stale. A share that
+    can't read it is not made (`the tab was not shared: the refs could not be read`). A command that handed out refs
+    writes the new number before it answers; if that write fails its refs are dropped and it answers `the refs could not
+    be kept`.
+  - In the hub: an act with no answer in 35 s, or answered `the browser did not answer` by the host (its 30 s), reads
+    `the browser did not answer in 35 seconds; the act may still happen: take a new snapshot before trying again`.
+    Reads keep BX5's answer. `the command waited too long and was not run` is one of the fixed errors for an act. An
+    `error` that is not text is framed as `the browser gave no error text`, for any command.
+- **Known limits** (follow-ups, from the BX6 and BX6a notes):
+  - The fixed functions run in the page's own world, so the page's scripts can change what they see (BX9). The password
+    check sees through open shadow roots only; closed ones, XHTML and failing closed are BX9's focus check.
+  - An act is not checked where it lands (BX9). `DOM.resolveNode` objects are not released.
+  - An act stopped between its calls (late, a dialog, a navigation, Stop) may have done part of its work: `type` with
+    `submit` may have typed and not pressed Enter; a click may have moved the mouse and not pressed.
+  - The 30 s counts from when the extension got the command, a little after the host sent it, so an act can start just
+    after the host gave up: hence "the act may still happen".
+  - The mouse door does not check `buttons` or `clickCount`. A page that takes more than 2 s to give its first
+    accessibility tree is refused at share (BX8 measures it in real Chrome). A page that calls `history.replaceState`
+    often makes refs stale often.
 - **MCP server** (`bin/browser_mcp.py`): six tools, Playwright's names, each `annotations.readOnlyHint: false`, unknown
   arguments refused before anything is sent: `browser_click` `{ref}`, `browser_type` `{ref, text, submit?}`,
   `browser_press_key` `{key}`, `browser_select_option` `{ref, values}`, `browser_navigate` `{url}`,

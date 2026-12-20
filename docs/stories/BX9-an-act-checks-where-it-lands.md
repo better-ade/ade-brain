@@ -27,6 +27,9 @@ table, the same table as BX1's "no dynamic code"; the agent's input is only an a
   type) and refuses a password field, a field with `-webkit-text-security`, one with `autocomplete` of `one-time-code`,
   `cc-number`, `cc-csc` or `cc-exp`, and an item that is in another frame. So a field that changed its type, or a focus that
   moved, is caught.
+  It **fails closed** (revised 2026-12-20, BX6 review finding 2): it answers "ok" only for a non-password `input`, a
+  `textarea` or a contenteditable item, comparing `localName` (so XHTML's lowercase tags count), and treats focus inside
+  a closed shadow root (`shadowRoot` reads null, as with `delegatesFocus`) as "secret-field".
 - **Secret-shaped text.** The server refuses any `text` that matches the hub's secret patterns (`SECRETS`,
   `bin/events.py:52-61`), whatever the field: "that looks like a secret; the person types it". Same for `press_key` strings.
 - **No new navigation between check and input.** A count of main-frame navigations is kept (BX6's `Page.frameNavigated`).

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""ADE's own MCP server for the person's browser (stories BX5 and BX6; contract .ade/context/browser-extension.md, "Read
-commands" and "Act commands"). It reaches the ADE Browser extension through bin/browser-host's socket (BX3), registers
-its folder with a short random code, and offers three read tools and six act tools under Playwright's names. An act is
-sent once: never again when the connection drops during it. Standard library only. stdout carries newline-delimited
-JSON-RPC and nothing else: fd 1 is moved aside at the start, so anything else written there lands on stderr.
+"""ADE's own MCP server for the person's browser (stories BX5, BX6 and BX6a; contract .ade/context/browser-extension.md,
+"Read commands" and "Act commands"). It reaches the ADE Browser extension through bin/browser-host's socket (BX3),
+registers its folder with a short random code, and offers three read tools and six act tools under Playwright's names.
+An act is sent once: never again when the connection drops during it. One the browser does not answer in time may still
+happen (BX6a), and its answer says so. Standard library only. stdout carries newline-delimited JSON-RPC and nothing
+else: fd 1 is moved aside at the start, so anything else written there lands on stderr.
 
   browser_mcp.py --folder projects/<x>|ops/<x> --output-dir <dir> [--browser chrome|brave]
 Tests only, with AGENT_PLATFORM_TEST=1: --test-second <s> (how long one second of its waits lasts), and
@@ -36,9 +37,13 @@ ACT_ERRORS = frozenset([
     "that ref is stale; take a new snapshot", "that item is not visible; take a new snapshot",
     "the page shows a dialog; close it in the browser", "the person types passwords", "no earlier page in this tab",
     "the field could not be checked", "that item is not a list to pick from", "no option has that value or label",
-    "that list takes one value", "that list is disabled", "the list could not be set", "the page did not load", CHANGED])
+    "that list takes one value", "that list is disabled", "the list could not be set", "the page did not load", CHANGED,
+    "the command waited too long and was not run"])
 NOT_RESENT = ("the browser host went away during the act; it was not sent again: take a new snapshot to see whether it "
               "happened")
+# story BX6a: an act with no answer in time, from this server (35 s) or the host (30 s), may still run in the browser
+ACT_LATE = ("the browser did not answer in %d seconds; the act may still happen: take a new snapshot before trying again"
+            % ANSWER_SECONDS)
 MAX_REF, MAX_TYPED, MAX_KEY, MAX_VALUES, MAX_VALUE, MAX_URL = 64, 10000, 32, 100, 1000, 8192
 REF = {"type": "string", "description": "the item's ref from the latest browser_snapshot, like e5"}
 bh = None                      # bin/browser_host.py, for its socket folder check and its frames
@@ -318,7 +323,7 @@ class Browser:
         """The browser's result, or ToolError: the share line, the host's or the browser's error (framed: it may name a
         page's origin or title; shown as it is when it is one of `plain`), or this server's own. A connection from
         before the call that turns out closed is replaced once, and the command sent again, unless resend is False
-        (an act, story BX6: it may have run)."""
+        (an act, story BX6: it may have run). An act with no answer in time says it may still happen (story BX6a)."""
         for attempt in (1, 2):
             self.drain()
             fresh = self.sock is None
@@ -341,11 +346,13 @@ class Browser:
                     raise ToolError("the browser host went away during the command; try again")
                 continue
             except Later:
-                raise ToolError("the browser did not answer in %d seconds" % ANSWER_SECONDS)
+                raise ToolError(ACT_LATE if not resend else "the browser did not answer in %d seconds" % ANSWER_SECONDS)
             if m.get("ok") is True:
                 return m.get("result")
             err = m.get("error")
-            if err == self.line() or err in plain:
+            if not resend and err == bh.NO_ANSWER:
+                raise ToolError(ACT_LATE)
+            if isinstance(err, str) and (err == self.line() or err in plain):
                 raise ToolError(err)
             raise ToolError(err if isinstance(err, str) else "the browser gave no error text", page=True)
 
