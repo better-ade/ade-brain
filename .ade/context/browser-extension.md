@@ -145,6 +145,30 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   <folder> is not the one its server registered`), then `{"type":"closed","folder","hub"}` to end that share. When a
   registered server's connection closes, the extension gets `closed` for its folder and the share is gone.
 
+## Extension install (story BX4)
+`bin/browser extension install [--chromium]` and `extension status` run `bin/browser_host.py --extension install|status
+--platform <bash's platform>`; `browser_host.py --id` prints the ids. Tests: `tests/test_browser.sh`, HOME in a temp folder.
+- **Manifest** `dev.ade.browser.json`: `{"name":"dev.ade.browser","description":"ADE Browser","path":"<hub real
+  path>/bin/browser-host","type":"stdio","allowed_origins":["chrome-extension://<id>/", ...]}`, one exact origin per id
+  in `bin/browser-extension-ids`, no wildcard. A bad ids file, or a host that is missing or not executable: exit 1.
+- **Folders**, `<folder>/NativeMessagingHosts/`, only where the browser's own folder exists (the command makes
+  `NativeMessagingHosts`, never the browser's folder): macOS `~/Library/Application Support/Google/Chrome` and
+  `.../BraveSoftware/Brave-Browser`; Linux `<config>/google-chrome` and `<config>/BraveSoftware/Brave-Browser`, plus
+  `<config>/chromium` only with `--chromium`, where `<config>` is `${XDG_CONFIG_HOME:-$HOME/.config}`. Paths come from
+  `HOME` (the host's socket folder still comes from the account, never `HOME`).
+- **Named, never written**: Chrome Beta and Canary, Chromium on macOS, Linux Chrome Beta, Chromium without `--chromium`,
+  and Flatpak or Snap browsers (`~/.var/app/com.google.Chrome`, `~/.var/app/com.brave.Browser`, `~/snap/chromium`,
+  `~/snap/brave`: a sandbox that cannot start the hub's host). None of the served browsers there: exit 1, "no supported
+  browser found".
+- **Checks before any write**: a `NativeMessagingHosts` folder or an old manifest that is a link (or not a folder or a
+  file) refuses the whole install, exit 1, nothing written. The file goes in by a rename from a temp file in that folder,
+  opened with `O_NOFOLLOW`, mode 0644.
+- **Last install wins**: one manifest per name per browser; an install from another hub replaces it and says so. The
+  same content again is left as it is ("already in place"). `status` lists each folder: `none`, `this hub`, `another hub
+  (<path>)`, `a link, not followed` or `unreadable (<why>)`.
+- The platform is `--platform`, else `sys.platform`; `browser_host.py` reads no platform variable. Other platforms: exit
+  1, "macOS and Linux only". No uninstall (it needs the owner's yes), doctor lines (BX7) or ask rules (BX10).
+
 ## Read commands (story BX5)
 - **Extension** (`extension/read.js`, `READ_COMMANDS`; both run under BX2's guard, before and after):
   - `snapshot`, args `{}`, answers `{"url","title","outline","truncated"}`. One CDP call, `Accessibility.getFullAXTree`

@@ -9,6 +9,13 @@
 - `bin/sync --auto` exit: 0 = synced, nothing to do or skipped (lock held, git busy, off); 1 = refused or failed.
   One log line per run, plus a `skipped link <name>: <reason>` line from the linked-hubs refresh when a link's reason
   changes (story HS3a-2, `linked-hubs.md`).
+  A commit gitleaks blocks adds `blocked by gitleaks: <file>:<line> rule <id>[, ...]` (at most 5, never the value) right
+  before its `failed:` line. `templates/scripts/sync-health.sh`, a monitor to copy into a `monitors.d/`, reads these
+  lines: `synced:`, `synced after rebase:` and `nothing to sync` are good runs, `failed:` and `refused:` failed ones.
+  Its ALERT texts are fixed (one alert per outage): `ALERT hub auto-sync keeps failing` (2+ failed runs in a row) and
+  `ALERT hub auto-sync: no successful run in the last 2 hours`; the count, first failure, blocker and age go on the line
+  above, and the status line (`sync failing`, `sync stale`, `sync: no good run`) carries none of them. When the condition
+  is over and `bin/open-alerts <folder>` still lists the alert, it prints `CLEARED <the same text>`, so once.
 - The sync lock (`AGENT_SYNC_LOCK`) is taken by `bin/sync --auto` (never waits), `bin/sync --yes` and the
   `bin/session-end` commit step. `AGENT_HOOK_LOCK_WAIT` (default 5): seconds the session-end hook path (no `--since`)
   waits for a busy lock; `AGENT_LOCK_WAIT` (default 30): seconds session-end `--since` and `--yes` wait (attempts are

@@ -6,7 +6,8 @@
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 S="$(mktemp -d)"; S="$(cd "$S" && pwd -P)"; mkdir -p "$S/bin" "$S/home" "$S/state"
-export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_PLATFORM=linux; unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES
+export HOME="$S/home" AGENT_STATE="$S/state" S AGENT_PLATFORM=linux AGENT_COMPUTER_IMAGE="$S/no-computer"   # no ADE Computer unless a test makes one
+unset PLAYWRIGHT_BROWSERS_PATH HUB_BROWSER_VIEW_PORT HUB_BROWSER_VIEW_MINUTES DISPLAY HUB_BROWSER_DESKTOP
 trap 'for p in $(cat "$S"/*.pid 2>/dev/null); do kill "$p" 2>/dev/null; done; rm -rf "$S" "$(dirname "$HUB")" "$CLAUDE_HOME" "$(dirname "$AGENT_SYNC_LOG")" "$(dirname "$AGENT_SYNC_LOCK")"' EXIT
 bin/new projects/acme >/dev/null; bin/new projects/beta >/dev/null; bin/new projects/ops-x >/dev/null; bin/new ops/x >/dev/null
 # each fake records its argv, env and pid, then stays up until killed; $S/<name>-dies makes it exit at once.
@@ -198,6 +199,191 @@ PY
   done
   grep -qi 'policy' .ade/context/browser.md && grep -qi 'same Unix user' .ade/context/browser.md || fail "the contract says folder isolation is policy, not a Unix boundary"
 }
+printf '#!/bin/bash\n[ ! -e "$S/no-x" ]\n' > "$S/bin/xdpyinfo"; chmod +x "$S/bin/xdpyinfo"   # the display answers, unless $S/no-x
+computer() { echo 0.1.0 > "$S/computer"; rm -f "$S/no-x"; export AGENT_COMPUTER_IMAGE="$S/computer" DISPLAY=:1; }   # an ADE Computer's desktop
+no_computer() { rm -f "$S/computer" "$S/no-x"; export AGENT_COMPUTER_IMAGE="$S/no-computer"; unset DISPLAY; }
+no_view_tools() {   # prints PATH without Xvfb, x11vnc and websockify: the fakes and any real ones (CI runners have Xvfb)
+  rm -rf "$S/path"; python3 - "$S/path" <<'PY'
+import os, sys
+out, keep, n = sys.argv[1], [], 0
+for d in os.environ["PATH"].split(":"):
+    if not os.path.isdir(d): continue
+    if not any(os.path.exists(os.path.join(d, t)) for t in ("Xvfb", "x11vnc", "websockify")): keep.append(d); continue
+    n += 1; f = os.path.join(out, str(n)); os.makedirs(f); keep.append(f)
+    for e in os.listdir(d):
+        if e not in ("Xvfb", "x11vnc", "websockify"): os.symlink(os.path.join(d, e), os.path.join(f, e))
+print(":".join(keep))
+PY
+}
+desktop_shows_browser() {   # AC1
+  make_chromium; computer; local v
+  for v in "on :1" "1 :1.0" "on unix:1"; do set -- $v; conf "HUB_BROWSER_DESKTOP=$1"; export DISPLAY="$2"; mcp_args projects/acme > "$S/args"
+    [ -s "$S/args" ] && ! grep -qx -- --headless "$S/args" || fail "a window on the desktop ($v): $(cat "$S/args")"; done
+  export DISPLAY=:1; conf 'HUB_BROWSER_DESKTOP=on'; mcp_args projects/acme > "$S/args"
+  [ "$(arg_after --browser "$S/args")" = chromium ] && grep -qx -- --isolated "$S/args" || fail "Chromium, isolated by default"
+  assert_eq "$(arg_after --output-dir "$S/args")" "$HUB/projects/acme/reports/browser" "files stay in the folder"
+  conf 'HUB_BROWSER_DESKTOP=on' 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; mcp_args projects/acme > "$S/args"
+  assert_eq "$(arg_after --user-data-dir "$S/args")" "$P_ACME" "profile mode on the desktop"; grep -qx -- --headless "$S/args" && fail "profile mode shows too"
+  rm -f "$S/npx.argv"; bin/browser run projects/acme; [ -s "$S/npx.argv" ] || fail "run ran"
+  grep -qx -- --headless "$S/npx.argv" && fail "run passes the same arguments"
+  no_computer
+}
+headless_elsewhere() {   # AC2
+  make_chromium; conf 'HUB_BROWSER_DESKTOP=on'; local c
+  grep -q 'local m=/etc/ade-computer-image;' bin/lib.sh || fail "only the container's marker counts (the tests move it)"
+  for c in "none :1" "mark -" "mark localhost:10.0" "mark host:1" "no-x :1"; do set -- $c
+    rm -f "$S/computer" "$S/no-x"; [ "$1" = none ] || echo 0.1.0 > "$S/computer"; [ "$1" = no-x ] && touch "$S/no-x"
+    export AGENT_COMPUTER_IMAGE="$S/computer"; if [ "$2" = - ]; then unset DISPLAY; else export DISPLAY="$2"; fi
+    mcp_args projects/acme | grep -qx -- --headless || fail "headless: $c"; done
+  if command -v timeout >/dev/null 2>&1; then computer; printf '#!/bin/bash\nsleep 30\n' > "$S/bin/xdpyinfo"; t0=$SECONDS
+    mcp_args projects/acme | grep -qx -- --headless || fail "headless: a display that never answers"
+    [ $((SECONDS - t0)) -lt 10 ] || fail "a display that never answers: mcp waited $((SECONDS - t0)) s"
+    printf '#!/bin/bash\n[ ! -e "$S/no-x" ]\n' > "$S/bin/xdpyinfo"; fi
+  computer; for c in '# none' 'HUB_BROWSER_DESKTOP=off' 'HUB_BROWSER_DESKTOP=0' 'HUB_BROWSER_DESKTOP=ON'; do conf "$c"
+    mcp_args projects/acme 2> "$S/err" | grep -qx -- --headless || fail "headless: $c"; done
+  assert_contains "$S/err" "must be on or off" "a value other than on or off (1 or 0) is refused"
+  no_computer
+}
+desktop_from_conf_only() {   # AC3
+  make_chromium; computer; conf '# none'; local o l
+  o="$(HUB_BROWSER_DESKTOP=on bin/browser mcp projects/acme)" && [ -n "$o" ] || fail "mcp ran"
+  grep -q -- --headless <<<"$o" || fail "the environment does not set HUB_BROWSER_DESKTOP"
+  mkdir -p .local   # the forms tests/test_paste_guard.sh:179 checks for its own switch
+  for l in 'HUB_BROWSER_DESKTOP=on' 'readonly HUB_BROWSER_DESKTOP=on' 'hub_policy_vars() { echo X; }; HUB_BROWSER_DESKTOP=on' 'unset() { :; }; HUB_BROWSER_DESKTOP=on' \
+      'declare -rx HUB_BROWSER_DESKTOP=on' 'env() { printf on; }' '/usr/bin/env() { printf on; }' 'BROWSER_DESKTOP_SW=on'; do
+    echo "$l" > .local/hub.conf; o="$(bin/browser mcp projects/acme 2>/dev/null)"
+    [ -n "$o" ] && grep -q -- --headless <<<"$o" || fail ".local/hub.conf does not set it ($l)"; done
+  rm -f .local/hub.conf; conf 'HUB_BROWSER_DESKTOP=on'
+  # outside the tests the marker is /etc/ade-computer-image, whatever AGENT_COMPUTER_IMAGE says (skipped on an ADE Computer)
+  if [ -e /etc/ade-computer-image ]; then echo "skip: desktop_from_conf_only's last check (on an ADE Computer)" >&2
+  else o="$(env -u AGENT_PLATFORM_TEST bin/browser mcp projects/acme)" && grep -q -- --headless <<<"$o" ||
+    fail "AGENT_COMPUTER_IMAGE counts only with the test flag"; fi
+  no_computer
+}
+login_on_desktop() {   # AC4
+  make_chromium; computer; local np t wp busy ag; wp="$(free_port)"   # the switch is off: login uses the desktop anyway
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' "HUB_BROWSER_VIEW_PORT=$wp"; rm -f "$S"/*.argv "$S"/*.env "$S"/*.pid "$S/close-browser" "$S/entered"
+  python3 -c "$LISTEN" "$wp" & busy=$!; sleep 0.5   # the view's port is taken, as on an ADE Computer
+  python3 -c 'import time; time.sleep(30)' --remote-debugging-pipe & ag=$!   # an agent's browser, as Playwright starts it
+  np="$(no_view_tools)"   # the desktop needs none of them
+  { sleep 3; echo && touch "$S/entered"; } 2>/dev/null | { PATH="$np" bin/browser login projects/acme https://tool.example/login > "$S/out" 2> "$S/err"
+    echo $? > "$S/rc"; }
+  kill "$busy" "$ag" 2>/dev/null; wait "$busy" "$ag" 2>/dev/null
+  assert_eq "$(cat "$S/rc")" 0 "login on the desktop: $(cat "$S/err")"; [ -e "$S/entered" ] || fail "it waited for Enter"
+  grep -qx "DISPLAY=:1" "$S/chrome.env" || fail "Chromium on the computer's own display"
+  grep -qx -- "--user-data-dir=$P_ACME" "$S/chrome.argv" && grep -qx -- "--disk-cache-dir=$P_ACME/cache" "$S/chrome.argv" &&
+    grep -qx "https://tool.example/login" "$S/chrome.argv" || fail "the folder's profile: $(cat "$S/chrome.argv")"
+  grep -qx -- "--class=ade-sign-in" "$S/chrome.argv" && grep -qx -- "--window-name=ADE sign-in: projects/acme" "$S/chrome.argv" ||
+    fail "login's window is marked: $(cat "$S/chrome.argv")"
+  for t in Xvfb x11vnc websockify; do [ -e "$S/$t.argv" ] && fail "$t started on the desktop"; done
+  grep -qi -E 'password|ssh -N|vnc\.html' "$S/out" && fail "no password, tunnel or view address: $(cat "$S/out")"
+  assert_contains "$S/out" "desktop" "says where it opened"
+  assert_contains "$S/out" "ADE sign-in: projects/acme" "names its window"
+  assert_contains "$S/out" "agents are browsing" "warns that an agent's window can take the keyboard"
+  sleep 0.5; alive chrome && fail "Enter closes Chromium"
+  no_computer
+}
+login_desktop_ends() {   # AC5
+  make_chromium; computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; rm -f "$S"/*.argv "$S"/*.env "$S"/*.pid "$S/close-browser"
+  local np tp lp i t; np="$(no_view_tools)"
+  # the fakes of Xvfb, x11vnc and websockify stay on PATH this time: none of them starts. Closed after 7 s (within 5 s fails)
+  ( sleep 7; touch "$S/close-browser" ) & tp=$!; sleep 40 | bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 & lp=$!
+  for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "closing the browser ends it"; }; wait "$tp"; rm -f "$S/close-browser"
+  grep -qx "DISPLAY=:1" "$S/chrome.env" || fail "it opened on the desktop: $(cat "$S/out")"
+  for t in Xvfb x11vnc websockify; do [ -e "$S/$t.argv" ] && fail "$t started on the desktop (its fake was on PATH)"; done
+  assert_contains "$S/out" "browser: closed;" "says it was closed"
+  rm -f "$S"/*.env "$S"/*.pid; ( sleep 7; touch "$S/close-browser" ) & tp=$!   # an end of input does not close it
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 < /dev/null & lp=$!
+  sleep 3; kill -0 "$lp" 2>/dev/null || fail "an end of input closed it on the desktop: $(cat "$S/out")"
+  for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "after an end of input, closing the browser ends it"; }; wait "$tp"; rm -f "$S/close-browser"
+  assert_contains "$S/out" "close the browser to end it" "with no terminal, it says to close the browser"
+  mkdir -p "$S/pg"; printf '#!/bin/bash\n[ -e "$S/agents" ]\n' > "$S/pg/pgrep"; chmod +x "$S/pg/pgrep"
+  { sleep 2; echo; } | PATH="$S/pg:$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1
+  grep -q "agents are browsing" "$S/out" && fail "no agent browsing: no warning: $(cat "$S/out")"
+  touch "$S/agents"; { sleep 2; echo; } | PATH="$S/pg:$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1
+  rm -f "$S/agents"; assert_contains "$S/out" "agents are browsing" "an agent browsing: the warning"
+  rm -f "$S"/*.env "$S"/*.pid; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_MINUTES=0.1'
+  sleep 40 | PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2>&1 & lp=$!
+  for i in $(seq 1 80); do kill -0 "$lp" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$lp" 2>/dev/null && { kill "$lp"; fail "it outlived its deadline"; }; sleep 0.5; alive chrome && fail "Chromium outlived the deadline"
+  assert_contains "$S/out" "is open on" "it opened on the desktop"
+  assert_contains "$S/out" "closed after 0.1 minutes (HUB_BROWSER_VIEW_MINUTES)" "says the time ran out"
+  no_computer
+}
+login_desktop_fails_closed() {   # AC6
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; mkdir -p "$(dirname "$CH")"; local np; np="$(no_view_tools)"
+  printf '#!/bin/bash\nexit 1\n' > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" </dev/null; assert_eq "$?" 1 "Chromium did not start"
+  assert_contains "$S/err" "did not start on this computer's desktop" "says why"; grep -q "is open on" "$S/out" && fail "says nothing opened: $(cat "$S/out")"
+  printf '#!/bin/bash\nsleep 2\n' > "$CH"   # it starts, then stops within 5 s
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" </dev/null; assert_eq "$?" 1 "Chromium stopped at once"
+  assert_contains "$S/err" "stopped right after it started" "says why"
+  make_chromium; no_computer
+}
+login_desktop_refusals() {   # AC7
+  make_chromium; computer; conf '# none'; local np d st; np="$(no_view_tools)"
+  bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 2 "profile mode off"
+  assert_contains "$S/err" "HUB_BROWSER_PROFILE_PROJECTS_ACME=1" "says how"
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; bin/browser login projects/acme 'javascript:alert(1)' >/dev/null 2>&1 </dev/null; assert_eq "$?" 2 "only http(s)"
+  ( umask 077; mkdir -p "$P_ACME" ); ln -sfn "host-$$" "$P_ACME/SingletonLock"; rm -f "$S/chrome.pid"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 1 "the profile is open"
+  assert_contains "$S/err" "is open in Chromium" "says why"; [ -e "$S/chrome.pid" ] && fail "no second Chromium on an open profile"; rm -f "$P_ACME/SingletonLock"
+  for d in localhost:10.0 :1; do [ "$d" = :1 ] && touch "$S/no-x"   # a forwarded display; a local one no X server answers
+    DISPLAY="$d" bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null
+    assert_eq "$?" 1 "no local display ($d)"; assert_contains "$S/err" "login opens on its desktop" "says why"
+    [ -e "$S/chrome.pid" ] && fail "no Chromium without a local display ($d)"; done; rm -f "$S/no-x"
+  # an agent opens the profile as login starts: Chromium hands the page to the agent's window (login's exits, or stays)
+  printf '#!/bin/bash\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\n[ -z "${STAY:-}" ] || sleep 5\n' "$$" > "$CH"
+  for st in "" 1; do STAY="$st" PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" </dev/null
+    assert_eq "$?" 1 "the page went to another Chromium (STAY=$st)"; assert_contains "$S/err" "do not sign in" "says not to sign in there"
+    grep -q "is open on" "$S/out" && fail "says nothing opened: $(cat "$S/out")"; rm -f "$P_ACME/SingletonLock"; done
+  make_chromium; no_computer
+  conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1' 'HUB_BROWSER_VIEW_PORT=80x'   # off the desktop, a bad view port is exit 2
+  bin/browser login projects/acme https://tool.example/ >/dev/null 2> "$S/err" </dev/null; assert_eq "$?" 2 "a bad HUB_BROWSER_VIEW_PORT"
+  assert_contains "$S/err" "must be a port number" "says why"
+}
+login_desktop_late_handoff() {   # the page went to another Chromium after the 1 s check: login still says not to sign in
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  printf '#!/bin/bash\nfor a; do case "$a" in --user-data-dir=*) u="${a#*=}" ;; esac; done\nsleep 1.5; ln -sfn "host-%s" "$u/SingletonLock"\n' "$$" > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err" < /dev/null; assert_eq "$?" 1 "a late handoff"
+  assert_contains "$S/err" "do not sign in" "a late handoff: says not to sign in there"; rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+login_desktop_stale_lock() {   # a lock naming a dead process is not another Chromium
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np dp; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  sh -c 'exit 0' & dp=$!; wait "$dp"; ln -sfn "host-$dp" "$P_ACME/SingletonLock"   # stale: Chromium replaces it as it starts
+  printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) u="${a#*=}" ;; esac; done\nsleep 1.5; ln -sfn "host-$$" "$u/SingletonLock"\nsleep 8\n' > "$CH"; chmod +x "$CH"
+  { sleep 4; echo; } | PATH="$np" bin/browser login projects/acme https://tool.example/ > "$S/out" 2> "$S/err"; assert_eq "$?" 0 "a stale lock: $(cat "$S/err")"
+  rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+login_desktop_refusal_stops_chromium() {   # a refused login stops its own Chromium
+  computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np; np="$(no_view_tools)"; mkdir -p "$(dirname "$CH")"; ( umask 077; mkdir -p "$P_ACME" )
+  printf '#!/bin/bash\necho $$ > "$S/chrome.pid"\nfor a; do case "$a" in --user-data-dir=*) ln -sfn "host-%s" "${a#*=}/SingletonLock" ;; esac; done\nsleep 5\n' "$$" > "$CH"; chmod +x "$CH"
+  PATH="$np" bin/browser login projects/acme https://tool.example/ > /dev/null 2>&1 < /dev/null; assert_eq "$?" 1 "refused"
+  sleep 0.5; alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; make_chromium; no_computer
+}
+contract_says_desktop() {   # AC8
+  grep -q '^## On an ADE Computer (story V6)' .ade/context/browser.md && grep -q 'HUB_BROWSER_DESKTOP' .ade/context/browser.md &&
+    grep -q 'forwarded `host:N` never counts' .ade/context/browser.md && grep -q 'Never sign in, or type a secret' .ade/context/browser.md &&
+    grep -q '"ADE sign-in: <folder>"' .ade/context/browser.md && grep -q 'first stop the agents' .ade/context/browser.md &&
+    grep -q 'never in your window' templates/hub/CLAUDE.md && grep -q 'HUB_BROWSER_DESKTOP' .ade/context/per-machine.md ||
+    fail "the contract, the hub rules and per-machine say when the browser shows on the desktop and where to sign in"
+}
+login_desktop_sandbox() {   # AC9
+  make_chromium; computer; conf 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'; local np r; np="$(no_view_tools)"; mkdir -p "$S/ns"
+  for r in 1 0; do printf '#!/bin/bash\nexit %s\n' "$r" > "$S/ns/unshare"; chmod +x "$S/ns/unshare"; rm -f "$S/chrome.argv" "$S"/*.pid
+    { sleep 2; echo; } | PATH="$S/ns:$np" bin/browser login projects/acme https://tool.example/ >/dev/null 2>&1
+    [ -s "$S/chrome.argv" ] || fail "Chromium started (unshare exits $r)"
+    if [ "$r" = 1 ]; then grep -qx -- --no-sandbox "$S/chrome.argv" || fail "no user namespace: --no-sandbox"
+    else grep -qx -- --no-sandbox "$S/chrome.argv" && fail "a user namespace: the sandbox stays on"; fi; done
+  no_computer
+}
+desktop_on_for_new_hubs() {   # AC10 (the new hub's value: tests/test_init.sh, below)
+  grep -q 'HUB_BROWSER_DESKTOP' templates/hub.conf.defaults && fail "not in hub.conf.defaults: an update never turns it on in an existing hub"
+  grep -q '^HUB_BROWSER_DESKTOP=on$' bin/init || fail "bin/init writes it on for a new hub"
+}
+
 # story V9a: the pinned Playwright MCP's own tools/list, saved from the package: {comment, package, tools: [{name, readOnly}]}
 TOOLS=tests/fixtures/playwright-mcp-tools.json
 SETTINGS3="templates/folder-settings.json .claude/settings.json projects/acme/.claude/settings.json"
@@ -338,6 +524,158 @@ browser_macos_login_fails_closed() {   # macOS: a Chromium that fails, or hands 
     alive chrome && fail "the refused login's Chromium is left running"; rm -f "$P_ACME/SingletonLock"; done
   rm -rf "$HOME/Library"
 }
-ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_acts_all_ask browser_reads_never_ask run_code_unsafe_denied tools_fixture_matches_pin folder_settings_rerendered browser_run_node_first"
+
+# story BX4: bin/browser extension install|status, the native messaging host manifest Chrome and Brave read to start
+# bin/browser-host. Every run has HOME in a temp folder ($EH), so nothing reaches the person's own browser folders.
+EH="$S/ehome"; MAN=dev.ade.browser.json; HUBR="$(cd "$HUB" && pwd -P)"
+MCH="Library/Application Support/Google/Chrome"; MBR="Library/Application Support/BraveSoftware/Brave-Browser"
+LCH=".config/google-chrome"; LBR=".config/BraveSoftware/Brave-Browser"; LCR=".config/chromium"
+ext_home() { local d; rm -rf "$EH"; mkdir -p "$EH"; for d; do mkdir -p "$EH/$d"; done; }   # the browsers that are there
+ext() { HOME="$EH" bin/browser extension "$@"; }
+man_of() { echo "$EH/$1/NativeMessagingHosts/$MAN"; }
+written() { find "$EH" -name "$MAN" | sort; }   # every manifest under the temp HOME
+want() { printf '%s\n' "$@" | sort; }
+first_id() { grep -Ev '^(#|$)' "$1" | head -1; }
+manifest_content() {   # BX4 AC1
+  ext_home "$MCH"; cp bin/browser-extension-ids "$S/ids"; local id; id="$(first_id "$S/ids")"
+  { cat "$S/ids"; echo abcdefghijklmnopabcdefghijklmnop; } > bin/browser-extension-ids
+  AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  python3 bin/browser_host.py --id > "$S/ids-out" || fail "--id"
+  cp "$S/ids" bin/browser-extension-ids
+  assert_eq "$(cat "$S/ids-out")" "$(printf '%s\nabcdefghijklmnopabcdefghijklmnop' "$id")" "--id prints the ids"
+  python3 - "$(man_of "$MCH")" "$HUBR" "$id" <<'PY' || fail "the manifest: $(cat "$(man_of "$MCH")")"
+import json, os, sys
+m = json.load(open(sys.argv[1]))
+assert set(m) == {"name", "description", "path", "type", "allowed_origins"}, m
+assert m["name"] == "dev.ade.browser" and m["type"] == "stdio" and m["description"] == "ADE Browser", m
+assert os.path.isabs(m["path"]) and m["path"] == os.path.join(sys.argv[2], "bin", "browser-host"), m["path"]
+assert os.path.isfile(m["path"]) and os.access(m["path"], os.X_OK), "the host is executable"
+assert m["allowed_origins"] == ["chrome-extension://%s/" % sys.argv[3], "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"], m
+PY
+  for a in "" bogus "status --chromium" "install install"; do ext $a > /dev/null 2>&1; assert_eq "$?" 2 "usage: extension $a"; done
+}
+ids_pinned() {   # BX4 AC2
+  ext_home "$MCH" "$MBR"; cp bin/browser-extension-ids "$S/ids"; local bad
+  for bad in MMHMBHBNFIKPMDOKBGODJAIFPPFHANEG mmhmbhbnfikpmdokbgodjaifppfhane mmhmbhbnfikpmdokbgodjaifppfhanez \
+             'mmhmbhbnfikpmdokbgodjaifppfhaneg ' ' # a comment' '*' 'chrome-extension://mmhmbhbnfikpmdokbgodjaifppfhaneg/'; do
+    { cat "$S/ids"; printf '%s\n' "$bad"; } > bin/browser-extension-ids
+    AGENT_PLATFORM=macos ext install > "$S/out" 2>&1; assert_eq "$?" 1 "a malformed id line [$bad]"
+    assert_contains "$S/out" "browser-extension-ids" "names the ids file"; assert_eq "$(written)" "" "nothing written for [$bad]"
+  done
+  grep '^#' "$S/ids" > bin/browser-extension-ids
+  AGENT_PLATFORM=macos ext install > "$S/out" 2>&1; assert_eq "$?" 1 "an ids file with no id"; assert_eq "$(written)" "" "nothing written with no id"
+  cp "$S/ids" bin/browser-extension-ids
+  assert_eq "$(first_id "$REPO/bin/browser-extension-ids")" "$(sed -n 's/^- Extension id `\([a-p]*\)`.*/\1/p' "$REPO/.ade/context/browser-extension.md")" "the shipped first id is the contract's"
+}
+paths_per_platform() {   # BX4 AC3
+  ext_home "$MCH"; AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "macOS install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$MCH")" "macOS: Chrome alone"
+  [ ! -e "$EH/Library/Application Support/BraveSoftware" ] || fail "no folder made for a Brave that isn't there"
+  ext_home "$MCH" "$MBR" "$LCH" "$LBR"; AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "macOS install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(want "$(man_of "$MCH")" "$(man_of "$MBR")")" "macOS: Chrome and Brave, never the Linux folders"
+  ext_home "$LBR" "$MCH"; AGENT_PLATFORM=linux ext install > "$S/out" 2>&1 || fail "Linux install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$LBR")" "Linux: Brave alone"; [ ! -e "$EH/.config/google-chrome" ] || fail "no folder made for a Chrome that isn't there"
+  ext_home "$LCH" "$LBR" "$LCR"; AGENT_PLATFORM=linux ext install > "$S/out" 2>&1 || fail "Linux install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(want "$(man_of "$LCH")" "$(man_of "$LBR")")" "Linux: Chrome and Brave; Chromium only with --chromium"
+  assert_contains "$S/out" "--chromium" "a Chromium it skipped is named"
+  AGENT_PLATFORM=linux ext install --chromium > "$S/out" 2>&1 || fail "--chromium: $(cat "$S/out")"
+  assert_eq "$(written)" "$(want "$(man_of "$LCH")" "$(man_of "$LBR")" "$(man_of "$LCR")")" "Linux: Chromium with --chromium"
+  ext_home "$LCH" xdg/google-chrome; XDG_CONFIG_HOME="$EH/xdg" AGENT_PLATFORM=linux ext install > "$S/out" 2>&1 || fail "XDG: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of xdg/google-chrome)" "Linux: under XDG_CONFIG_HOME, not ~/.config"
+}
+last_install_wins_and_status() {   # BX4 AC4
+  ext_home "$LCH" "$LBR"; local m b s1 s2; m="$(man_of "$LCH")"; b="$(man_of "$LBR")"
+  AGENT_PLATFORM=linux ext status > "$S/out" 2>&1 || fail "status: $(cat "$S/out")"
+  grep -F "$(dirname "$m")" "$S/out" | grep -q ' none$' && grep -F "$(dirname "$b")" "$S/out" | grep -q ' none$' || fail "no manifest yet: none: $(cat "$S/out")"
+  mkdir -p "$(dirname "$m")"; printf '{"name":"dev.ade.browser","description":"ADE Browser","path":"/other/hub/bin/browser-host","type":"stdio","allowed_origins":[]}\n' > "$m"
+  AGENT_PLATFORM=linux ext status > "$S/out" 2>&1 || fail "status: $(cat "$S/out")"
+  grep -F "$(dirname "$m")" "$S/out" | grep -qF 'another hub (/other/hub/bin/browser-host)' || fail "status names the other hub: $(cat "$S/out")"
+  AGENT_PLATFORM=linux ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  grep -i replaced "$S/out" | grep -qF /other/hub/bin/browser-host || fail "install says it replaced another hub's: $(cat "$S/out")"
+  for x in "$m" "$b"; do python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["path"] == sys.argv[2]' "$x" "$HUBR/bin/browser-host" || fail "$x points to this hub"; done
+  AGENT_PLATFORM=linux ext status > "$S/out" 2>&1 || fail "status: $(cat "$S/out")"
+  for x in "$m" "$b"; do grep -F "$(dirname "$x")" "$S/out" | grep -q ' this hub$' || fail "status: this hub: $(cat "$S/out")"; done
+  cp "$m" "$S/m1"; s1="$(python3 -c 'import os, sys; s = os.stat(sys.argv[1]); print(s.st_ino, s.st_mtime_ns)' "$m")"
+  AGENT_PLATFORM=linux ext install > "$S/out" 2>&1 || fail "install again: $(cat "$S/out")"
+  s2="$(python3 -c 'import os, sys; s = os.stat(sys.argv[1]); print(s.st_ino, s.st_mtime_ns)' "$m")"
+  cmp -s "$m" "$S/m1" && [ "$s1" = "$s2" ] || fail "install twice from one hub changes nothing"; assert_contains "$S/out" "already in place" "says so"
+}
+refuses_links() {   # BX4 AC5
+  ext_home "$LCH" "$LBR"; mkdir -p "$S/away"; ln -s "$S/away" "$EH/$LBR/NativeMessagingHosts"
+  AGENT_PLATFORM=linux ext install > "$S/out" 2>&1; assert_eq "$?" 1 "a NativeMessagingHosts folder that is a link"
+  assert_contains "$S/out" "link" "says why"; assert_eq "$(ls -A "$S/away")" "" "nothing through the link"
+  [ ! -e "$(man_of "$LCH")" ] || fail "nothing written for Chrome either"
+  local t; for t in "$S/target.json" "$S/nowhere.json"; do
+    ext_home "$LCH" "$LBR"; mkdir -p "$EH/$LBR/NativeMessagingHosts"; rm -f "$S/target.json" "$S/nowhere.json"; echo '{}' > "$S/target.json"
+    ln -s "$t" "$(man_of "$LBR")"
+    AGENT_PLATFORM=linux ext install > "$S/out" 2>&1; assert_eq "$?" 1 "an old manifest that is a link ($t)"
+    assert_contains "$S/out" "link" "says why"; [ -L "$(man_of "$LBR")" ] || fail "the link is left as it was"
+    assert_eq "$(cat "$S/target.json")" "{}" "nothing written through the link"; [ ! -e "$S/nowhere.json" ] || fail "nothing made through a dangling link"
+    [ ! -e "$(man_of "$LCH")" ] || fail "nothing written for Chrome either"
+  done
+  rm -rf "$S/away" "$S/target.json"
+}
+needs_host_and_ids() {   # BX4 AC6
+  ext_home "$LCH"; mv bin/browser-extension-ids "$S/ids.bak"
+  AGENT_PLATFORM=linux ext install > "$S/out" 2>&1; assert_eq "$?" 1 "no bin/browser-extension-ids"
+  mv "$S/ids.bak" bin/browser-extension-ids; assert_contains "$S/out" "browser-extension-ids" "names it"; assert_eq "$(written)" "" "nothing written with no ids"
+  chmod -x bin/browser-host; AGENT_PLATFORM=linux ext install > "$S/out" 2>&1; assert_eq "$?" 1 "a host that isn't executable"
+  chmod +x bin/browser-host; assert_contains "$S/out" "browser-host" "names the host"; assert_eq "$(written)" "" "nothing written for a host that can't run"
+  mv bin/browser-host "$S/host.bak"; AGENT_PLATFORM=linux ext install > "$S/out" 2>&1; assert_eq "$?" 1 "no host"
+  mv "$S/host.bak" bin/browser-host; assert_eq "$(written)" "" "nothing written with no host"
+}
+steps_printed() {   # BX4 AC7
+  ext_home "$MCH"; AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  local s; for s in https://github.com/better-ade/ade-browser-extension "chrome://extensions" "brave://extensions" "Developer mode" \
+                    "Load unpacked" "ade-browser-extension/extension" "no store listing yet"; do assert_contains "$S/out" "$s" "the steps name it"; done
+}
+unsupported_platform() {   # BX4 AC8
+  ext_home "$MCH" "$LCH"; local p
+  for p in windows freebsd ""; do
+    HOME="$EH" python3 bin/browser_host.py --extension install --platform "$p" > "$S/out" 2>&1; assert_eq "$?" 1 "platform [$p]"
+    assert_contains "$S/out" "macOS and Linux only" "says so"; assert_eq "$(written)" "" "nothing written on [$p]"
+  done
+  HOME="$EH" python3 bin/browser_host.py --extension status --platform windows > "$S/out" 2>&1; assert_eq "$?" 1 "status on windows"
+  assert_contains "$S/out" "macOS and Linux only" "status says so"
+  HOME="$EH" python3 -c 'import runpy, sys; sys.platform = "win32"; sys.argv = ["browser_host.py", "--extension", "install"]
+runpy.run_path("bin/browser_host.py", run_name="__main__")' > "$S/out" 2>&1; assert_eq "$?" 1 "sys.platform win32, no --platform"
+  assert_contains "$S/out" "macOS and Linux only" "says so"; assert_eq "$(written)" "" "nothing written on win32"
+}
+unserved_browsers_named() {   # BX4 AC9
+  local d a="Library/Application Support"
+  ext_home "$LCH" .var/app/com.google.Chrome .var/app/com.brave.Browser snap/chromium snap/brave .config/google-chrome-beta
+  AGENT_PLATFORM=linux ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$LCH")" "Linux: nothing for a Flatpak, Snap or Beta browser"
+  for d in .var/app/com.google.Chrome .var/app/com.brave.Browser snap/chromium snap/brave; do
+    grep -F "$EH/$d" "$S/out" | grep -q sandbox || fail "names $d and why: $(cat "$S/out")"; done
+  grep -F "$EH/.config/google-chrome-beta" "$S/out" | grep -q "Chrome Beta" || fail "names Chrome Beta: $(cat "$S/out")"
+  ext_home "$MBR" "$a/Google/Chrome Beta" "$a/Google/Chrome Canary" "$a/Chromium"
+  AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$MBR")" "macOS: nothing for Chrome Beta, Canary or Chromium"
+  for d in "Google/Chrome Beta" "Google/Chrome Canary" Chromium; do grep -F "$EH/$a/$d" "$S/out" | grep -q "not supported" || fail "names $d and why: $(cat "$S/out")"; done
+  ext_home .var/app/com.google.Chrome snap/brave; AGENT_PLATFORM=linux ext install > "$S/out" 2>&1; assert_eq "$?" 1 "Linux: no supported browser"
+  assert_contains "$S/out" "no supported browser found" "says so"; assert_contains "$S/out" sandbox "still names the ones it can't serve"; assert_eq "$(written)" "" "nothing written"
+  ext_home; AGENT_PLATFORM=macos ext install > "$S/out" 2>&1; assert_eq "$?" 1 "macOS: no browser at all"
+  assert_contains "$S/out" "no supported browser found" "says so"; assert_eq "$(written)" "" "nothing written"
+}
+platform_comes_from_bash() {   # BX4 AC10
+  local real other rd od
+  if [ "$(uname -s)" = Darwin ]; then real=macos other=linux rd="$MCH" od="$LCH"; else real=linux other=macos rd="$LCH" od="$MCH"; fi
+  ext_home "$MCH" "$LCH"; env -u AGENT_PLATFORM_TEST AGENT_PLATFORM="$other" HOME="$EH" bin/browser extension install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$rd")" "AGENT_PLATFORM=$other without AGENT_PLATFORM_TEST=1 still writes the $real folders"
+  ext_home "$MCH" "$LCH"; AGENT_PLATFORM="$other" ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$od")" "with the test flag bash's platform is $other, passed as --platform"
+  ext_home "$MCH" "$LCH"; AGENT_PLATFORM="$other" AGENT_PLATFORM_TEST=1 HOME="$EH" python3 bin/browser_host.py --extension install > "$S/out" 2>&1 || fail "direct: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$rd")" "browser_host.py never reads AGENT_PLATFORM"
+  ext_home "$MCH" "$LCH"; AGENT_PLATFORM="$real" AGENT_PLATFORM_TEST=1 HOME="$EH" python3 bin/browser_host.py --extension install --platform "$other" > "$S/out" 2>&1 || fail "--platform: $(cat "$S/out")"
+  assert_eq "$(written)" "$(man_of "$od")" "only --platform switches it"
+  grep -Eq 'AGENT_PLATFORM([^_]|$)' bin/browser_host.py && fail "browser_host.py reads AGENT_PLATFORM"
+  grep -qF -- '--extension --platform "$(platform)"' bin/browser || fail "bin/browser passes bash's platform"
+}
+ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_acts_all_ask browser_reads_never_ask run_code_unsafe_denied tools_fixture_matches_pin folder_settings_rerendered browser_run_node_first
+  desktop_shows_browser headless_elsewhere desktop_from_conf_only login_on_desktop login_desktop_ends login_desktop_fails_closed
+  login_desktop_refusals login_desktop_late_handoff login_desktop_stale_lock login_desktop_refusal_stops_chromium
+  contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs
+  manifest_content ids_pinned paths_per_platform last_install_wins_and_status refuses_links needs_host_and_ids steps_printed unsupported_platform unserved_browsers_named platform_comes_from_bash"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok

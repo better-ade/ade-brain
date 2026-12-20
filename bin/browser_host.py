@@ -6,7 +6,14 @@ host"). bin/browser-host runs it. It relays between the extension (frames on std
   browser_host.py chrome-extension://<id>/    the id must be one in bin/browser-extension-ids, else exit 1
 Tests only, with AGENT_PLATFORM_TEST=1: ADE_BROWSER_SOCK_DIR (the socket folder), --max-from-chrome <bytes> and
 --answer-seconds <seconds> after the origin. Without the flag they are ignored.
-Exit: 0 when Chrome closes stdin (or on SIGTERM); 1 refused (origin, ids file, no safe folder, another browser)."""
+Exit: 0 when Chrome closes stdin (or on SIGTERM); 1 refused (origin, ids file, no safe folder, another browser).
+
+Story BX4 (bin/browser extension runs these; Chrome always passes the origin first, so it never reaches them):
+  browser_host.py --extension install [--chromium] [--platform macos|linux]   writes the host manifest dev.ade.browser.json
+  browser_host.py --extension status [--platform macos|linux]                 where each manifest points
+  browser_host.py --id                                                        the ids in bin/browser-extension-ids
+The platform is --platform (bin/browser passes bash's), else sys.platform: no environment variable picks it.
+Exit 0 done, 1 refused or nothing written, 2 usage."""
 import collections, fcntl, hashlib, json, os, pwd, re, select, selectors, signal, socket, stat, struct, sys, time
 
 MAX_TO_CHROME, MAX_FROM_CHROME = 1024 * 1024, 64 * 1024 * 1024
@@ -637,7 +644,219 @@ def on_signal(*_):
     raise Stop()
 
 
+# --- the host manifest Chrome and Brave read to start bin/browser-host (story BX4; contract "Extension install")
+HOST_NAME = "dev.ade.browser"
+MANIFEST, NMH = HOST_NAME + ".json", "NativeMessagingHosts"
+HOST_PATH = os.path.join(HUB, "bin", "browser-host")
+EXT_USAGE = "usage: bin/browser extension install [--chromium] | extension status"
+SANDBOX = "it runs in a sandbox that cannot start a host from the hub"
+STEPS = """Next, in Chrome or Brave (there is no store listing yet; the extension loads unpacked):
+  1. git clone https://github.com/better-ade/ade-browser-extension
+  2. open chrome://extensions (or brave://extensions) and turn on Developer mode
+  3. choose Load unpacked and pick the clone's extension folder (ade-browser-extension/extension)"""
+
+
+def say(msg, err=False):
+    print("browser: " + msg, file=sys.stderr if err else sys.stdout, flush=True)
+
+
+def shown(v):                 # a path read from a manifest, for the terminal: as is when plain, else JSON-quoted
+    return v if isinstance(v, str) and v.isprintable() and len(v) <= 300 else quoted(v)
+
+
+def browser_dirs(plat, chromium):
+    """([(browser, config folder)] it serves, [(browser, folder, why)] it names and never writes for). The folders
+    come from HOME, and on Linux XDG_CONFIG_HOME (as bin/lib.sh browser_root), where the browsers read them."""
+    home, j = os.path.expanduser("~"), os.path.join
+    if plat == "macos":
+        a = j(home, "Library", "Application Support")
+        return ([("Chrome", j(a, "Google", "Chrome")), ("Brave", j(a, "BraveSoftware", "Brave-Browser"))],
+                [("Chrome Beta", j(a, "Google", "Chrome Beta"), "not supported yet"),
+                 ("Chrome Canary", j(a, "Google", "Chrome Canary"), "not supported yet"),
+                 ("Chromium", j(a, "Chromium"), "not supported on macOS yet")])
+    cfg = os.environ.get("XDG_CONFIG_HOME") or j(home, ".config")
+    served = [("Chrome", j(cfg, "google-chrome")), ("Brave", j(cfg, "BraveSoftware", "Brave-Browser"))]
+    unserved = [("Chrome Beta", j(cfg, "google-chrome-beta"), "not supported yet"),
+                ("Chrome (Flatpak)", j(home, ".var", "app", "com.google.Chrome"), SANDBOX),
+                ("Brave (Flatpak)", j(home, ".var", "app", "com.brave.Browser"), SANDBOX),
+                ("Chromium (Snap)", j(home, "snap", "chromium"), SANDBOX),
+                ("Brave (Snap)", j(home, "snap", "brave"), SANDBOX)]
+    if chromium:
+        served.append(("Chromium", j(cfg, "chromium")))
+    else:
+        unserved.append(("Chromium", j(cfg, "chromium"), "pass --chromium to serve it"))
+    return served, unserved
+
+
+def manifest_state(p):
+    """('none'|'this'|'other'|'link'|'bad', detail): what is at p, never following a link. detail is the other hub's
+    path (None when the file names none), or why it is bad."""
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return "none", None
+    except OSError as ex:
+        return "bad", ex.strerror
+    if stat.S_ISLNK(st.st_mode):
+        return "link", None
+    if not stat.S_ISREG(st.st_mode):
+        return "bad", "not a file"
+    try:
+        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as f:
+            m = json.load(f)
+        path = m.get("path") if isinstance(m, dict) else None
+    except (OSError, ValueError, RecursionError):
+        path = None
+    return ("this", path) if path == HOST_PATH else ("other", path)
+
+
+def put_manifest(d, body):
+    """Writes MANIFEST into folder d (made when missing), never through a link: d is opened with O_NOFOLLOW and the file
+    goes in by a rename from a new temp file beside it. False when the file already held body."""
+    try:
+        os.mkdir(d, 0o755)
+    except FileExistsError:
+        pass
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    tmp = ".%s.%d.tmp" % (MANIFEST, os.getpid())
+    try:
+        try:
+            with os.fdopen(os.open(MANIFEST, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as f:
+                if f.read(len(body) + 1) == body:
+                    return False
+        except FileNotFoundError:
+            pass
+        t = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+        try:
+            with os.fdopen(t, "wb") as f:
+                f.write(body)
+                os.fchmod(f.fileno(), 0o644)
+            os.rename(tmp, MANIFEST, src_dir_fd=fd, dst_dir_fd=fd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=fd)
+            except OSError:
+                pass
+            raise
+        return True
+    finally:
+        os.close(fd)
+
+
+def ext_install(plat, chromium):
+    served, unserved = browser_dirs(plat, chromium)
+    try:
+        ids = extension_ids(HUB)
+    except (OSError, ValueError) as ex:
+        say("refused: %s; nothing written" % ex, True)
+        return 1
+    if not os.path.isfile(HOST_PATH) or not os.access(HOST_PATH, os.X_OK):
+        say("refused: %s is missing or not executable; nothing written" % HOST_PATH, True)
+        return 1
+    errors, plan = [], []
+    for name, cfg in served:  # every check comes before any write: one refusal writes nothing anywhere
+        if not os.path.isdir(cfg):
+            continue
+        d = os.path.join(cfg, NMH)
+        p = os.path.join(d, MANIFEST)
+        if os.path.islink(d):
+            errors.append("%s is a link; not followed" % d)
+            continue
+        if os.path.lexists(d) and not os.path.isdir(d):
+            errors.append("%s is not a folder" % d)
+            continue
+        state, detail = manifest_state(p)
+        if state == "link":
+            errors.append("%s is a link; not followed" % p)
+        elif state == "bad":
+            errors.append("%s: %s" % (p, detail))
+        else:
+            plan.append((name, d, p, state, detail))
+    if errors:
+        for e in errors:
+            say("refused: " + e, True)
+        say("nothing written", True)
+        return 1
+    for name, cfg, why in unserved:
+        if os.path.isdir(cfg):
+            say("not served: %s (%s): %s" % (name, cfg, why))
+    if not plan:
+        say("no supported browser found (Chrome or Brave%s)" % ("; Chromium with --chromium" if plat == "linux" else ""), True)
+        return 1
+    body = (json.dumps({"name": HOST_NAME, "description": "ADE Browser", "path": HOST_PATH, "type": "stdio",
+                        "allowed_origins": ["chrome-extension://%s/" % i for i in ids]}, indent=2) + "\n").encode()
+    for name, d, p, state, detail in plan:
+        try:
+            changed = put_manifest(d, body)
+        except OSError as ex:
+            say("%s: could not write %s (%s)" % (name, p, ex.strerror or ex), True)
+            return 1
+        if not changed:
+            say("%s: %s is already in place" % (name, p))
+        elif state == "other":
+            say("%s: replaced %s, which pointed to another hub (%s); the last hub installed wins"
+                % (name, p, shown(detail) if detail is not None else "no path in it"))
+        else:
+            say("%s: %s %s" % (name, "updated" if state == "this" else "wrote", p))
+    print(STEPS)
+    return 0
+
+
+def ext_status(plat):
+    for name, cfg in browser_dirs(plat, True)[0]:
+        d = os.path.join(cfg, NMH)
+        state, detail = ("link", None) if os.path.islink(d) else manifest_state(os.path.join(d, MANIFEST))
+        text = {"none": "none", "this": "this hub", "link": "a link, not followed"}.get(state)
+        if text is None:
+            text = ("unreadable (%s)" % detail if state == "bad" else
+                    "another hub (%s)" % (shown(detail) if detail is not None else "no path in it"))
+        print("%-8s %s  %s" % (name, d, text))
+    return 0
+
+
+def ext_main(argv):
+    if argv == ["--id"]:
+        try:
+            print("\n".join(extension_ids(HUB)))
+        except (OSError, ValueError) as ex:
+            say("refused: %s" % ex, True)
+            return 1
+        return 0
+    action, plat, chromium = None, None, False
+    it = iter(argv[1:]) if argv[:1] == ["--extension"] else None
+    try:
+        if it is None:
+            raise ValueError(" ".join(argv))
+        for a in it:
+            if a == "--platform":
+                plat = next(it)
+            elif a == "--chromium":
+                chromium = True
+            elif a in ("install", "status") and action is None:
+                action = a
+            else:
+                raise ValueError(a)
+    except (StopIteration, ValueError):
+        say(EXT_USAGE, True)
+        return 2
+    if action is None or (chromium and action != "install"):
+        say(EXT_USAGE, True)
+        return 2
+    if plat is None:
+        plat = "macos" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else None
+    if plat not in ("macos", "linux"):
+        say("macOS and Linux only", True)
+        return 1
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home) or (plat == "linux" and not os.path.isabs(os.environ.get("XDG_CONFIG_HOME") or home)):
+        say("refused: HOME (and XDG_CONFIG_HOME, when set) must be an absolute path", True)
+        return 1
+    return ext_install(plat, chromium) if action == "install" else ext_status(plat)
+
+
 def main(argv):
+    if argv[:1] in (["--extension"], ["--id"]):
+        return ext_main(argv)
     origin = argv[0] if argv else None
     try:
         ids = extension_ids(HUB)

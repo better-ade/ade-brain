@@ -17,8 +17,9 @@ folder), its asks are `Edit(//**/hub.conf)`, `Edit(//**/memory/users/**)`, `Writ
 
 - **Order:** `bin/lib.sh` (and `bin/brain`) source `hub.conf`, then `.local/hub.conf`; a key in the local file wins.
 - **Policy exception:** `HUB_PROVIDER`, `HUB_PROVIDERS_ALLOWED`, `HUB_OWNED_BY_OWNER`, `HUB_GEMINI_CLIENT_APPROVED`,
-  `HUB_AGENT_ANTHROPIC_KEY`, `HUB_SECRET_STORE`, every `HUB_ROLE_*` and every `HUB_BROWSER_PROFILE_*` are read from the
-  committed `hub.conf` only (`hub_policy_vars`): a local file cannot loosen the hub's policy. A value set there is ignored.
+  `HUB_AGENT_ANTHROPIC_KEY`, `HUB_SECRET_STORE`, `HUB_BROWSER_DESKTOP`, every `HUB_ROLE_*` and every
+  `HUB_BROWSER_PROFILE_*` are read from the committed `hub.conf` only (`hub_policy_vars`): a local file cannot loosen
+  the hub's policy. A value set there is ignored.
 - **Migration** (`folder_local_write <folder> --migrate`, run by `bin/setup` on a folder from before I1): in place, it
   rewrites only the hub-path prefix of a hook that is exactly a pre-I1 template command (`"<a hub>"/bin/<hook> ...`),
   the asks `Edit(/<that hub>/hub.conf)` and `Edit|Write(/<that hub>/memory/users/**)` (to `//**/`, without repeats),
