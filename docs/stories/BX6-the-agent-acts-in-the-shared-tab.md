@@ -99,4 +99,26 @@ File upload, drag, hover, dialogs (accepting them), resize, tabs, console and ne
 target of a click, Enter or submit, on frames, and on what a text field is (BX9).
 
 ## Verification record
-None yet.
+Reviewer: the reviewer agent (a subagent that did not build it), 2026-12-20; risk high: the build's review, the test
+check and one adversarial pass, on the stronger model.
+
+**Verdict: Done.**
+- better-ade/ade-browser-extension 1430e25, `bash tests/run.sh`: exit 0
+  ```
+  ok    extension tests (38 top-level)
+  ok    gitleaks
+  ok
+  ```
+- better-ade/ade-brain 4da6e56, `bash tests/run.sh`: exit 0, 77 ok, 0 FAIL, 13:15:17 to 14:36:32 PST
+  (test_browser_host.sh, test_browser_mcp.sh, test_browser.sh ok; last line "ok    e2e_share.sh").
+- CI: ade-brain#176 ci/verify pass, ci-linux/verify pass; ade-browser-extension#5 ci/verify pass, ci-linux/verify pass.
+- ACs 1-9: the extension's extension/test/act.test.mjs top-level tests of the same names, checked by tests/run.sh by
+  name. AC10: tests/test_browser_mcp.sh acts_covered_by_rules (reads templates/folder-settings.json and
+  .claude/settings.json).
+- Mutants: extension 14/15 killed (the survivor is equivalent: the ctx.node gen check; refs are cleared on navigation
+  and never repeat); hub 8/8 killed.
+- Adversarial pass: no material finding; 9 minor, fixed forward in BX6a: a timed-out act can run later (fix before
+  BX7); isPassword misses closed shadow roots and XHTML (BX9); the door lets mouse modifiers, buttons and wheel
+  through; a dialog open at share time; a same-document navigation keeps refs; refs restart from e1 after a worker
+  restart; the known limits are not in the contract; fixed functions need no objectId; a non-string error raises
+  TypeError.
