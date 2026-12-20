@@ -38,7 +38,7 @@ storage key (BX2), the host and socket (BX3), the read commands and the MCP serv
   after any other end; the share still connecting: `"the tab is not shared yet"`; another folder or hub: `"the shared tab
   is another folder's"`; a name not in the command table: `"unknown command: \"<name>\""`; an id already running: refused.
   A command bound to a share that ends is answered at once with that share's text, after the detach; its late result is
-  dropped. BX1 shipped an empty command table; BX5 adds `snapshot` and `screenshot` (below).
+  dropped. BX1 shipped an empty command table; BX5 adds `snapshot` and `screenshot`, BX6 the six acts (below).
 
 ## Popup to service worker
 `chrome.runtime.sendMessage`, accepted only when `sender.id` is the extension's, `sender.url` is exactly
@@ -53,7 +53,9 @@ storage key (BX2), the host and socket (BX3), the read commands and the MCP serv
 - Every CDP call goes through `cdp` in `extension/background.js`, the only `chrome.debugger.sendCommand` in
   `extension/`, which calls `checkCdp` (`extension/cdp-policy.js`) first and runs only for the share the command belongs
   to. `ALLOWED` is a frozen list of 15 methods (BX2 added the read-only `Page.getFrameTree`); `Runtime.callFunctionOn` needs a `functionDeclaration` that is one of
-  `FIXED_FUNCTIONS` (frozen, empty in BX1). Refusals read `not allowed: <method>`.
+  `FIXED_FUNCTIONS` (frozen; empty in BX1, BX6 adds `isPassword` and `selectOption`). Refusals read `not allowed:
+  <method>`. BX6: `Input.dispatchKeyEvent` with a `commands` field, or `modifiers` other than 0, is refused (`not
+  allowed: Input.dispatchKeyEvent with commands or modifiers`).
 - `chrome.debugger.attach({tabId}, "1.3")` happens only in `share`. The toolbar badge reads `ADE` while a tab is shared
   and is empty otherwise.
 
@@ -179,8 +181,8 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   - `outline`: one line per node, depth first in page order, two spaces per level: `- <role> "<name>" value="<value>"
     [ref=e<n>]` (name and value JSON-quoted, each left out when empty; the ref only for a node with a
     `backendDOMNodeId`). Ignored nodes and `InlineTextBox` give no line; their children keep the depth.
-  - Refs: each snapshot starts the share's fresh set; `e<n>` counts on per share, so an old ref is never reused. Each is
-    kept with its `backendDOMNodeId` for the acts (BX6); a new share starts again from `e1`.
+  - Refs: each snapshot starts the share's fresh set; `e<n>` counts on, so an old ref is never reused. Each is kept with
+    its `backendDOMNodeId` for the acts (BX6). BX6: the count goes on across shares, for the service worker's life.
   - Caps: `outline` at 200,000 characters (`MAX_TEXT`), cut at a whole line; `url` and `title` at 2,000 (`MAX_LINE`);
     any cut sets `truncated: true`.
   - `screenshot`, args `{}`, answers `{"format":"png","data":<base64>}`. One CDP call, `Page.captureScreenshot` with
@@ -224,6 +226,53 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
     a new connection; a fresh connection that drops gives an error. So a host restart needs no server restart, but the
     person shares again. Events (`stopped`, `error`) are logged. No answer in 35 s: `the browser did not answer in 35
     seconds`. One request at a time.
+
+## Act commands (story BX6)
+- **Extension** (`extension/act.js`, `ACT_COMMANDS`; each under BX2's guard before the command and before each of its
+  calls, and under BX1's Stop). Each answers one fixed word or a fixed error:
+  - `click` `{ref}` answers `"clicked"`: `DOM.scrollIntoViewIfNeeded`, `DOM.getBoxModel`, then `Input.dispatchMouseEvent`
+    `mouseMoved`, `mousePressed`, `mouseReleased` (left, `clickCount` 1) at the centre of the box's content quad.
+  - `type` `{ref, text, submit?}` answers `"typed"`: `DOM.resolveNode`, `DOM.focus`, the fixed `isPassword`
+    (`Runtime.callFunctionOn`, `returnByValue`), `Input.insertText`, then Enter key down and up when `submit` is true.
+    `text` at most 10,000 characters; `submit` true or false.
+  - `press_key` `{key}` answers `"pressed"`: key down and key up of Enter, Tab, Escape, Backspace, Delete, ArrowUp,
+    ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, or one printable code point. Never `modifiers` or
+    `commands`. Anything else: `press_key takes one key: ...`, before any CDP call.
+  - `select_option` `{ref, values}` answers `"selected"`: `DOM.resolveNode`, then the fixed `selectOption` with
+    `arguments: [{value: values}]` (matches each option's value or label; sets them; fires `input` and `change`).
+    1 to 100 values, each at most 1,000 characters.
+  - `navigate` `{url}` answers `"navigated"`: `Page.navigate`, after the door's checks (http or https, on the folder's
+    list). At most 8,192 characters. A load error: `the page did not load`.
+  - `navigate_back` `{}` answers `"went back"`: `Page.getNavigationHistory`, then `Page.navigateToHistoryEntry` of the
+    entry before the current one (the door checks its site). At the first entry: `no earlier page in this tab`.
+- **Fixed errors**: `that ref is stale; take a new snapshot` (a ref not in the latest snapshot, a ref from an earlier
+  share, or any ref after a main-frame navigation); `that item is not visible; take a new snapshot` (scroll, box or node lookup fails, or the box
+  is zero-sized; no event sent); `the page shows a dialog; close it in the browser`; `the person types passwords` (the
+  item, or where focus went through shadow roots, is a password field); `the field could not be checked` (focus in a
+  frame, or no clear answer); `that item is not a list to pick from`, `no option has that value or label`, `that list
+  takes one value`, `that list is disabled`, `the list could not be set`; BX2's `the page changed while the command ran;
+  try again` (the page moved before one of the act's calls).
+- **Events** (`chrome.debugger.onEvent`, heard only; none is a sent method): the share sends `Page.enable` through the
+  door after attach and before it is ready; if that fails the tab is not shared (`the tab was not shared: <error>`).
+  `Page.frameNavigated` whose frame names no non-empty `parentId` clears every ref; a command that used a ref then makes
+  no more calls but a navigation, and a snapshot running across it keeps no refs. Refs count on across shares (one
+  counter for the service worker's life), so an earlier share's ref is stale even after the new share's first
+  snapshot; a service-worker restart ends the share and starts again from `e1`. `Page.javascriptDialogOpening` sets
+  the share's dialog until `Page.javascriptDialogClosed`: while set, every command (reads too) answers the dialog text at
+  once with no CDP call; one opening mid-command answers that command at once, and its held calls send nothing more. The
+  extension never answers a dialog.
+- An act is not checked against the page after its last call (the act may move the page); a read still is.
+- **MCP server** (`bin/browser_mcp.py`): six tools, Playwright's names, each `annotations.readOnlyHint: false`, unknown
+  arguments refused before anything is sent: `browser_click` `{ref}`, `browser_type` `{ref, text, submit?}`,
+  `browser_press_key` `{key}`, `browser_select_option` `{ref, values}`, `browser_navigate` `{url}`,
+  `browser_navigate_back` `{}`. Each sends its command (`click`, `type`, `press_key`, `select_option`, `navigate`,
+  `navigate_back`) with only its own arguments and answers the extension's word as its whole text; another answer is an
+  error that does not echo it. The fixed errors above show as they are; any other error is framed below the data line.
+- **Never resent**: a connection that drops during an act gives `the browser host went away during the act; it was not
+  sent again: take a new snapshot to see whether it happened`, and the act is not sent again. Reads keep BX5's one resend.
+- **Ask rules**: `browser_click`, `browser_type`, `browser_press_key`, `browser_select_option` are in `permissions.ask` for
+  `mcp__playwright__` and `mcp__plugin_browser_playwright__` in `templates/folder-settings.json` and
+  `.claude/settings.json` (V9a); `browser_navigate` and `browser_navigate_back` get theirs in BX7. No read asks.
 
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node

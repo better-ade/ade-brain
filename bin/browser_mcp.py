@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""ADE's own MCP server for the person's browser (story BX5; contract .ade/context/browser-extension.md, "Read commands").
-It reaches the ADE Browser extension through bin/browser-host's socket (BX3), registers its folder with a short random
-code, and offers three read tools under Playwright's names. Standard library only. stdout carries newline-delimited
+"""ADE's own MCP server for the person's browser (stories BX5 and BX6; contract .ade/context/browser-extension.md, "Read
+commands" and "Act commands"). It reaches the ADE Browser extension through bin/browser-host's socket (BX3), registers
+its folder with a short random code, and offers three read tools and six act tools under Playwright's names. An act is
+sent once: never again when the connection drops during it. Standard library only. stdout carries newline-delimited
 JSON-RPC and nothing else: fd 1 is moved aside at the start, so anything else written there lands on stderr.
 
   browser_mcp.py --folder projects/<x>|ops/<x> --output-dir <dir> [--browser chrome|brave]
@@ -25,6 +26,20 @@ CONNECT_SECONDS, REGISTER_SECONDS, ANSWER_SECONDS = 5, 10, 35   # the host gives
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"            # no 0/O or 1/I to misread in the popup
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 RPC_FD = None                  # the real stdout, for JSON-RPC lines only
+# story BX6: each act tool's command and the one word the extension answers when it has run
+ACTS = {"browser_click": ("click", "clicked"), "browser_type": ("type", "typed"), "browser_press_key": ("press_key", "pressed"),
+        "browser_select_option": ("select_option", "selected"), "browser_navigate": ("navigate", "navigated"),
+        "browser_navigate_back": ("navigate_back", "went back")}
+# the extension's fixed refusals of an act, shown as they are; any other error text goes below the data line
+ACT_ERRORS = frozenset([
+    "that ref is stale; take a new snapshot", "that item is not visible; take a new snapshot",
+    "the page shows a dialog; close it in the browser", "the person types passwords", "no earlier page in this tab",
+    "the field could not be checked", "that item is not a list to pick from", "no option has that value or label",
+    "that list takes one value", "that list is disabled", "the list could not be set", "the page did not load", CHANGED])
+NOT_RESENT = ("the browser host went away during the act; it was not sent again: take a new snapshot to see whether it "
+              "happened")
+MAX_REF, MAX_TYPED, MAX_KEY, MAX_VALUES, MAX_VALUE, MAX_URL = 64, 10000, 32, 100, 1000, 8192
+REF = {"type": "string", "description": "the item's ref from the latest browser_snapshot, like e5"}
 bh = None                      # bin/browser_host.py, for its socket folder check and its frames
 
 TOOLS = [
@@ -51,6 +66,43 @@ TOOLS = [
          "time": {"type": "number", "minimum": 0, "maximum": MAX_WAIT, "description": "seconds, at most 30"}},
          "additionalProperties": False},
      "annotations": {"readOnlyHint": True}},
+    # story BX6: the acts; each asks the person first (V9a's rules), but navigate and navigate_back (BX7)
+    {"name": "browser_click",
+     "description": ("Click an item in the shared tab: its ref from the latest browser_snapshot. A ref from an earlier "
+                     "snapshot, or from before the page navigated, is refused; take a new snapshot."),
+     "inputSchema": {"type": "object", "properties": {"ref": REF}, "required": ["ref"], "additionalProperties": False},
+     "annotations": {"readOnlyHint": False}},
+    {"name": "browser_type",
+     "description": ("Type text into a field in the shared tab (its ref), then press Enter when submit is true. A "
+                     "password field is refused: the person types passwords."),
+     "inputSchema": {"type": "object", "properties": {
+         "ref": REF, "text": {"type": "string", "maxLength": MAX_TYPED, "description": "the text, at most 10,000 characters"},
+         "submit": {"type": "boolean", "description": "press Enter after the text"}},
+         "required": ["ref", "text"], "additionalProperties": False},
+     "annotations": {"readOnlyHint": False}},
+    {"name": "browser_press_key",
+     "description": ("Press one key in the shared tab: Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, "
+                     "ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, or one printable character. No modifier "
+                     "combinations."),
+     "inputSchema": {"type": "object", "properties": {"key": {"type": "string", "description": "the key's name or one character"}},
+                     "required": ["key"], "additionalProperties": False},
+     "annotations": {"readOnlyHint": False}},
+    {"name": "browser_select_option",
+     "description": "Pick options in a list in the shared tab (its ref), by each option's value or label.",
+     "inputSchema": {"type": "object", "properties": {
+         "ref": REF, "values": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_VALUES,
+                                "description": "the options' values or labels"}},
+         "required": ["ref", "values"], "additionalProperties": False},
+     "annotations": {"readOnlyHint": False}},
+    {"name": "browser_navigate",
+     "description": "Open an http or https address in the shared tab; only a site the person allowed for this folder.",
+     "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "the address"}},
+                     "required": ["url"], "additionalProperties": False},
+     "annotations": {"readOnlyHint": False}},
+    {"name": "browser_navigate_back",
+     "description": "Go back one page in the shared tab's history, when that page's site is one the person allowed.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "annotations": {"readOnlyHint": False}},
 ]
 
 
@@ -258,10 +310,11 @@ class Browser:
         err = m.get("error") if isinstance(m, dict) and isinstance(m.get("error"), str) else "an answer that is not registered"
         raise ToolError("the browser host refused this server: " + one_line(err))
 
-    def command(self, cmd, args=None):
+    def command(self, cmd, args=None, resend=True, plain=frozenset()):
         """The browser's result, or ToolError: the share line, the host's or the browser's error (framed: it may name a
-        page's origin or title), or this server's own. A connection from before the call that turns out closed is
-        replaced once."""
+        page's origin or title; shown as it is when it is one of `plain`), or this server's own. A connection from
+        before the call that turns out closed is replaced once, and the command sent again, unless resend is False
+        (an act, story BX6: it may have run)."""
         for attempt in (1, 2):
             self.drain()
             fresh = self.sock is None
@@ -278,6 +331,8 @@ class Browser:
                     self.event(m)
             except Gone:
                 self.close("the browser host went away during %s" % cmd)
+                if not resend:
+                    raise ToolError(NOT_RESENT)
                 if fresh or attempt == 2:
                     raise ToolError("the browser host went away during the command; try again")
                 continue
@@ -286,7 +341,7 @@ class Browser:
             if m.get("ok") is True:
                 return m.get("result")
             err = m.get("error")
-            if err == self.line():
+            if err == self.line() or err in plain:
                 raise ToolError(err)
             raise ToolError(err if isinstance(err, str) else "the browser gave no error text", page=True)
 
@@ -302,6 +357,20 @@ def seconds(x):
 def no_args(args, name):
     if args:
         raise ToolError("%s takes no arguments" % name)
+
+
+def text_arg(args, key, most, empty=False):   # story BX6: a text argument the act needs
+    v = args.get(key)
+    if not isinstance(v, str) or len(v) > most or (not empty and not v):
+        raise ToolError("%s must be a text of %s to %s characters" % (key, "0" if empty else "1", "{:,}".format(most)))
+    return v
+
+
+def act_args(args, name, keys):   # only the tool's own arguments
+    extra = sorted(k for k in args if k not in keys)
+    if extra:
+        raise ToolError("%s takes %s, not %s" % (name, ", ".join(keys) or "no arguments",
+                                                 ", ".join(bh.quoted(k, 40) for k in extra)))
 
 
 def open_out(path):            # the output folder, refused when it is a link (O_NOFOLLOW checks again, race-free)
@@ -353,6 +422,38 @@ class Server:
         self.out, self.second = out, second
         self.tools = {"browser_snapshot": self.snapshot, "browser_take_screenshot": self.screenshot,
                       "browser_wait_for": self.wait_for}
+        for name in ACTS:
+            self.tools[name] = (lambda n: lambda args: self.act(n, args))(name)
+
+    def act(self, name, args):
+        """Story BX6: one act, its arguments checked here first, sent once; its answer is fixed text."""
+        cmd, word = ACTS[name]
+        keys = {"click": ("ref",), "type": ("ref", "text", "submit"), "press_key": ("key",),
+                "select_option": ("ref", "values"), "navigate": ("url",), "navigate_back": ()}[cmd]
+        act_args(args, name, keys)
+        sent = {}
+        if "ref" in keys:
+            sent["ref"] = text_arg(args, "ref", MAX_REF)
+        if cmd == "type":
+            sent["text"] = text_arg(args, "text", MAX_TYPED, empty=True)
+            if "submit" in args:
+                if not isinstance(args["submit"], bool):
+                    raise ToolError("submit must be true or false")
+                sent["submit"] = args["submit"]
+        elif cmd == "press_key":
+            sent["key"] = text_arg(args, "key", MAX_KEY)
+        elif cmd == "select_option":
+            v = args.get("values")
+            if not isinstance(v, list) or not 1 <= len(v) <= MAX_VALUES or not all(
+                    isinstance(x, str) and len(x) <= MAX_VALUE for x in v):
+                raise ToolError("values must be 1 to 100 texts, each at most 1,000 characters")
+            sent["values"] = v
+        elif cmd == "navigate":
+            sent["url"] = text_arg(args, "url", MAX_URL)
+        r = self.b.command(cmd, sent, resend=False, plain=ACT_ERRORS)
+        if r != word:
+            raise ToolError("the browser gave an answer %s does not know" % name)
+        return [text_item(word)]
 
     def snapshot(self, args):
         no_args(args, "browser_snapshot")

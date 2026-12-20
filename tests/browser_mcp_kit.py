@@ -53,6 +53,11 @@ class Err(Exception):
     """Raised by an answer function: the command answers {"ok": false, "error": <text>}."""
 
 
+class Drop(Exception):
+    """Raised by an answer function (story BX6): the host closes that connection with no answer, as a host that dies
+    mid-command does."""
+
+
 def page_answer(page=None):
     def answer(cmd, args, n):
         if cmd == "snapshot":
@@ -136,6 +141,13 @@ class FakeHost:
                         self._send(c, {"id": m["id"], "ok": True, "result": self.answer(m["cmd"], m.get("args"), k)})
                     except Err as ex:
                         self._send(c, {"id": m["id"], "ok": False, "error": str(ex)})
+                    except Drop:
+                        try:
+                            c.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                        c.close()
+                        return
 
     def stop(self):
         self.stopped = True
