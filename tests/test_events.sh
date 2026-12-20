@@ -218,6 +218,33 @@ for s in "AKIA""QWERTYUIOPASDFGH" "use token=ab12cd34ef?" "password: abc12!"; do
 for s in "Restart web?" "the auth token: refreshed nightly"; do
   out="$(sec "$s" 2>&1)"; rc=$?; [ $rc = 1 ] && [ -z "$out" ] || f "with ST unset, [$s] exit $rc [$out], want 1 and nothing"; done
 
+# story BX5a: the URL pattern starts a match only where a scheme starts, so a long run takes linear time (it was
+# quadratic: about 52 s on 200,000 letters); a URL's user:pass@ is still refused and redacted, also after a digit or a
+# sign, as before. CPU seconds of the child, so a loaded machine does not fail it; each child is stopped after 20 s.
+CHECK=secret_pattern_linear
+H="$HUB" ST="$(mktemp -d)" python3 -I - <<'PY' || f "the secret patterns are slow on a long run, or a URL's credentials are missed"
+import os, resource, subprocess, sys
+def run(mode, s):
+    r0 = resource.getrusage(resource.RUSAGE_CHILDREN)
+    p = subprocess.run([sys.executable, "-I", "bin/events.py", mode], input=s, capture_output=True, text=True, timeout=20)
+    r1 = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return p.returncode, p.stdout, (r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime)
+for s in ("a" * 200000, "a1" * 100000, "a." * 100000):
+    rc, out, cpu = run("redact", s)
+    assert rc == 0 and out == s and cpu < 1.0, (s[:4], rc, cpu)
+    rc, out, cpu = run("secret", s)
+    assert rc == 1 and cpu < 1.0, (s[:4], rc, cpu)
+for s, want in (("see https://alice:s3cret@example.test/a", "see [redacted]example.test/a"),
+                ("Https://erin:pw4erin@example.test/e", "H[redacted]example.test/e"),
+                ("(git+ssh://carol:pw4carol@example.test/c)", "([redacted]example.test/c)"),
+                ("1https://bob:pw4bob@example.test/b", None), ("-http://dave:pw4dave@example.test/d", None)):
+    rc, out, _ = run("redact", s)
+    assert rc == 0 and (out == want if want else ("pw4" not in out and out.endswith("[redacted]example.test/" + s[-1]))), (s, out)
+    assert run("secret", s)[0] == 0, s
+for s in ("https://example.test/a", "mailto:x@example.test", "ftp://host/a:b@c"):
+    assert run("secret", s)[0] == 1, s
+PY
+
 CHECK=hooks_never_block_or_hang; setup
 ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 # a hook stdin that never closes: each hook returns well within 2 s, exit 0
