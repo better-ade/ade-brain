@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/browser run|mcp|login|forget|install|status: browser automation on the server, a Mac or an ADE Computer (stories
+# bin/browser run|mcp|login|forget|install|status|extension: browser automation on the server, a Mac or an ADE Computer (stories
 # V3, V6; `ade browser ...` runs it). Contract: .ade/context/browser.md. Agents use the Playwright MCP, headless
 # Chromium (a window on an ADE Computer's desktop with HUB_BROWSER_DESKTOP=on); the ade-skills `browser` plugin's
 # ask-first rules stay unchanged (no form submit, purchase or message without the owner's word).
@@ -21,6 +21,10 @@
 #   forget <folder>         delete that folder's profile (and its cache), unless Chromium has it open
 #   install                 install Playwright's Chromium when it is missing (no OS packages); `run` does it too
 #   status                  whether Chromium (Playwright's) is installed
+#   extension install [--chromium]   the ADE Browser extension's host manifest (dev.ade.browser.json) into each Chrome
+#                           and Brave that is there, pointing to this hub's bin/browser-host; --chromium adds Linux
+#                           Chromium (CI). The last hub installed wins (story BX4, .ade/context/browser-extension.md)
+#   extension status        each manifest folder: none, this hub, or another hub (its path)
 # The hub is the one this script lives in; $HUB counts only in the tests (AGENT_PLATFORM_TEST=1).
 # Profiles: ${XDG_CONFIG_HOME:-~/.config}/ade/browser/<key>/ (AGENT_BROWSER_DIR), 0700, one per folder, never shared.
 # Exit: 0 done, 1 failed or not ready, 2 usage, unknown folder, profile mode off.
@@ -28,7 +32,7 @@ set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
 BROWSER_DESKTOP_SW="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "${HUB:-$(cd "$(dirname "$0")/.." && pwd)}/hub.conf" 2>/dev/null)"
 readonly BROWSER_DESKTOP_SW   # read before lib.sh sources .local/hub.conf: nothing there can reach it (story V6)
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
-USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | install | status"
+USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | install | status | extension install [--chromium] | extension status"
 folder() { [[ "${1:-}" =~ ^(projects|ops)/[a-z0-9][a-z0-9-]*$ ]] && [ -f "$H/$1/ACCESS.md" ] || { echo "browser: no folder '${1:-}'" >&2; exit 2; }; }
 view_port() { local p="${HUB_BROWSER_VIEW_PORT:-6080}"; [[ "$p" =~ ^[0-9]{4,5}$ ]] || { echo "browser: HUB_BROWSER_VIEW_PORT must be a port number" >&2; exit 2; }; echo "$p"; }
 # out_dir <folder>: <hub>/<folder>/reports/browser. No step below the folder may be a link (checked before anything is
@@ -161,5 +165,6 @@ open(sys.argv[1], "wb").write(struct.pack(">H", 0xFFFF) + f(b"") + f(b"") + f(b"
     rm -rf "$d" && echo "browser: forgot $2's profile (and its cache)" ;;
   status) [ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }
     if C="$(browser_chromium)"; then echo "ready  chromium $C"; else echo "missing  chromium (bin/browser install)"; exit 1; fi ;;
+  extension) shift; python3 -I "$H/bin/browser_host.py" --extension --platform "$(platform)" "$@" || exit $? ;;   # story BX4: install | status
   *) echo "$USAGE" >&2; exit 2 ;;
 esac
