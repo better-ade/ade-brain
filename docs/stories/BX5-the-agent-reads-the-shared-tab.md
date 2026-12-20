@@ -107,4 +107,23 @@ New files, as added lines (a sketch).
 Act tools (BX6). Console and network reads. Other-origin frames. Wiring into `bin/browser` (BX7). Clipping or masking screenshots.
 
 ## Verification record
-None yet.
+Reviewer: the reviewer agent (a subagent that did not build it), 2026-12-20; risk high: the build's review, the test
+check and one adversarial pass, on the stronger model.
+
+**Verdict at review: not Done (hub gate red on timing limits only); Done on the later green run below.**
+- better-ade/ade-browser-extension 1b488e6, `bash tests/run.sh`: exit 0 (29 top-level, gitleaks ok).
+- better-ade/ade-brain 5f51c07, `bash tests/run.sh`: exit 1, 74 ok, 3 FAIL, at load 15 to 48: test_events.sh
+  (hooks_never_block_or_hang, bin/stop-check took 3206 ms), test_proactive_tools.sh (connectors did not settle within
+  4 s; tools_keeps_notes), test_stop_work.sh (stop_deadline 2059 ms). test_proactive_tools.sh passed alone; both
+  deadline tests also failed on 0134288, main without BX5.
+- Green run: the BX6 reviewer's `bash tests/run.sh` on 4da6e56 (BX6 on top of BX5's merge c4cf22d), exit 0, 77 ok,
+  0 FAIL, 2026-12-20 13:15:17 to 14:36:32 PST. BX5's hub files are in it; BX6 changed bin/browser_mcp.py,
+  tests/test_browser_mcp.sh and tests/browser_mcp_kit.py on top.
+- ACs 1-10 each map to a passing named test: initialize_and_list, snapshot_has_refs_main_frame_only,
+  page_text_framed_and_capped, snapshot_and_screenshot_use_allowed_cdp, screenshot_saved_in_folder,
+  wait_for_text_and_time, no_extension_message, stdlib_and_quiet_stdout, snapshot_secrets_masked,
+  reconnects_after_host_restart.
+- Mutants: extension 9/9 caught; hub 13/18 (survivors M7, M8, M13, M15, M16).
+- Review: no material finding; 7 minor, fixed forward: refs restart per share and resend on acts (both in BX6); the
+  quadratic secret pattern, mask before the cut, a mid-path link in the screenshot path, the test gaps (M13, M15, M16)
+  and Cf characters (BX5a).
