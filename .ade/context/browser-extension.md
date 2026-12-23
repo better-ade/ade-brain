@@ -10,6 +10,8 @@ storage key (BX2), the host and socket (BX3), the read commands and the MCP serv
   SubjectPublicKeyInfo, base64). The private key was made in memory and never written; unpacked loading needs none.
   The extension repo's `.gitleaks.toml` allows that one shape of public key for gitleaks' generic rule only. The hub
   holds no key: it pins the id in `bin/browser-extension-ids` (BX3), and CI pins the extension's commit (BX8).
+- The Chrome Web Store copy has its own id, `jmkpcbgejknmjahabngijjcgnaodpcbj` (BX11), the second line of the ids
+  file; the first is the unpacked build's.
 - Native host name `dev.ade.browser` (`HOST` in `extension/background.js`); the service worker connects with
   `chrome.runtime.connectNative` when it starts. Messages are JSON objects, one per native-messaging frame.
 - Permissions: exactly `debugger`, `storage`, `nativeMessaging`, `activeTab`, `idle`. No host permissions, content
