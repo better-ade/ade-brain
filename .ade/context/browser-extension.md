@@ -53,7 +53,8 @@ storage key (BX2), the host and socket (BX3), the read commands and the MCP serv
 - Every CDP call goes through `cdp` in `extension/background.js`, the only `chrome.debugger.sendCommand` in
   `extension/`, which calls `checkCdp` (`extension/cdp-policy.js`) first and runs only for the share the command belongs
   to. `ALLOWED` is a frozen list of 15 methods (BX2 added the read-only `Page.getFrameTree`); `Runtime.callFunctionOn` needs a `functionDeclaration` that is one of
-  `FIXED_FUNCTIONS` (frozen; empty in BX1, BX6 adds `isPassword` and `selectOption`). Refusals read `not allowed:
+  `FIXED_FUNCTIONS` (frozen; empty in BX1, BX6 adds `isPassword` and `selectOption`, BX9 replaces `isPassword` with
+  `inTopDocument`, `hitTest`, `clickTarget` and `focusKind`). Refusals read `not allowed:
   <method>`. BX6: `Input.dispatchKeyEvent` with a `commands` field, or `modifiers` other than 0, is refused (`not
   allowed: Input.dispatchKeyEvent with commands or modifiers`).
 - BX6a: `Input.dispatchMouseEvent` passes only with `type` `mouseMoved`, `mousePressed` or `mouseReleased`, `button`
@@ -241,11 +242,13 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
 ## Act commands (story BX6)
 - **Extension** (`extension/act.js`, `ACT_COMMANDS`; each under BX2's guard before the command and before each of its
   calls, and under BX1's Stop). Each answers one fixed word or a fixed error:
+  - Since BX9 each ref act, and `type`'s submit and `press_key` Enter, runs its checks first (below, "Checks before an
+    act").
   - `click` `{ref}` answers `"clicked"`: `DOM.scrollIntoViewIfNeeded`, `DOM.getBoxModel`, then `Input.dispatchMouseEvent`
     `mouseMoved`, `mousePressed`, `mouseReleased` (left, `clickCount` 1) at the centre of the box's content quad.
-  - `type` `{ref, text, submit?}` answers `"typed"`: `DOM.resolveNode`, `DOM.focus`, the fixed `isPassword`
-    (`Runtime.callFunctionOn`, `returnByValue`), `Input.insertText`, then Enter key down and up when `submit` is true.
-    `text` at most 10,000 characters; `submit` true or false.
+  - `type` `{ref, text, submit?}` answers `"typed"`: `DOM.resolveNode`, `DOM.focus`, the fixed `isPassword` (since BX9
+    `focusKind`; `Runtime.callFunctionOn`, `returnByValue`), `Input.insertText`, then Enter key down and up when `submit`
+    is true. `text` at most 10,000 characters; `submit` true or false.
   - `press_key` `{key}` answers `"pressed"`: key down and key up of Enter, Tab, Escape, Backspace, Delete, ArrowUp,
     ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, or one printable code point. Never `modifiers` or
     `commands`. Anything else: `press_key takes one key: ...`, before any CDP call.
@@ -259,10 +262,11 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
 - **Fixed errors**: `that ref is stale; take a new snapshot` (a ref not in the latest snapshot, a ref from an earlier
   share, or any ref after a main-frame navigation); `that item is not visible; take a new snapshot` (scroll, box or node
   lookup fails, or the box is zero-sized; no event sent); `the page shows a dialog; close it in the browser`; `the
-  person types passwords` (the item, or where focus went through open shadow roots (closed ones: BX9), is a password
-  field); `the field could not be checked` (focus in a frame, or no clear answer); `that item is not a list to pick
-  from`, `no option has that value or label`, `that list takes one value`, `that list is disabled`, `the list could not
-  be set`; BX2's `the page changed while the command ran; try again` (the page moved before one of the act's calls).
+  person types passwords` (the item, or where focus went through open shadow roots (closed ones: BX9's secret field),
+  is a password field); `the field could not be checked` (no clear answer; BX9: or `DOM.focus` failed); `that item is
+  not a list to pick from`, `no option has that value or label`, `that list takes one value`, `that list is disabled`,
+  `the list could not be set`; BX2's `the page changed while the command ran; try again` (the page moved before one of
+  the act's calls).
 - **Events** (`chrome.debugger.onEvent`, heard only; none is a sent method): the share sends `Page.enable` through the
   door after attach and before it is ready; if that fails the tab is not shared (`the tab was not shared: <error>`).
   `Page.frameNavigated` whose frame names no non-empty `parentId` clears every ref; a command that used a ref then makes
@@ -294,9 +298,9 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
     Reads keep BX5's answer. `the command waited too long and was not run` is one of the fixed errors for an act. An
     `error` that is not text is framed as `the browser gave no error text`, for any command.
 - **Known limits** (follow-ups, from the BX6 and BX6a notes):
-  - The fixed functions run in the page's own world, so the page's scripts can change what they see (BX9). The password
-    check sees through open shadow roots only; closed ones, XHTML and failing closed are BX9's focus check.
-  - An act is not checked where it lands (BX9). `DOM.resolveNode` objects are not released.
+  - The fixed functions run in the page's own world, so the page's scripts can change what they see. BX9's focus check
+    fails closed: it sees through open shadow roots, treats a closed one as a secret field, and counts XHTML's tags.
+  - Since BX9 an act checks where it lands (below). `DOM.resolveNode` objects are not released.
   - An act stopped between its calls (late, a dialog, a navigation, Stop) may have done part of its work: `type` with
     `submit` may have typed and not pressed Enter; a click may have moved the mouse and not pressed.
   - The 30 s counts from when the extension got the command, a little after the host sent it, so an act can start just
@@ -309,12 +313,58 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   `browser_press_key` `{key}`, `browser_select_option` `{ref, values}`, `browser_navigate` `{url}`,
   `browser_navigate_back` `{}`. Each sends its command (`click`, `type`, `press_key`, `select_option`, `navigate`,
   `navigate_back`) with only its own arguments and answers the extension's word as its whole text; another answer is an
-  error that does not echo it. The fixed errors above show as they are; any other error is framed below the data line.
+  error that does not echo it. The fixed errors above (and BX9's, below) show as they are; any other error is framed
+  below the data line. BX9: text or a key that looks like a secret is refused here (below).
 - **Never resent**: a connection that drops during an act gives `the browser host went away during the act; it was not
   sent again: take a new snapshot to see whether it happened`, and the act is not sent again. Reads keep BX5's one resend.
 - **Ask rules**: `browser_click`, `browser_type`, `browser_press_key`, `browser_select_option` are in `permissions.ask` for
   `mcp__playwright__` and `mcp__plugin_browser_playwright__` in `templates/folder-settings.json` and
   `.claude/settings.json` (V9a); `browser_navigate` and `browser_navigate_back` get theirs in BX7. No read asks.
+
+## Checks before an act (story BX9)
+- **Fixed functions** (`FIXED_FUNCTIONS` in `extension/cdp-policy.js`; `Runtime.callFunctionOn` on the ref's item with
+  `returnByValue`; the click point, as `arguments`, is their only input). Each reads the DOM only through the prototype
+  chain (a helper that skips an object's own properties), so a document's or a form's named items (DOM clobbering)
+  can't stand in for what it reads.
+  - `inTopDocument()`: `top`, `gone` (left the document) or `other` (another frame).
+  - `hitTest(x, y)`: `ok` when the element at the point, through open shadow roots, is the item or inside it (a text
+    item: its parent); else `covered`, or `frame` for an iframe, frame, object or embed.
+  - `clickTarget(x, y)`, or with no point from where focus is: `none`, `frame`, or `["go", baseURI, href, target, ...]`
+    for every ancestor link (`a`/`area` `href`), submit button of a form (`formaction`, else the form's `action`, else
+    the page) and label's control; from focus, an input in a form adds the form's action and every submit button of
+    that form (implicit submission). At most 100 addresses.
+  - `focusKind()`: `ok` (an `input`, a `textarea` or a contenteditable item, by `localName`), `password`,
+    `secret-field` (`-webkit-text-security`, an `autocomplete` of `one-time-code` or `cc-*`, or a custom element whose
+    `shadowRoot` is null: focus may be in a closed shadow root), `other-frame`, `moved`, `none`.
+- **Order**: click: `DOM.resolveNode`, `inTopDocument`, scroll, box, `hitTest` and `clickTarget` at the box's centre,
+  then the mouse events. type: `DOM.resolveNode`, `inTopDocument`, `DOM.focus`, `focusKind`, `clickTarget` (with
+  `submit` only), then the text and Enter. press_key Enter: `Accessibility.getFullAXTree` `{depth: 1}` (its root names
+  the document's node), `DOM.resolveNode`, `clickTarget`, then the key; other keys are not checked. select_option:
+  `DOM.resolveNode`, `inTopDocument`, `selectOption`. `ALLOWED` is unchanged.
+- **Addresses**: the extension resolves each `href` with `new URL(href, baseURI)` and checks its origin against the
+  folder's list (BX2): off the list, or not http or https, `that link leaves the allowed sites`. A target other than
+  empty, `_self`, `_top` or `_parent`: `that link opens another tab`.
+- **Recheck**: once the checks pass the act calls `ctx.checked()`; from then on a main-frame navigation since the command
+  started refuses each later call: `the page changed; take a new snapshot`, before BX6's stale check. Before that, a
+  navigation is BX6's stale ref.
+- **Fixed errors** (also in the hub's `ACT_ERRORS`): `that link leaves the allowed sites`, `that link opens another tab`,
+  `something else covers that item`, `that is in another frame; the extension acts in the main frame only`, `that field
+  takes a secret; the person types it`, `the focus moved away from that item; take a new snapshot`, `the page changed;
+  take a new snapshot`, `where the act lands could not be checked` (an answer that is not the function's), and `the
+  browser refused that act; take a new snapshot` (Chrome's own error on any call an act sends, mapped in the door after
+  the policy and site checks, so nothing Chrome quotes from the page reaches the agent). `gone`: BX6's `that item is not
+  visible; take a new snapshot`. The guard's refusals (dialog, late, stale, changed page, site not allowed) still win.
+- **Hub** (`bin/browser_mcp.py`): `browser_type`'s `text` and `browser_press_key`'s `key` that match `SECRETS`
+  (`bin/events.py`), whatever the field, are refused before anything is sent: `that looks like a secret; the person types
+  it`, never echoing the text. When the patterns can't be loaded both are refused with BX5's `refused: the hub's secret
+  patterns ...` text.
+- **Known limits** (follow-ups): an `href` or form action can change between the check and the click, and CDP gives no
+  way to hold a page still; a page's script can navigate on any click or key. BX2's guard before the act's next call,
+  its redirect pause and BX7's ask before a navigation still hold. The functions run in the page's own world, so its
+  scripts can change the prototypes they read. A printable `press_key`, and Space on a focused submit button, are not
+  checked; a secret typed one key at a time escapes the hub's check. An `area` is seen only through `elementFromPoint`.
+  An item inside a closed shadow root fails the hit test (`something else covers that item`). BX2's `site not allowed`
+  refusal still names the origin. `DOM.resolveNode` objects are not released.
 
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node

@@ -38,7 +38,15 @@ ACT_ERRORS = frozenset([
     "the page shows a dialog; close it in the browser", "the person types passwords", "no earlier page in this tab",
     "the field could not be checked", "that item is not a list to pick from", "no option has that value or label",
     "that list takes one value", "that list is disabled", "the list could not be set", "the page did not load", CHANGED,
-    "the command waited too long and was not run"])
+    "the command waited too long and was not run",
+    # story BX9: the checks before an act
+    "that link leaves the allowed sites", "that link opens another tab", "something else covers that item",
+    "that is in another frame; the extension acts in the main frame only",
+    "that field takes a secret; the person types it", "the focus moved away from that item; take a new snapshot",
+    "the page changed; take a new snapshot", "where the act lands could not be checked",
+    "the browser refused that act; take a new snapshot"])
+# story BX9: typed text or a key that matches the hub's secret patterns is never sent, nor echoed
+SECRET_TEXT = "that looks like a secret; the person types it"
 NOT_RESENT = ("the browser host went away during the act; it was not sent again: take a new snapshot to see whether it "
               "happened")
 # story BX6a: an act with no answer in time, from this server (35 s) or the host (30 s), may still run in the browser
@@ -80,7 +88,8 @@ TOOLS = [
      "annotations": {"readOnlyHint": False}},
     {"name": "browser_type",
      "description": ("Type text into a field in the shared tab (its ref), then press Enter when submit is true. A "
-                     "password field is refused: the person types passwords."),
+                     "password or other secret field, and text that looks like a secret, are refused: the person "
+                     "types those."),
      "inputSchema": {"type": "object", "properties": {
          "ref": REF, "text": {"type": "string", "maxLength": MAX_TYPED, "description": "the text, at most 10,000 characters"},
          "submit": {"type": "boolean", "description": "press Enter after the text"}},
@@ -455,7 +464,8 @@ class Server:
             self.tools[name] = (lambda n: lambda args: self.act(n, args))(name)
 
     def act(self, name, args):
-        """Story BX6: one act, its arguments checked here first, sent once; its answer is fixed text."""
+        """Story BX6: one act, its arguments checked here first, sent once; its answer is fixed text. Story BX9: text
+        or a key that looks like a secret is refused here."""
         cmd, word = ACTS[name]
         keys = {"click": ("ref",), "type": ("ref", "text", "submit"), "press_key": ("key",),
                 "select_option": ("ref", "values"), "navigate": ("url",), "navigate_back": ()}[cmd]
@@ -479,6 +489,13 @@ class Server:
             sent["values"] = v
         elif cmd == "navigate":
             sent["url"] = text_arg(args, "url", MAX_URL)
+        typed = sent.get("text", sent.get("key"))
+        if typed is not None:          # story BX9: the hub's secret patterns, whatever the field; none loaded: refused
+            pats = patterns()
+            if pats is None:
+                raise ToolError(NO_MASK)
+            if any(p.search(typed) for p in pats):
+                raise ToolError(SECRET_TEXT)
         r = self.b.command(cmd, sent, resend=False, plain=ACT_ERRORS)
         if r != word:
             raise ToolError("the browser gave an answer %s does not know" % name)
