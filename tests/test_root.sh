@@ -28,4 +28,25 @@ R=README.md; [ ! -f "$REPO/hub.conf" ] || R=""
 for d in $R docs/index.html .ade/context/server.md; do
   grep -qi "docker.*recommended\|recommended.*docker" "$d" && grep -q "colima docker docker-compose" "$d" || fail "$d does not name Docker as recommended"; done
 # the ADE rules are ade-method's own (story C1): test_method.sh keeps .ade/rules.md equal to the pinned ref
+# story BX10 AC4 (contract_states_policy): the contract says the guard is policy, not a boundary, and where ask-first holds
+contract_states_policy() {
+  local c; c="$(tr '\n' ' ' < .ade/context/browser-extension.md | tr -s ' ')"
+  for s in "this is policy, not a Unix boundary" "the agent runs as the person" "Ask-first holds only on the MCP path" \
+    "a Bash call to the socket is caught by the ask rule" "showing a code (BX3)" "and by Stop"; do
+    printf '%s' "$c" | grep -qiF -- "$s" || fail "contract_states_policy: .ade/context/browser-extension.md does not say [$s]"; done
+}
+# story BX10 AC5 (client_neutral): BX10's rules, contract, note and tests name no client, person or host; its rules name
+# no one's home or machine, only paths any hub has
+client_neutral() {
+  local f r n; r="$(grep -hoE '"(Edit|Write|Bash)\([^"]*(browser-extension-ids|browser-host|browser_host|browser_mcp|NativeMessagingHosts|Local Extension Settings|browser extension|browser\.sock|\.ade-run|/tmp/ade-)[^"]*\)"' .claude/settings.json templates/folder-settings.json)"
+  [ "$(printf '%s\n' "$r" | grep -c .)" -ge 38 ] || fail "client_neutral: BX10's rules are not in both settings files: [$r]"
+  printf '%s\n' "$r" | grep -E '/Users/|/home/|~[A-Za-z]|Library/Application Support|\.config/' && fail "client_neutral: a rule names someone's home"
+  # this machine's user and host: in the rules only (a short or common one, such as root, can be a word in the prose)
+  for n in "$(id -un)" "$(hostname -s 2>/dev/null)"; do [ "${#n}" -ge 4 ] || continue
+    printf '%s\n' "$r" | grep -qiF -- "$n" && fail "client_neutral: a rule names this machine's [$n]"; done
+  for n in orillia arjuns57 jared alvin; do printf '%s\n' "$r" | grep -qiF -- "$n" && fail "client_neutral: a rule names [$n]"
+    for f in .ade/context/browser-extension.md docs/notes/BX10.md tests/test_new.sh tests/test_doctor.sh; do
+      [ -f "$f" ] || fail "client_neutral: no $f"; grep -qiF -- "$n" "$f" && fail "client_neutral: $f names [$n]"; done; done; return 0
+}
+contract_states_policy; client_neutral
 echo ok

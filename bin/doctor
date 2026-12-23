@@ -122,6 +122,21 @@ done
 # linked hubs (story HS3a-2): bin/sync --auto refreshes them, so with auto sync off nothing does
 [ "${HUB_AUTO_SYNC:-1}" = 0 ] && compgen -G "$H/hubs/*/LINK.md" >/dev/null \
   && line WARN "linked hubs" "links are not refreshed: auto sync is off (HUB_AUTO_SYNC=0); run bin/link --refresh by hand"
+# the browser extension's files (story BX10): the pinned id and the three host files against the last commit, by blob
+# and kind (file, link, other), never the executable bit. Only a warning: an unsaved edit is normal during work. No row
+# when the hub is not the top of a git repo or has no commit yet: there is nothing to compare with.
+if bp="$(git -C "$H" rev-parse --show-prefix 2>/dev/null)" && [ -z "$bp" ] && git -C "$H" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
+  bch=""
+  for p in bin/browser-extension-ids bin/browser-host bin/browser_host.py bin/browser_mcp.py; do
+    c="$(git -C "$H" ls-tree HEAD -- "$p" 2>/dev/null | awk '{k = ($1 == "120000") ? "link" : ($1 ~ /^100/) ? "file" : "other"; print k " " $3}')"
+    if [ -L "$H/$p" ]; then w="link $(printf '%s' "$(readlink "$H/$p")" | git -C "$H" hash-object --stdin 2>/dev/null)"
+    elif [ -f "$H/$p" ]; then w="file $(git -C "$H" hash-object -- "$p" 2>/dev/null)"
+    elif [ -e "$H/$p" ]; then w="other"
+    else w=""; fi
+    [ "$c" = "$w" ] || bch="$bch $p"
+  done
+  [ -z "$bch" ] || line WARN "browser extension" "the browser extension files changed since the last commit:$bch (git status and git diff HEAD show how)"
+fi
 [ "${DOCTOR_OFFLINE:-}" = 1 ] && exit 0
 command -v gh >/dev/null && { gh auth status >/dev/null 2>&1 && line OK "github login" "$(gh api user --jq .login 2>/dev/null)" || line MISSING "github login" "gh auth login"; }
 for r in ${HUB_REPOS:-}; do gh api "repos/$r" >/dev/null 2>&1 && line OK "repo $r" "readable" || line MISSING "repo $r" "ask for access"; done

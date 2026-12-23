@@ -19,6 +19,57 @@ bin/new ops/backups >/dev/null && [ -f .claude/agents/ops-backups.md ] || fail "
 bin/new projects/Bad_Name >/dev/null 2>&1; assert_eq "$?" "2" "bad name exits 2"
 assert_contains projects/demo/CLAUDE.md "@memory/MEMORY.md" "new folder CLAUDE.md imports its memory"
 
+# story BX10: the hub asks before an agent edits the browser extension's files or reaches its host or socket from Bash
+# bx10_rules check|subjects <root|folder> <settings.json>: check: every BX10 rule, in the file's style, is in ask and
+# none of their subjects is in allow or deny; subjects: prints the file's BX10 ask rules as tool|subject, style dropped
+bx10_rules() { python3 - "$@" <<'PY'
+import json, sys
+what, style, f = sys.argv[1:4]
+p = json.load(open(f))["permissions"]
+HUB = ["bin/browser-extension-ids", "bin/browser-host", "bin/browser_host.py", "bin/browser_mcp.py"]
+ANY = ["NativeMessagingHosts/**", "Local Extension Settings/**"]
+BASH = ["bin/browser extension", "NativeMessagingHosts", "browser_mcp", "browser_host", "browser.sock", ".ade-run", "/tmp/ade-"]
+WORDS = ["browser-extension-ids", "browser-host", "browser_host", "browser_mcp", "NativeMessagingHosts", "Local Extension Settings",
+         "browser extension", "browser.sock", ".ade-run", "/tmp/ade-"]
+def subject(rule):   # tool|subject for an Edit, Write or Bash rule on a BX10 word, else None
+    if "(" not in rule or not rule.endswith(")") or not any(w in rule for w in WORDS): return None
+    tool, arg = rule[:-1].split("(", 1)
+    if tool == "Bash": return "Bash|" + arg.strip("*")
+    if tool in ("Edit", "Write"):
+        for pre in ("//**/", "/"):
+            if arg.startswith(pre): return tool + "|" + arg[len(pre):]
+        return tool + "|" + arg
+    return None
+want = ["Bash(*%s*)" % b for b in BASH]
+for t in ("Edit", "Write"):
+    want += ["%s(%s%s)" % (t, "/" if style == "root" else "//**/", h) for h in HUB] + ["%s(//**/%s)" % (t, a) for a in ANY]
+if what == "check":
+    ask = p.get("ask", [])
+    miss = [r for r in want if ask.count(r) != 1]
+    assert not miss, "not in ask once: %s" % miss
+    wanted = {subject(r) for r in want}
+    bad = [r for k in ("allow", "deny") for r in p.get(k, []) if r in want or subject(r) in wanted]
+    assert not bad, "in allow or deny: %s" % bad
+    hub_rules = [r for r in ask if subject(r) and subject(r).split("|", 1)[1] in HUB]
+    own = [r for r in hub_rules if (r.split("(", 1)[1].startswith("/bin/") if style == "root" else r.split("(", 1)[1].startswith("//**/bin/"))]
+    assert own == hub_rules, "a hub file's rule in another file's style: %s" % sorted(set(hub_rules) - set(own))
+else:
+    for s in sorted({subject(r) for r in p.get("ask", []) if subject(r)}): print(s)
+PY
+}
+ask_rules_present() {   # BX10 AC1: both settings files (and a folder bin/new renders) hold every rule in ask, none in allow or deny
+  bx10_rules check root .claude/settings.json || fail "ask_rules_present: .claude/settings.json"
+  bx10_rules check folder templates/folder-settings.json || fail "ask_rules_present: templates/folder-settings.json"
+  bx10_rules check folder projects/demo/.claude/settings.json || fail "ask_rules_present: a folder bin/new renders"
+}
+both_files_agree() {   # BX10 AC2: the same subjects (paths and Bash fragments) in both files, each in its own style
+  local r f; r="$(bx10_rules subjects root .claude/settings.json)" || fail "both_files_agree: read .claude/settings.json"
+  f="$(bx10_rules subjects folder templates/folder-settings.json)" || fail "both_files_agree: read templates/folder-settings.json"
+  [ -n "$r" ] || fail "both_files_agree: no BX10 rule in either file"
+  assert_eq "$r" "$f" "both_files_agree: the root and the folder template cover the same subjects"
+}
+ask_rules_present; both_files_agree
+
 # story P1: --repo fills the folder's Code table from the repo itself; the checkout is only read
 P="$(mktemp -d)"; export AGENT_STATE="$P/state"
 printf '%s\n' "HUB_NAME=p1-hub" "HUB_OWNER='Sam Lee'" "HUB_REPOS=acme/infra" > hub.conf
