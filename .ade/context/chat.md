@@ -66,7 +66,9 @@
   plugin writes a new `bot.pid` there (an old one is removed first), which may be only after the owner answers Claude
   Code's startup questions; or once the session has ended (the start's pid, which execs it, is gone; checked every
   0.5 s); or after 900 s at most (`AGENT_CHAT_ENV_TTL`, default and cap 900, story K3, owner 2026-11-26),
-  whichever comes first. Each start writes its pid to `env.owner` first; a watcher leaves a `.env` a later start owns. A
+  whichever comes first. Each start writes its pid to `env.owner` first; a watcher leaves a `.env` a later start owns. The
+  start (owner, then `.env`), the watcher's delete and `bin/chat stop`'s sweep each hold a lock on `env.lock`, so a
+  delete decided on the old owner never takes a new `.env`. A
   signal to the session's process group does not end the watcher first (HUP and INT ignored, TERM deletes at once),
   and `bin/chat stop` deletes a `.env` whose owner is no live session (one killed outright). The
   token is never in the session's environment (so tools and hooks never see it), an

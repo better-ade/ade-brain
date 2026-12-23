@@ -831,7 +831,7 @@ def run():
                          stderr=w, start_new_session=True, env=dict(os.environ, FAKE_API_HOLD="60", FAKE_API_TTL="3"))
     os.close(w); os.set_blocking(r, False); return p, r
 def servers(p):   # the run's stand-ins: api.py in its process group (its own session)
-    ps = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True).stdout.splitlines()
+    ps = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True, errors="replace").stdout.splitlines()
     return [int(c[0]) for c in (l.split(None, 2) for l in ps) if len(c) == 3 and c[1] == str(p.pid) and "/api.py " in c[2]]
 def closed(r):
     try: return os.read(r, 65536) == b""
@@ -910,6 +910,20 @@ env_gone_when_session_ends() {
   for i in 1 2 3; do reset_rec; FAKE_NOBOT=1 FAKE_SLEEP=1 bin/chat start </dev/null >/dev/null 2>&1
     assert_eq "$(cat "$FAKE_REC/filetoken" 2>/dev/null)" "$K" "start $i right after another: the plugin got the token"; done
   gone_within 20 "$CH/.env" || fail "the last .env outlived its session"; true
+}
+env_old_watcher_spares_new() {
+  # an ended session's watcher that is already deleting when the next start writes its .env: the new .env stays. The
+  # ended session's rm is held (a stand-in on its PATH only) until the next session is up, or 3 s if that start waits
+  reset_rec; local h bg i=0; h="$(mktemp -d)"
+  printf '#!/bin/bash\ncase "$*" in *telegram/.env) if [ -e "%s/hold" ]; then : > "%s/in"; while [ ! -e "%s/go" ]; do "$REAL_SLEEP" 0.05; done; /bin/rm "$@"; : > "%s/out"; exit; fi ;; esac\nexec /bin/rm "$@"\n' "$h" "$h" "$h" "$h" > "$h/rm"; chmod +x "$h/rm"
+  PATH="$h:$PATH" FAKE_NOBOT=1 FAKE_SLEEP=30 bin/chat start </dev/null >/dev/null 2>&1 & bg=$!; session_up
+  : > "$h/hold"; bin/chat stop >/dev/null 2>&1; wait "$bg" 2>/dev/null
+  wait_for "[ -e '$h/in' ]" || fail "the ended session's watcher never deleted"
+  reset_rec; FAKE_NOBOT=1 FAKE_SLEEP=30 bin/chat start </dev/null >/dev/null 2>&1 & bg=$!
+  while ! { [ -f "$FAKE_REC/argv" ] && [ -s "$PIDF" ]; } && [ "$i" -lt 30 ]; do i=$((i+1)); sleep 0.1; done
+  : > "$h/go"; wait_for "[ -e '$h/out' ]" || fail "the held rm did not finish"; session_up
+  [ -e "$CH/.env" ] || fail "the ended session's watcher deleted the new session's .env"
+  bin/chat stop >/dev/null 2>&1; wait "$bg" 2>/dev/null; rm -rf "$h"; true
 }
 env_hard_cap() {
   # a session that lives on with no plugin: the .env goes at the cap, 900 s by default and at most (1800 ticks)
@@ -1006,7 +1020,7 @@ answer_rules_documented() {
 }
 CHECKS="start_launches_channel_session token_short_lived_file missing_token_refuses skip_permissions_refused \
   single_instance stop_and_status start_lock_and_access mode_follows_lock no_terminal_session_ends same_folder_name schedule_installs_chat_job claude_md_forwarded_content_rule channels_from_conf state_per_orchestrator \
-  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered no_link_preview proactive_text_not_journaled ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
+  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered no_link_preview proactive_text_not_journaled ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_old_watcher_spares_new env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
 run_check() { [ -z "${CHAT_CHECK_RAN:-}" ] || echo "$1" >> "$CHAT_CHECK_RAN"; "$1"; }
 if [ "${1:-}" = --each ]; then
   for c in $CHECKS; do
@@ -1023,7 +1037,7 @@ fi
 start_launches_channel_session; token_short_lived_file; missing_token_refuses; skip_permissions_refused
 single_instance; stop_and_status; start_lock_and_access; mode_follows_lock; no_terminal_session_ends; same_folder_name; schedule_installs_chat_job; claude_md_forwarded_content_rule; channels_from_conf
 state_per_orchestrator
-env_kept_until_bot_pid; env_gone_when_session_ends; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
+env_kept_until_bot_pid; env_gone_when_session_ends; env_old_watcher_spares_new; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
 telegram_style_rule; review_link_rule; answer_needs_owner_permission; answer_guarded; answer_rules_documented; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; no_link_preview; proactive_text_not_journaled; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
 done_after_queued_notes; done_without_waiting_when_nothing_queued; done_holds_back_no_other_notes; done_after_a_failed_note
 echo ok
