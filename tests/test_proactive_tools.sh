@@ -207,8 +207,8 @@ tools_proposed() {   # AC2
   words="send create update delete trash forward reply label mark move share upload download write add remove set start
     stop cancel trigger execute apply merge register purchase request complete authenticate"
   maybe="insert edit modify replace archive save post publish clear revoke invite approve submit rename copy import export
-    book pay accept decline drop subscribe run"
-  assert_eq "$(for x in "$verbs" "$words" "$maybe"; do echo "$x" | wc -w | tr -d ' '; done | tr '\n' ' ')" "8 29 24 " "the story's words"
+    book pay accept decline drop subscribe run erase refund deploy"
+  assert_eq "$(for x in "$verbs" "$words" "$maybe"; do echo "$x" | wc -w | tr -d ' '; done | tr '\n' ' ')" "8 29 27 " "the story's words"
   no="thread_lock target_info account_lookup getaway_list listing_page list_unsubscribe find_and_replace getaway_book
     reading_list_publish query fetch query_rows fetch_page get__wipe get__item"
   yes="search_threads read_file_content getDocument get-item GET_ITEM"
