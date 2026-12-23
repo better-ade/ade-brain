@@ -3,13 +3,17 @@
 # adds six act tools. python3 drives it as an MCP client does and plays the browser host on its socket
 # (tests/browser_mcp_kit.py); one test runs the real bin/browser-host with tests/browser_host_kit.py's fake Chrome. Every
 # server here runs on a temp socket folder under AGENT_PLATFORM_TEST=1, so a test never reaches the person's live host.
-# BX5's AC2 and AC4, and BX6's AC1 to AC9, run in the extension's repo.
+# BX5's AC2 and AC4, and BX6's AC1 to AC9, run in the extension's repo. Story BX5a: reads hold against a hostile page
+# (AC1 to AC6 here; AC1 also in tests/test_events.sh, AC2 also in the extension's repo). Story BX6a: acts fail safe
+# (AC1's hub half, AC7 and AC8 here; the rest in the extension's repo).
 . "$(dirname "$0")/helpers.sh"
 make_hub; cd "$HUB"
 for f in projects/a projects/b; do mkdir -p "$f"; echo "# access" > "$f/ACCESS.md"; done
 # a short base folder: a Unix socket path stops at 104 bytes on macOS, and a Mac's TMPDIR is long
 B="$TMPDIR/bm"; mkdir -p "$B"
 if [ ${#B} -gt 50 ]; then B="$(command mktemp -d /tmp/bm.XXXXXX)" || fail "no short temp folder"; trap 'rm -rf "$B"' EXIT; fi
+# one physical path (macOS's /tmp is a link): BX5a refuses an output folder with a link anywhere in its path
+B="$(cd "$B" && pwd -P)" || fail "no temp folder"
 export BH_BASE="$B" KIT="$REPO/tests" AGENT_PLATFORM_TEST=1
 reset() { local x; for x in "$B"/* "$B"/.[!.]*; do [ -e "$x" ] || [ -L "$x" ] || continue; chmod -R u+rwx "$x" 2>/dev/null; rm -rf "$x"; done
   ( umask 077; mkdir -p "$B/s" "$B/out" ); export ADE_BROWSER_SOCK_DIR="$B/s" MCP_OUT="$B/out"
@@ -112,12 +116,12 @@ h.counts.clear()
 h.answer = lambda cmd, args, n: {"format": "png", "data": base64.b64encode(b"GIF89a not a png").decode()}
 failed(m.call("browser_take_screenshot")); assert len(os.listdir(OUT)) == 2, "no file for an answer that is not a PNG"
 assert m.close() == 0 and m.bad is None
-# a link as the output folder is refused, and nothing lands where it points
+# a link as the output folder is refused, and nothing lands where it points (BX5a: a name that does not say "link")
 real = os.path.join(os.environ["BH_BASE"], "real"); os.mkdir(real, 0o700)
-link = os.path.join(os.environ["BH_BASE"], "link"); os.symlink(real, link)
+elsewhere = os.path.join(os.environ["BH_BASE"], "elsewhere"); os.symlink(real, elsewhere)
 h.answer = page_answer()
-m = Mcp(out=link); m.init()
-t = failed(m.call("browser_take_screenshot")); assert "link" in t, t
+m = Mcp(out=elsewhere); m.init()
+failed(m.call("browser_take_screenshot"), "refused: the output folder %s is a link" % elsewhere)
 assert os.listdir(real) == [], os.listdir(real)
 assert m.close() == 0 and m.bad is None
 h.stop()
@@ -383,6 +387,218 @@ h.stop()
 PY
 }
 
-ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent"
+secret_pattern_linear() {   # BX5a AC1: the URL pattern starts a match only where a scheme starts, so masking a long run
+  # is linear (it was quadratic: about 52 s on 200,000 letters); credentials in a URL are still masked
+  kit <<PY || fail secret_pattern_linear
+$PRE
+import subprocess
+# the hub's own masking (bin/browser_mcp.py's mask with bin/events.py's SECRETS), timed in CPU seconds, in a child
+# stopped after 20 s
+probe = r'''
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("bm", sys.argv[1]); bm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bm)
+pats = bm.patterns(); assert pats, "no patterns"
+for s in ("a" * 200000, "a1" * 100000, "a-" * 100000):
+    t0 = time.process_time(); out = bm.mask(s, pats); el = time.process_time() - t0
+    assert out == s, "a run with no scheme was changed"
+    print("%.3f" % el)
+'''
+r = subprocess.run([sys.executable, "-I", "-c", probe, os.path.join(BIN, "browser_mcp.py")], capture_output=True, text=True, timeout=20)
+assert r.returncode == 0, r.stderr
+for el in r.stdout.split():
+    assert float(el) < 1.0, "masking took %s s" % r.stdout.split()
+# through the server: a 200,000-letter outline comes back in time, and a URL's user:pass@ is still masked, also where
+# the scheme follows a digit or a sign (the old pattern masked those too)
+URLS = ["https://alice:s3cretPW@example.test/a", "1https://bob:pw4bob@example.test/b", "git+ssh://carol:pw4carol@example.test/c",
+        "(-http://dave:pw4dave@example.test/d)", "Https://erin:pw4erin@example.test/e"]
+page = dict(PAGE, outline="- paragraph \"" + "a" * 199000 + "\"\n" + "\n".join('- link "%s" [ref=e%d]' % (u, i) for i, u in enumerate(URLS, 5)))
+h = FakeHost(page_answer(page)); m = Mcp(); m.init()
+t = ok(m.call("browser_snapshot"))
+for secret in ("alice", "s3cretPW", "bob", "pw4bob", "carol", "pw4carol", "dave", "pw4dave", "erin", "pw4erin"):
+    assert secret not in t, (secret, t[-600:])
+assert t.count("[redacted]example.test/") == len(URLS), t[-600:]
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+title_and_url_masked_before_cut() {   # BX5a AC2 (the hub's half; the extension's 4,000 is its own repo's test): a key
+  # across the 2,000th character is masked whole, then cut
+  kit <<PY || fail title_and_url_masked_before_cut
+$PRE
+KEY = "sk-" + "Z9" * 20                                         # starts at character 1,990 of each
+title = "x" * 1988 + " " + KEY + " " + "y" * 1960
+url = "https://example.test/?" + "p" * (1989 - len("https://example.test/?") - 3) + "&k=" + KEY + "&" + "q" * 1960
+assert title.index(KEY) == 1989 and url.index(KEY) == 1989 and len(title) <= 4000 and len(url) <= 4000
+h = FakeHost(page_answer(dict(PAGE, title=title, url=url))); m = Mcp(); m.init()
+t = ok(m.call("browser_snapshot"))
+lines = t.split(DATA, 1)[1].splitlines()
+u, ti = json.loads(lines[1][len("  url: "):]), json.loads(lines[2][len("  title: "):])
+for name, v in (("url", u), ("title", ti)):
+    assert "[redacted]" in v and "Z" not in v and "sk-" not in v, (name, v[-40:])
+    assert len(v) == 2000, (name, len(v))                       # then cut to 2,000
+assert "truncated" in t.splitlines()[-1], t[-200:]
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+screenshot_refuses_a_link_mid_path() {   # BX5a AC3: a link anywhere in the output folder's path is refused, named
+  kit <<PY || fail screenshot_refuses_a_link_mid_path
+$PRE
+B = os.environ["BH_BASE"]
+real = os.path.join(B, "real"); os.makedirs(os.path.join(real, "inner"), 0o700)
+shots = os.path.join(B, "shots"); os.symlink(real, shots)
+h = FakeHost(); m = Mcp(out=os.path.join(shots, "inner")); m.init()
+t = failed(m.call("browser_take_screenshot"))
+assert t == "refused: %s, in the output folder's path, is a link" % shots, t   # names the part that is the link
+assert os.listdir(os.path.join(real, "inner")) == [] and h.cmds == [], (os.listdir(os.path.join(real, "inner")), h.cmds)
+assert m.close() == 0 and m.bad is None
+# the same folder by its own path works
+m = Mcp(out=os.path.join(real, "inner")); m.init(); ok(m.call("browser_take_screenshot"))
+assert len(os.listdir(os.path.join(real, "inner"))) == 1
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+format_characters_replaced() {   # BX5a AC4: format characters (Cf: bidi controls, zero-width) and control characters
+  # in page text show as U+FFFD, as do DEL and C1 (a line break, C1's NEL among them, starts another indented line)
+  kit <<PY || fail format_characters_replaced
+$PRE
+FFFD = "\ufffd"
+page = dict(PAGE, title="Pay\u202eyap", url="https://example.test/\u200bx",
+            outline='- StaticText "a\u202eb\u200bc\x07d\x7fe\x9bf\u2066g\ufeffh" [ref=e5]')
+def answer(cmd, args, n):
+    if cmd == "screenshot":
+        raise Err("not allowed on https://example.test/\u202ex\x07y")
+    return page_answer(page)(cmd, args, n)
+h = FakeHost(answer); m = Mcp(); m.init()
+for t in (ok(m.call("browser_snapshot")), ok(m.call("browser_wait_for", {"text": "Pay"}))):
+    assert '  title: "Pay' + FFFD + 'yap"' in t and '  url: "https://example.test/' + FFFD + 'x"' in t, t
+    want = "a b c d e f g h".replace(" ", FFFD)
+    assert '  - StaticText "%s" [ref=e5]' % want in t.splitlines(), t
+    for c in ("\u202e", "\u200b", "\x07", "\x7f", "\x9b", "\u2066", "\ufeff"):
+        assert c not in t, repr(c)
+t = failed(m.call("browser_take_screenshot"))
+assert "\u202e" not in t and FFFD in t, repr(t)
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+wait_never_matches_masked_text() {   # BX5a AC5: a wait searches the masked page, so a masked key never matches
+  kit <<PY || fail wait_never_matches_masked_text
+$PRE
+AK, SK = "AKIA" + "ABCDEFGHIJKLMNOP", "sk-" + "abcdefghij0123456789XY"
+page = dict(PAGE, title="Key " + SK, outline='- textbox "AWS" value="%s" [ref=e7]' % AK)
+h = FakeHost(page_answer(page)); m = Mcp(); m.init()
+for want in (AK, AK[:12], SK, SK[:12]):
+    t = failed(m.call("browser_wait_for", {"text": want, "time": 0.3}))
+    assert "did not appear" in t and AK not in t and SK not in t and "[redacted]" in t, t
+assert h.counts["snapshot"] >= 4, h.counts                      # it read the page each time and never matched
+ok(m.call("browser_wait_for", {"text": "[redacted]", "time": 0.3}))   # the mask is what the page shows
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+contract_records_the_change() {   # BX5a AC6: the contract says the hub masks before it cuts, and the 4,000 limit; a
+  # context file that lists the secret patterns shows the lookbehind
+  kit "$REPO/.ade/context/browser-extension.md" "$REPO/.ade/context/events.md" <<PY || fail contract_records_the_change
+$PRE
+c = " ".join(open(sys.argv[1]).read().split())
+assert "masks, then cuts" in c and "4,000" in c, "browser-extension.md: masks before it cuts, and the 4,000 limit"
+e = " ".join(open(sys.argv[2]).read().split())
+assert "(?<![a-z0-9+.-])" in e, "events.md: the URL pattern's lookbehind"
+PY
+}
+
+late_command_not_run() {   # BX6a AC1 (the hub's half; the extension's refusal is its own repo's test): an act the
+  # browser holds past 35 s answers that it may still happen, and a read keeps its answer; the host's own answer at 30 s
+  # says the same for an act; the extension's "waited too long" shows as it is for an act; the late answers are dropped
+  # and the next calls work, with the timed-out act never sent again. Real time: about 35 s (the act and the read wait
+  # side by side).
+  kit <<PY || fail late_command_not_run
+$PRE
+import threading
+LATE = "the browser did not answer in 35 seconds"
+ACT_LATE = LATE + "; the act may still happen: take a new snapshot before trying again"
+WAITED = "the command waited too long and was not run"
+gate, mode = threading.Event(), {"v": None}
+def answer(cmd, args, n):
+    if n == 1 and cmd in ("click", "snapshot"):
+        gate.wait(60)                                           # held past the server's 35 s
+    if mode["v"] is not None:
+        raise Err(mode["v"])
+    return "clicked" if cmd == "click" else page_answer()(cmd, args, n)
+h = FakeHost(answer); a = Mcp(); b = Mcp(); a.init(); b.init()
+t0 = time.time()
+ia = a.start("tools/call", {"name": "browser_click", "arguments": {"ref": "e3"}})
+ib = b.start("tools/call", {"name": "browser_snapshot", "arguments": {}})
+ra, rb = a.reply(ia, 60)["result"], b.reply(ib, 60)["result"]
+assert time.time() - t0 >= 34, time.time() - t0
+failed(ra, ACT_LATE)
+failed(rb, LATE)
+gate.set()
+assert ok(a.call("browser_click", {"ref": "e3"})) == "clicked"
+ok(b.call("browser_snapshot"))
+assert [c["cmd"] for c in h.cmds].count("click") == 2, h.cmds  # the one that timed out, once, and the next
+mode["v"] = "the browser did not answer"                        # bin/browser-host's own answer after 30 s
+failed(a.call("browser_type", {"ref": "e2", "text": "x"}), ACT_LATE)
+below_data(failed(b.call("browser_snapshot")), "the browser did not answer")
+mode["v"] = WAITED
+failed(a.call("browser_press_key", {"key": "Enter"}), WAITED)
+below_data(failed(b.call("browser_snapshot")), WAITED)
+assert a.close() == 0 and b.close() == 0 and a.bad is None and b.bad is None
+h.stop()
+PY
+}
+
+non_string_error_framed() {   # BX6a AC7: an error that is not text (from a host that breaks the contract) is framed as
+  # any other browser error, for an act and a read, and the server keeps running
+  kit <<PY || fail non_string_error_framed
+$PRE
+mode = {"v": None}
+def answer(cmd, args, n):
+    if mode["v"] is not None:
+        raise Err(mode["v"])
+    return "clicked" if cmd == "click" else page_answer()(cmd, args, n)
+h = FakeHost(answer); m = Mcp(); m.init()
+for v in ({"a": 1}, [1], {"that ref is stale; take a new snapshot": 1}, 5, True):
+    mode["v"] = v
+    for name, a in (("browser_click", {"ref": "e3"}), ("browser_snapshot", {})):
+        t = failed(m.call(name, a))
+        assert t.startswith("The browser answered with an error.\n"), (v, name, t)
+        below_data(t, "the browser gave no error text")
+    mode["v"] = None
+    assert ok(m.call("browser_click", {"ref": "e3"})) == "clicked"
+    ok(m.call("browser_snapshot"))
+assert "Traceback" not in m.stderr(), m.stderr()
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+contract_lists_known_limits() {   # BX6a AC8: the contract's act section lists the known limits and says the password
+  # check sees through open shadow roots; it and the CDP section record BX6a's rules
+  kit "$REPO/.ade/context/browser-extension.md" <<PY || fail contract_lists_known_limits
+$PRE
+c = open(sys.argv[1]).read()
+act = c[c.index("## Act commands (story BX6)"):]
+act = " ".join(act[:act.index("\n## ")].split())
+for want in ("Known limits", "through open shadow roots", "closed ones: BX9", "the command waited too long and was not run",
+             "the act may still happen", "Page.navigatedWithinDocument", "chrome.storage.session",
+             "the page shows a dialog; close it and share again"):
+    assert want in act, "the act section does not say: " + want
+cdp = c[c.index("## CDP"):]
+cdp = " ".join(cdp[:cdp.index("\n## ")].split())
+for want in ("Input.dispatchMouseEvent", "mouseReleased", "objectId", "executionContextId"):
+    assert want in cdp, "the CDP section does not say: " + want
+PY
+}
+
+ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change late_command_not_run non_string_error_framed contract_lists_known_limits"
 for t in ${@:-$ALL}; do reset; "$t"; done
 echo ok

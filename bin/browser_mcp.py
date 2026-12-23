@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""ADE's own MCP server for the person's browser (stories BX5 and BX6; contract .ade/context/browser-extension.md, "Read
-commands" and "Act commands"). It reaches the ADE Browser extension through bin/browser-host's socket (BX3), registers
-its folder with a short random code, and offers three read tools and six act tools under Playwright's names. An act is
-sent once: never again when the connection drops during it. Standard library only. stdout carries newline-delimited
-JSON-RPC and nothing else: fd 1 is moved aside at the start, so anything else written there lands on stderr.
+"""ADE's own MCP server for the person's browser (stories BX5, BX6 and BX6a; contract .ade/context/browser-extension.md,
+"Read commands" and "Act commands"). It reaches the ADE Browser extension through bin/browser-host's socket (BX3),
+registers its folder with a short random code, and offers three read tools and six act tools under Playwright's names.
+An act is sent once: never again when the connection drops during it. One the browser does not answer in time may still
+happen (BX6a), and its answer says so. Standard library only. stdout carries newline-delimited JSON-RPC and nothing
+else: fd 1 is moved aside at the start, so anything else written there lands on stderr.
 
   browser_mcp.py --folder projects/<x>|ops/<x> --output-dir <dir> [--browser chrome|brave]
 Tests only, with AGENT_PLATFORM_TEST=1: --test-second <s> (how long one second of its waits lasts), and
 ADE_BROWSER_SOCK_DIR (the socket folder, under the host's own checks).
 Exit: 0 when stdin closes; 1 when bin/browser_host.py can't be loaded; 2 on a usage error."""
-import argparse, base64, collections, errno, importlib.util, json, os, re, secrets, select, socket, stat, sys, time
-import traceback
+import argparse, base64, collections, importlib.util, json, os, re, secrets, select, socket, stat, sys, time
+import traceback, unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HUB = os.path.dirname(HERE)
@@ -20,6 +21,7 @@ NO_MASK = ("refused: the hub's secret patterns (bin/events.py) could not be load
            "masked; this server's log says why")
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")   # the first is the one it offers
 MAX_TEXT, MAX_LINE, MAX_ERROR = 200000, 2000, 1000   # the outline; the url and the title; a browser's error
+# (story BX5a: the extension sends the url and the title up to 4,000 characters; they are masked here, then cut)
 MAX_FRAME = 80 * 1024 * 1024   # one frame from the host, which passes on up to 64 MiB from the browser
 POLL, MAX_WAIT = 0.25, 30      # seconds
 CONNECT_SECONDS, REGISTER_SECONDS, ANSWER_SECONDS = 5, 10, 35   # the host gives the browser 30 s
@@ -35,9 +37,13 @@ ACT_ERRORS = frozenset([
     "that ref is stale; take a new snapshot", "that item is not visible; take a new snapshot",
     "the page shows a dialog; close it in the browser", "the person types passwords", "no earlier page in this tab",
     "the field could not be checked", "that item is not a list to pick from", "no option has that value or label",
-    "that list takes one value", "that list is disabled", "the list could not be set", "the page did not load", CHANGED])
+    "that list takes one value", "that list is disabled", "the list could not be set", "the page did not load", CHANGED,
+    "the command waited too long and was not run"])
 NOT_RESENT = ("the browser host went away during the act; it was not sent again: take a new snapshot to see whether it "
               "happened")
+# story BX6a: an act with no answer in time, from this server (35 s) or the host (30 s), may still run in the browser
+ACT_LATE = ("the browser did not answer in %d seconds; the act may still happen: take a new snapshot before trying again"
+            % ANSWER_SECONDS)
 MAX_REF, MAX_TYPED, MAX_KEY, MAX_VALUES, MAX_VALUE, MAX_URL = 64, 10000, 32, 100, 1000, 8192
 REF = {"type": "string", "description": "the item's ref from the latest browser_snapshot, like e5"}
 bh = None                      # bin/browser_host.py, for its socket folder check and its frames
@@ -145,8 +151,10 @@ def mask(s, pats):
     return s
 
 
-def printable(s):              # one line's control characters (C0, DEL, C1) shown as U+FFFD
-    return "".join(c if c >= " " and c != "\x7f" and not "\x80" <= c <= "\x9f" else "\ufffd" for c in s)
+def printable(s):              # one line's control characters (C0, DEL, C1) and format characters (Cf: bidi controls,
+    # zero-width; story BX5a) shown as U+FFFD
+    return "".join(c if c >= " " and c != "\x7f" and not "\x80" <= c <= "\x9f" and unicodedata.category(c) != "Cf"
+                   else "\ufffd" for c in s)
 
 
 def one_line(s, n=MAX_ERROR):
@@ -172,7 +180,8 @@ def cut_at_line(s, n):
 
 def render(result, pats):
     """(the snapshot's text, the masked page text a wait searches) from the extension's {url, title, outline,
-    truncated}. Masked first, then cut, so a cut never leaves part of a secret."""
+    truncated}. The extension sends the url and the title up to 4,000 characters and the outline up to 200,000 (story
+    BX5a); they are masked here first, then cut, so a cut never leaves part of a secret."""
     r = result if isinstance(result, dict) else {}
     url, title, outline = (r.get(k) if isinstance(r.get(k), str) else "" for k in ("url", "title", "outline"))
     url, title = mask(url, pats), mask(title, pats)
@@ -314,7 +323,7 @@ class Browser:
         """The browser's result, or ToolError: the share line, the host's or the browser's error (framed: it may name a
         page's origin or title; shown as it is when it is one of `plain`), or this server's own. A connection from
         before the call that turns out closed is replaced once, and the command sent again, unless resend is False
-        (an act, story BX6: it may have run)."""
+        (an act, story BX6: it may have run). An act with no answer in time says it may still happen (story BX6a)."""
         for attempt in (1, 2):
             self.drain()
             fresh = self.sock is None
@@ -337,11 +346,13 @@ class Browser:
                     raise ToolError("the browser host went away during the command; try again")
                 continue
             except Later:
-                raise ToolError("the browser did not answer in %d seconds" % ANSWER_SECONDS)
+                raise ToolError(ACT_LATE if not resend else "the browser did not answer in %d seconds" % ANSWER_SECONDS)
             if m.get("ok") is True:
                 return m.get("result")
             err = m.get("error")
-            if err == self.line() or err in plain:
+            if not resend and err == bh.NO_ANSWER:
+                raise ToolError(ACT_LATE)
+            if isinstance(err, str) and (err == self.line() or err in plain):
                 raise ToolError(err)
             raise ToolError(err if isinstance(err, str) else "the browser gave no error text", page=True)
 
@@ -373,20 +384,38 @@ def act_args(args, name, keys):   # only the tool's own arguments
                                                  ", ".join(bh.quoted(k, 40) for k in extra)))
 
 
-def open_out(path):            # the output folder, refused when it is a link (O_NOFOLLOW checks again, race-free)
+def open_out(path):            # the output folder (an absolute path), refused when any part of it is a link (story
+    # BX5a: its resolved path must be its absolute path). Each part is opened below the one before with O_NOFOLLOW, so
+    # the check holds without a race; the answer names the part that is a link.
+    parts = [x for x in path.split(os.sep) if x]
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd, here = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), os.sep
     try:
-        st = os.lstat(path)
-    except OSError as ex:
-        raise ToolError("the output folder %s can't be used (%s)" % (one_line(path), ex.strerror))
-    if stat.S_ISLNK(st.st_mode):
-        raise ToolError("refused: the output folder %s is a link" % one_line(path))
-    if not stat.S_ISDIR(st.st_mode):
-        raise ToolError("the output folder %s is not a folder" % one_line(path))
+        for n, part in enumerate(parts, 1):
+            here = os.path.join(here, part)
+            try:
+                nfd = os.open(part, flags, dir_fd=fd)
+            except OSError as ex:
+                raise ToolError(out_refused(path, here, n == len(parts), fd, part, ex))
+            os.close(fd)
+            fd = nfd
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def out_refused(path, here, last, fd, part, ex):   # why a part of the output folder's path did not open
     try:
-        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError as ex:
-        raise ToolError("the output folder %s can't be used (%s)" % (
-            one_line(path), "it is a link" if ex.errno in (errno.ELOOP, errno.ENOTDIR) else ex.strerror))
+        mode = os.stat(part, dir_fd=fd, follow_symlinks=False).st_mode
+    except OSError:
+        mode = None
+    if mode is not None and stat.S_ISLNK(mode):
+        return ("refused: the output folder %s is a link" % one_line(path) if last
+                else "refused: %s, in the output folder's path, is a link" % one_line(here))
+    if mode is not None and not stat.S_ISDIR(mode):
+        return "the output folder %s is not a folder" % one_line(path)
+    return "the output folder %s can't be used (%s)" % (one_line(path), ex.strerror)
 
 
 def save(dfd, png):            # a new file in the folder, 0600, never over another

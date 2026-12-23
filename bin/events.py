@@ -58,7 +58,9 @@ SECRETS = [re.compile(p) for p in (
     # ("token=x9y8z7", "password: abc12!"), never plain words ("the auth token: refreshed nightly")
     r"(?i)(api[_-]?key|secret|token|passw(or)?d|passwd)[\"']?\s*[:=]\s*(?=\S{6,})\S*[^A-Za-z\s]",
     r"(?i)bearer\s+[A-Za-z0-9_./+=-]{16,}",
-    r"[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")]
+    # user:pass@ in a URL. A match starts only where a run of scheme characters starts (story BX5a: from every letter
+    # of a long run it took quadratic time); the run may begin with digits or + . - before its first letter, as before
+    r"(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")]
 
 
 def left():

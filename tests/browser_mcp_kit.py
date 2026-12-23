@@ -50,7 +50,8 @@ def wait(pred, t=5.0, what="the condition"):
 
 
 class Err(Exception):
-    """Raised by an answer function: the command answers {"ok": false, "error": <text>}."""
+    """Raised by an answer function: the command answers {"ok": false, "error": <text>}; Err(x) with one x that is not
+    text sends x as it is (story BX6a: a host that breaks the contract)."""
 
 
 class Drop(Exception):
@@ -140,7 +141,8 @@ class FakeHost:
                     try:
                         self._send(c, {"id": m["id"], "ok": True, "result": self.answer(m["cmd"], m.get("args"), k)})
                     except Err as ex:
-                        self._send(c, {"id": m["id"], "ok": False, "error": str(ex)})
+                        err = ex.args[0] if len(ex.args) == 1 else str(ex)
+                        self._send(c, {"id": m["id"], "ok": False, "error": err})
                     except Drop:
                         try:
                             c.shutdown(socket.SHUT_RDWR)

@@ -25,8 +25,10 @@ How focus sessions and the main session notify each other. Code: `bin/events.py`
   --checkin`, notes only).
 - **Refused, never written:** a text with a newline (notify; hook texts are joined to one line and trimmed to 500),
   over 500 characters (notify), empty, or any field matching a secret pattern (AWS, GitHub, GitLab, `sk-`, Slack,
-  Google API, private key, JWT, bearer tokens, credentials in a URL, and after `password|secret|token|api key` plus
-  `:` or `=` a run of 6+ non-space characters containing a digit or symbol; plain words there are allowed).
+  Google API, private key, JWT, bearer tokens, credentials in a URL (`user:pass@`, matched only where a run of scheme
+  characters starts, `(?<![a-z0-9+.-])`, so a long run takes linear time: story BX5a), and after
+  `password|secret|token|api key` plus `:` or `=` a run of 6+ non-space characters containing a digit or symbol; plain
+  words there are allowed).
 - **Secret check (story SC1):** `events.py secret` runs those patterns on the text on stdin: exit 0 looks like a
   secret, exit 1 clean. It needs no ST (or H): it reads no state, so an unset ST never reads as "no secret". Callers
   (`bin/chat ask`) send only on exit 1 with nothing on stderr; exit 0 is refused as a secret, anything else (a crash
