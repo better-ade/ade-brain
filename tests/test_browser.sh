@@ -537,20 +537,20 @@ written() { find "$EH" -name "$MAN" | sort; }   # every manifest under the temp 
 want() { printf '%s\n' "$@" | sort; }
 first_id() { grep -Ev '^(#|$)' "$1" | head -1; }
 manifest_content() {   # BX4 AC1
-  ext_home "$MCH"; cp bin/browser-extension-ids "$S/ids"; local id; id="$(first_id "$S/ids")"
+  ext_home "$MCH"; cp bin/browser-extension-ids "$S/ids"; local ids; ids="$(grep -Ev '^(#|$)' "$S/ids")"
   { cat "$S/ids"; echo abcdefghijklmnopabcdefghijklmnop; } > bin/browser-extension-ids
   AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "install: $(cat "$S/out")"
   python3 bin/browser_host.py --id > "$S/ids-out" || fail "--id"
   cp "$S/ids" bin/browser-extension-ids
-  assert_eq "$(cat "$S/ids-out")" "$(printf '%s\nabcdefghijklmnopabcdefghijklmnop' "$id")" "--id prints the ids"
-  python3 - "$(man_of "$MCH")" "$HUBR" "$id" <<'PY' || fail "the manifest: $(cat "$(man_of "$MCH")")"
+  assert_eq "$(cat "$S/ids-out")" "$(printf '%s\nabcdefghijklmnopabcdefghijklmnop' "$ids")" "--id prints the ids"
+  python3 - "$(man_of "$MCH")" "$HUBR" "$ids" <<'PY' || fail "the manifest: $(cat "$(man_of "$MCH")")"
 import json, os, sys
 m = json.load(open(sys.argv[1]))
 assert set(m) == {"name", "description", "path", "type", "allowed_origins"}, m
 assert m["name"] == "dev.ade.browser" and m["type"] == "stdio" and m["description"] == "ADE Browser", m
 assert os.path.isabs(m["path"]) and m["path"] == os.path.join(sys.argv[2], "bin", "browser-host"), m["path"]
 assert os.path.isfile(m["path"]) and os.access(m["path"], os.X_OK), "the host is executable"
-assert m["allowed_origins"] == ["chrome-extension://%s/" % sys.argv[3], "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"], m
+assert m["allowed_origins"] == ["chrome-extension://%s/" % i for i in sys.argv[3].split() + ["abcdefghijklmnopabcdefghijklmnop"]], m
 PY
   for a in "" bogus "status --chromium" "install install"; do ext $a > /dev/null 2>&1; assert_eq "$?" 2 "usage: extension $a"; done
 }
@@ -566,6 +566,7 @@ ids_pinned() {   # BX4 AC2
   AGENT_PLATFORM=macos ext install > "$S/out" 2>&1; assert_eq "$?" 1 "an ids file with no id"; assert_eq "$(written)" "" "nothing written with no id"
   cp "$S/ids" bin/browser-extension-ids
   assert_eq "$(first_id "$REPO/bin/browser-extension-ids")" "$(sed -n 's/^- Extension id `\([a-p]*\)`.*/\1/p' "$REPO/.ade/context/browser-extension.md")" "the shipped first id is the contract's"
+  assert_eq "$(grep -Ev '^(#|$)' "$REPO/bin/browser-extension-ids" | sed -n 2,9p)" "jmkpcbgejknmjahabngijjcgnaodpcbj" "BX11: the Chrome Web Store's id is the only other one"
 }
 paths_per_platform() {   # BX4 AC3
   ext_home "$MCH"; AGENT_PLATFORM=macos ext install > "$S/out" 2>&1 || fail "macOS install: $(cat "$S/out")"

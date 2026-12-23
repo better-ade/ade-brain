@@ -2,3 +2,5 @@
 # .ade/context/browser-extension.md). Comment lines, then one id per line: 32 letters a-p. Any other line is an error
 # (the host refuses to start); it is never skipped. The extension's key lives in its own repo: the hub pins the id.
 mmhmbhbnfikpmdokbgodjaifppfhaneg
+# The Chrome Web Store's id for the same extension (story BX11).
+jmkpcbgejknmjahabngijjcgnaodpcbj
