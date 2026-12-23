@@ -284,13 +284,20 @@ out=$(echo '{"session_id":"sy"}' | bin/changes projects/b); echo "$out" | grep -
 echo "$out" | grep -qF "old b" && f "a note older than 24 h was shown"
 bin/notify projects/b "for a fresh stop"; out=$(stop_in sw | bin/stop-check projects/b); echo "$out" | grep -qF "unread message" || f "a fresh session's first stop: [$out]"
 
-# one 1.5 s deadline for stdin, git and the lock: a slow git and a held log lock still return within 2 s
+# one 1.5 s deadline for stdin, git and the lock: a slow git and a held log lock still return within 2 s. The deadline
+# starts with events.py, so that is where the 2 s start: the bash before it takes what the machine's load makes it take
+# (600-900 ms on a busy Mac) and must not call git. The lock is held until the hook has returned (60 s: never first)
 CHECK=hook_deadline; setup
-python3 -c 'import fcntl,os,sys,time; fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT); fcntl.flock(fd,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(6)' "$E" "$AGENT_STATE/locked" &
+python3 -c 'import fcntl,os,sys,time; fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT); fcntl.flock(fd,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(60)' "$E" "$AGENT_STATE/locked" &
 LP=$!; while [ ! -e "$AGENT_STATE/locked" ]; do sleep 0.05; done; G="$(shim git)"
+# a python3 stand-in: when events.py is started, and how many git calls came before it
+P="$(mktemp -d)"; RP="$(command -v python3)"
+printf '#!/bin/bash\ncase "$*" in *events.py*) "%s" -c "import time; print(int(time.time()*1000))" > "%s/py.at"; cat "%s/git.calls" > "%s/git.before" 2>/dev/null ;; esac\nexec "%s" "$@"\n' "$RP" "$AGENT_STATE" "$AGENT_STATE" "$AGENT_STATE" "$RP" > "$P/python3"; chmod +x "$P/python3"
 bash_in sa "git push -u origin" "$R" > "$AGENT_STATE/in"
-t0=$(ms); PATH="$G:$PATH" SHIM_SLEEP=0.5 bin/inbox projects/a < "$AGENT_STATE/in" >/dev/null 2>&1; rc=$?; t1=$(ms); kill $LP 2>/dev/null
-[ $rc = 0 ] || f "exit $rc"; [ $((t1 - t0)) -lt 2000 ] || f "took $((t1 - t0)) ms with a slow git and a held lock"
+PATH="$P:$G:$PATH" SHIM_SLEEP=0.5 bin/inbox projects/a < "$AGENT_STATE/in" >/dev/null 2>&1; rc=$?; t1=$(ms); kill $LP 2>/dev/null
+[ $rc = 0 ] || f "exit $rc"; [ -s "$AGENT_STATE/py.at" ] || f "events.py never ran"; [ "$(calls git)" -gt 0 ] || f "no git call was slowed"
+[ ! -s "$AGENT_STATE/git.before" ] || f "git ran before events.py, outside the deadline"
+took=$((t1 - $(cat "$AGENT_STATE/py.at"))); [ "$took" -lt 2000 ] || f "events.py took $took ms with a slow git and a held lock"
 
 # cost: a tool call that is no push or contract edit starts no python when nothing new can be delivered
 CHECK=inbox_precheck_skips_python; setup

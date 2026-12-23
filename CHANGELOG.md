@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A new chat session keeps its bot token file:** the ended session's cleanup could delete the `.env` the next start had just written. Both now hold a lock.
 - **Sync health monitor:** `templates/scripts/sync-health.sh` alerts on 2+ failed auto-sync runs or no good run for 2 h, one alert per outage, cleared when sync recovers; `bin/sync --auto` now logs `blocked by gitleaks: <file>:<line> rule <id>` (redacted) when a commit is refused.
 
 ## 1.4.0
