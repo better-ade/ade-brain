@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
+
+The first parts of ADE Browser, more model providers, and a proactive scan.
+
+- **ADE Browser, hub side (BX2 to BX6, BX9, BX11):** `bin/browser extension install` puts the native host in place for
+  Chrome and Brave; `bin/browser_mcp.py` reads and acts in the one tab you share. Agent sessions do not use it yet: their
+  browser is still Playwright until BX7.
+- **Every browser act asks (V9a):** `run_code_unsafe` is denied.
+- **Browser on a Mac:** `bin/browser` finds or installs Chromium and opens the login window there.
+- **More providers (SP4, SP5):** GLM, MiniMax, OpenRouter and Ollama rows, shipped off.
+- **Proactive scan (PA1, PA2):** `bin/proactive scan` looks for tasks with only the tools you allowed, and asks about
+  each. It leaves erase, refund and deploy tools out of its proposal.
+- **Chat (CH4):** an agent asks before it records your answer.
+- **Time limits (TF1):** a passed deadline reads as a timeout, and a mistyped limit still stops the command.
+- **Keys (KP2):** `bin/keys share` shows both ends of a long age key.
 
 - **A new chat session keeps its bot token file:** the ended session's cleanup could delete the `.env` the next start had just written. Both now hold a lock.
 - **Sync health monitor:** `templates/scripts/sync-health.sh` alerts on 2+ failed auto-sync runs or no good run for 2 h, one alert per outage, cleared when sync recovers; `bin/sync --auto` now logs `blocked by gitleaks: <file>:<line> rule <id>` (redacted) when a commit is refused.
