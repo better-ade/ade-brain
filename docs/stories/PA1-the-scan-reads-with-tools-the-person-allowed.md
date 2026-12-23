@@ -84,7 +84,7 @@ lists the words, this note is the current text; the criteria stand.
 - `query` and `fetch` are no longer read verbs: both can carry a write.
 - The first **whole word** must be a read verb (`getaway_book` is not), and an action with `__` in it is not proposed.
 - New **words that may write**: insert, edit, modify, replace, archive, save, post, publish, clear, revoke, invite,
-  approve, submit, rename, copy, import, export, book, pay, accept, decline, drop, subscribe, run. A tool with one
+  approve, submit, rename, copy, import, export, book, pay, accept, decline, drop, subscribe, run, erase, refund, deploy. A tool with one
   anywhere is not proposed. The person may still allow it by name, on their yes.
 
 Fixed, with a test for each:

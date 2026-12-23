@@ -30,7 +30,7 @@ WRITE_WORDS = ("send", "create", "update", "delete", "trash", "forward", "reply"
 # may write: never proposed, but the person may allow one by name
 MAYBE_WRITES = ("insert", "edit", "modify", "replace", "archive", "save", "post", "publish", "clear", "revoke", "invite",
                 "approve", "submit", "rename", "copy", "import", "export", "book", "pay", "accept", "decline", "drop",
-                "subscribe", "run")
+                "subscribe", "run", "erase", "refund", "deploy")
 NAME = re.compile(r"mcp__[A-Za-z0-9_.-]{1,250}\Z")
 SERVER = re.compile(r"[A-Za-z0-9_.-]{1,250}\Z")
 HOOK = {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "exit 2"}]}]}}

@@ -35,7 +35,7 @@
     mark move share upload download write add remove set start stop cancel trigger execute apply merge register
     purchase request complete authenticate;
   - nor any of the words that may write: insert edit modify replace archive save post publish clear revoke invite
-    approve submit rename copy import export book pay accept decline drop subscribe run.
+    approve submit rename copy import export book pay accept decline drop subscribe run erase refund deploy.
 - **A hand-given name** (`--allow NAME`) must be a connected tool. Its action is split into words on `_ - .`,
   camelCase and digits, and it is refused when a word is a write word. So `getAndDelete` is refused, and
   `list_labels` may be allowed by name. So may a tool with a word that may write (`archive_thread`): the person named
