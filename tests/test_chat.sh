@@ -913,9 +913,10 @@ env_gone_when_session_ends() {
 }
 env_old_watcher_spares_new() {
   # an ended session's watcher that is already deleting when the next start writes its .env: the new .env stays. The
-  # ended session's rm is held (a stand-in on its PATH only) until the next session is up, or 3 s if that start waits
+  # ended session's rm is held (a stand-in on its PATH only) until the next session is up, or 3 s if that start waits. The hold ends by itself after 400 steps (20 s or more): a watcher that
+  # locks before stop sweeps would otherwise wait for this test, and the test for it
   reset_rec; local h bg i=0; h="$(mktemp -d)"
-  printf '#!/bin/bash\ncase "$*" in *telegram/.env) if [ -e "%s/hold" ]; then : > "%s/in"; while [ ! -e "%s/go" ]; do "$REAL_SLEEP" 0.05; done; /bin/rm "$@"; : > "%s/out"; exit; fi ;; esac\nexec /bin/rm "$@"\n' "$h" "$h" "$h" "$h" > "$h/rm"; chmod +x "$h/rm"
+  printf '#!/bin/bash\ncase "$*" in *telegram/.env) if [ -e "%s/hold" ]; then : > "%s/in"; n=0; while [ ! -e "%s/go" ] && [ $n -lt 400 ]; do n=$((n+1)); "$REAL_SLEEP" 0.05; done; /bin/rm "$@"; : > "%s/out"; exit; fi ;; esac\nexec /bin/rm "$@"\n' "$h" "$h" "$h" "$h" > "$h/rm"; chmod +x "$h/rm"
   PATH="$h:$PATH" FAKE_NOBOT=1 FAKE_SLEEP=30 bin/chat start </dev/null >/dev/null 2>&1 & bg=$!; session_up
   : > "$h/hold"; bin/chat stop >/dev/null 2>&1; wait "$bg" 2>/dev/null
   wait_for "[ -e '$h/in' ]" || fail "the ended session's watcher never deleted"
@@ -924,6 +925,23 @@ env_old_watcher_spares_new() {
   : > "$h/go"; wait_for "[ -e '$h/out' ]" || fail "the held rm did not finish"; session_up
   [ -e "$CH/.env" ] || fail "the ended session's watcher deleted the new session's .env"
   bin/chat stop >/dev/null 2>&1; wait "$bg" 2>/dev/null; rm -rf "$h"; true
+}
+env_lock_unopenable() {
+  # env.lock that can't be opened (a directory here, which stops root too): the token file is still deleted, by the
+  # watcher and by stop's sweep, and a start refuses
+  local bg g; reset_rec; rm -rf "$CH/.env" "$CH/env.lock"
+  FAKE_NOBOT=1 FAKE_SLEEP=3 bin/chat start </dev/null >/dev/null 2>&1 & bg=$!; session_up
+  rm -f "$CH/env.lock"; mkdir "$CH/env.lock"; wait "$bg" 2>/dev/null
+  gone_within 20 "$CH/.env" || fail "no lock: the watcher left the .env"
+  rmdir "$CH/env.lock"; reset_rec; FAKE_NOBOT=1 FAKE_SLEEP=30 perl -e 'setpgrp(0,0); exec @ARGV' bin/chat start </dev/null >/dev/null 2>&1 & g=$!
+  session_up; kill -KILL -- -"$g" 2>/dev/null; wait "$g" 2>/dev/null; [ -e "$CH/.env" ] || fail "no .env left to test after a KILL"
+  rm -f "$CH/env.lock"; mkdir "$CH/env.lock"; bin/chat stop >/dev/null 2>&1
+  [ -e "$CH/.env" ] && fail "no lock: bin/chat stop left a dead session's .env"
+  reset_rec; FAKE_NOBOT=1 FAKE_SLEEP=1 bin/chat start </dev/null >"$FAKE/out" 2>&1 && fail "no lock: the start did not refuse"
+  grep -q 'cannot lock' "$FAKE/out" || fail "no lock: the start did not say why [$(cat "$FAKE/out")]"
+  [ -e "$FAKE_REC/argv" ] && fail "no lock: a session started"
+  [ -e "$CH/.env" ] && fail "no lock: the refused start left a .env"
+  rmdir "$CH/env.lock"; true
 }
 env_hard_cap() {
   # a session that lives on with no plugin: the .env goes at the cap, 900 s by default and at most (1800 ticks)
@@ -1020,7 +1038,7 @@ answer_rules_documented() {
 }
 CHECKS="start_launches_channel_session token_short_lived_file missing_token_refuses skip_permissions_refused \
   single_instance stop_and_status start_lock_and_access mode_follows_lock no_terminal_session_ends same_folder_name schedule_installs_chat_job claude_md_forwarded_content_rule channels_from_conf state_per_orchestrator \
-  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered no_link_preview proactive_text_not_journaled ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_old_watcher_spares_new env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
+  telegram_style_rule review_link_rule answer_needs_owner_permission answer_guarded answer_rules_documented status_card_golden to_agent_notifies forward_agent_events_once forward_partial_failure forward_cap_per_run forward_after_rotation forward_lock start_runs_forwarder auto_notice_once lost_lock_noticed approvals_buttons_or_numbered no_link_preview proactive_text_not_journaled ask_secret ask_broken_check agents_list bot_send_token_on_stdin_only no_terminal_stand_in_api one_check_runs_alone done_after_queued_notes done_without_waiting_when_nothing_queued done_holds_back_no_other_notes done_after_a_failed_note env_kept_until_bot_pid env_gone_when_session_ends env_old_watcher_spares_new env_lock_unopenable env_hard_cap status_reason_waiting status_reason_no_token status_reason_bot_died status_never_shows_token"
 run_check() { [ -z "${CHAT_CHECK_RAN:-}" ] || echo "$1" >> "$CHAT_CHECK_RAN"; "$1"; }
 if [ "${1:-}" = --each ]; then
   for c in $CHECKS; do
@@ -1037,7 +1055,7 @@ fi
 start_launches_channel_session; token_short_lived_file; missing_token_refuses; skip_permissions_refused
 single_instance; stop_and_status; start_lock_and_access; mode_follows_lock; no_terminal_session_ends; same_folder_name; schedule_installs_chat_job; claude_md_forwarded_content_rule; channels_from_conf
 state_per_orchestrator
-env_kept_until_bot_pid; env_gone_when_session_ends; env_old_watcher_spares_new; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
+env_kept_until_bot_pid; env_gone_when_session_ends; env_old_watcher_spares_new; env_lock_unopenable; env_hard_cap; status_reason_waiting; status_reason_no_token; status_reason_bot_died; status_never_shows_token
 telegram_style_rule; review_link_rule; answer_needs_owner_permission; answer_guarded; answer_rules_documented; status_card_golden; to_agent_notifies; forward_agent_events_once; forward_partial_failure; forward_cap_per_run; forward_after_rotation; forward_lock; start_runs_forwarder; auto_notice_once; lost_lock_noticed; approvals_buttons_or_numbered; no_link_preview; proactive_text_not_journaled; ask_secret; ask_broken_check; agents_list; bot_send_token_on_stdin_only; no_terminal_stand_in_api; one_check_runs_alone
 done_after_queued_notes; done_without_waiting_when_nothing_queued; done_holds_back_no_other_notes; done_after_a_failed_note
 echo ok

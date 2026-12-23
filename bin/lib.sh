@@ -567,12 +567,13 @@ chat_ours() { local c h w a; chat_session_is "$1" && return 0
 # chat_env_sweep: a session killed outright (KILL) takes with it the watcher that deletes its channel's .env (the bot
 # token): the .env goes unless the session that owns it lives
 chat_env_sweep() { local f d o; for f in "$(state_dir)"/channels/*/env.owner; do [ -f "$f" ] || continue; d="${f%/*}"
-    { chat_env_lock; o="$(cat "$f" 2>/dev/null)"; case "$o" in ''|*[!0-9]*) ;; *) chat_ours "$o" || rm -f "${d:?}/.env" ;; esac; } 9>>"$d/env.lock"
+    ( exec 9>>"$d/env.lock" && chat_env_lock; o="$(cat "$f" 2>/dev/null)"; case "$o" in ''|*[!0-9]*) ;; *) chat_ours "$o" || rm -f "${d:?}/.env" ;; esac ) 2>/dev/null
   done; return 0; }
 # chat_env_lock: with the channel's env.lock open on fd 9, locks it until fd 9 closes. A start (env.owner, then .env)
 # and a delete (read env.owner, then rm .env) each hold it, so a delete decided on the old owner never takes the new
-# .env. The kernel drops the lock when its holder dies, so a killed watcher leaves nothing stale.
-chat_env_lock() { python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; }
+# .env. The kernel drops the lock when its holder dies, so a killed watcher leaves nothing stale. The wait ends after
+# 10 s (nonzero). A delete goes on without the lock when it can't be opened or taken (the token must go); a start refuses.
+chat_env_lock() { python3 -I -c 'import fcntl, signal; signal.alarm(10); fcntl.flock(9, fcntl.LOCK_EX)'; }
 # chat_backoff <seconds> <failed 0|1>: the forwarder's next wait (story R1): doubled after a failed send, up to 8 times
 # AGENT_CHAT_FORWARD_EVERY (default 15), back to it after a run that worked
 chat_backoff() { local b="${AGENT_CHAT_FORWARD_EVERY:-15}" n; case "$b" in ''|*[!0-9]*|0) b=15 ;; esac
