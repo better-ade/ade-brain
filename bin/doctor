@@ -137,6 +137,18 @@ if bp="$(git -C "$H" rev-parse --show-prefix 2>/dev/null)" && [ -z "$bp" ] && gi
   done
   [ -z "$bch" ] || line WARN "browser extension" "the browser extension files changed since the last commit:$bch (git status and git diff HEAD show how)"
 fi
+# story BX7: folders on the person's own browser: which one, and what would stop it
+for f in $(folders); do
+  v="$(browser_real_var "$f")"; r="${!v:-}"; [ -n "$r" ] || continue
+  case "$r" in chrome|brave) ;; *) line WARN "own browser" "$f: $v must be chrome or brave, not \"$r\""; continue ;; esac
+  w=""
+  python3 -I "$H/bin/browser_host.py" --extension status --platform "$(platform)" 2>/dev/null | grep -qiE "^$r .*  this hub\$" || w="$w; no host manifest for this hub (bin/browser extension install)"
+  python3 -I "$H/bin/browser_host.py" --id >/dev/null 2>&1 || w="$w; bin/browser-extension-ids is missing or malformed"
+  browser_real_asks check "$H/$f/.claude/settings.json" || w="$w; run bin/new --settings $f"
+  browser_profile_on "$f" && w="$w; also has $(browser_profile_var "$f"), keep one"
+  has_screen || w="$w; no screen"
+  if [ -z "$w" ]; then line OK "own browser" "$f: $r"; else line WARN "own browser" "$f: $r${w}"; fi
+done
 [ "${DOCTOR_OFFLINE:-}" = 1 ] && exit 0
 command -v gh >/dev/null && { gh auth status >/dev/null 2>&1 && line OK "github login" "$(gh api user --jq .login 2>/dev/null)" || line MISSING "github login" "gh auth login"; }
 for r in ${HUB_REPOS:-}; do gh api "repos/$r" >/dev/null 2>&1 && line OK "repo $r" "readable" || line MISSING "repo $r" "ask for access"; done
