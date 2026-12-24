@@ -668,6 +668,76 @@ h.stop()
 PY
 }
 
-ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change late_command_not_run non_string_error_framed contract_lists_known_limits secret_shaped_text_refused act_results_fixed_text"
+# story BX18: a closed browser is started (here by a fake program that records how), then the host is waited for
+fake_launcher() { cat > "$B/launch" <<'STUB'
+#!/bin/sh
+echo "args:$# key:${ANTHROPIC_API_KEY:-none} chrome:${CHROME_USER_DATA_DIR:-none}" >> "$0.calls"
+STUB
+  chmod +x "$B/launch"; mkdir -p "$B/home"; }
+browser_opened_when_closed() {   # BX18 AC1, AC2
+  fake_launcher
+  kit <<PY || fail browser_opened_when_closed
+$PRE
+import threading
+B = os.environ["BH_BASE"]; calls = os.path.join(B, "launch.calls")
+env = {"HOME": os.path.join(B, "home"), "XDG_CONFIG_HOME": os.path.join(B, "home", ".config"), "DISPLAY": ":0",
+       "ANTHROPIC_API_KEY": "x", "CHROME_USER_DATA_DIR": "/elsewhere"}
+m = Mcp("--test-launch", os.path.join(B, "launch"), second="0.5", env=env); m.init()
+h = []
+def start():
+    wait(lambda: os.path.exists(calls), what="the launch"); time.sleep(0.3); h.append(FakeHost(shared=False))
+t = threading.Thread(target=start); t.start()
+code_of(failed(m.call("browser_snapshot"))); t.join()
+assert len(h[0].registers) == 1 and len(h[0].cmds) == 1, "it went on to the host: %r" % h[0].cmds
+assert open(calls).read() == "args:0 key:none chrome:none\n", open(calls).read()
+h[0].stop(); os.unlink(calls)
+t0 = time.time(); code_of(failed(m.call("browser_snapshot")))   # no host comes: the share line, after the wait
+assert 4 < time.time() - t0 < 9 and open(calls).read().count("\n") == 1, time.time() - t0
+assert m.close() == 0 and m.bad is None, m.bad
+PY
+}
+running_browser_not_reopened() {   # BX18 AC3, AC4
+  fake_launcher
+  kit <<PY || fail running_browser_not_reopened
+$PRE
+B = os.environ["BH_BASE"]; calls = os.path.join(B, "launch.calls"); home = os.path.join(B, "home")
+env = {"HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config"), "DISPLAY": ":0"}
+args = ("--test-launch", os.path.join(B, "launch"))
+h = FakeHost(); m = Mcp(*args, env=env); m.init(); ok(m.call("browser_snapshot"))
+assert not os.path.exists(calls), "a live host: nothing to start"
+h.stop()
+for d in (os.path.join(home, "Library", "Application Support", "Google", "Chrome"), os.path.join(home, ".config", "google-chrome")):
+    os.makedirs(d); os.symlink("this-host-%d" % os.getpid(), os.path.join(d, "SingletonLock"))
+code_of(failed(m.call("browser_snapshot")))
+assert not os.path.exists(calls), "a running browser is left alone"
+assert m.close() == 0 and m.bad is None, m.bad
+PY
+}
+launch_commands() {   # BX18 AC5, AC6
+  kit <<PY || fail launch_commands
+$PRE
+import importlib.util; sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("m", os.path.join(BIN, "browser_mcp.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+have = lambda *n: (lambda x: "/usr/bin/" + x if x in n else None)
+cmd = m.launch_command
+assert cmd("darwin", "chrome", {}) == ["/usr/bin/open", "-a", "Google Chrome"]
+assert cmd("darwin", "brave", {}) == ["/usr/bin/open", "-a", "Brave Browser"]
+x = {"DISPLAY": ":0"}
+assert cmd("linux", "chrome", x, have("google-chrome-stable")) == ["/usr/bin/google-chrome-stable"]
+assert cmd("linux", "brave", {"WAYLAND_DISPLAY": "w"}, have("brave-browser")) == ["/usr/bin/brave-browser"]
+assert cmd("linux", "chrome", {}, have("google-chrome")) is None, "no screen"
+assert cmd("linux", "chrome", x, have("brave-browser", "chromium")) is None, "only the chosen browser"
+assert cmd("linux", "chrome", x, lambda n: "./" + n) is None, "never from a relative PATH entry"
+assert cmd("win32", "chrome", x, have("google-chrome")) is None
+e = m.browser_env({"HOME": "/h", "PATH": "/p", "LC_ALL": "C", "XDG_RUNTIME_DIR": "/r", "ANTHROPIC_API_KEY": "k",
+                   "CHROME_USER_DATA_DIR": "/d", "CHROME_CONFIG_HOME": "/c", "AGENT_PLATFORM_TEST": "1"})
+assert e == {"HOME": "/h", "PATH": "/p", "LC_ALL": "C", "XDG_RUNTIME_DIR": "/r"}, e
+assert m.launcher("chrome", None, {"AGENT_PLATFORM_TEST": "1", "DISPLAY": ":0"}) is None, "a test starts no real browser"
+u = Mcp(argv=["--folder", "projects/a", "--output-dir", OUT, "--test-launch", "/bin/true"], env={"AGENT_PLATFORM_TEST": "0"})
+assert u.close() == 2 and u.lines == [], "--test-launch is for tests only"
+PY
+}
+
+ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change late_command_not_run non_string_error_framed contract_lists_known_limits secret_shaped_text_refused act_results_fixed_text browser_opened_when_closed running_browser_not_reopened launch_commands"
 for t in ${@:-$ALL}; do reset; "$t"; done
 echo ok

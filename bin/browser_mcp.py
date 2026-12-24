@@ -4,14 +4,16 @@
 registers its folder with a short random code, and offers three read tools and six act tools under Playwright's names.
 An act is sent once: never again when the connection drops during it. One the browser does not answer in time may still
 happen (BX6a), and its answer says so. Standard library only. stdout carries newline-delimited JSON-RPC and nothing
-else: fd 1 is moved aside at the start, so anything else written there lands on stderr.
+else: fd 1 is moved aside at the start, so anything else written there lands on stderr. Story BX18: with no host and the
+browser closed, it starts it (with no argument of its own) and waits a short time for the host.
 
   browser_mcp.py --folder projects/<x>|ops/<x> --output-dir <dir> [--browser chrome|brave]
-Tests only, with AGENT_PLATFORM_TEST=1: --test-second <s> (how long one second of its waits lasts), and
-ADE_BROWSER_SOCK_DIR (the socket folder, under the host's own checks).
+Tests only, with AGENT_PLATFORM_TEST=1: --test-second <s> (how long one second of its waits lasts),
+--test-launch <program> (started in place of the browser; without it a test starts nothing), and ADE_BROWSER_SOCK_DIR
+(the socket folder, under the host's own checks).
 Exit: 0 when stdin closes; 1 when bin/browser_host.py can't be loaded; 2 on a usage error."""
-import argparse, base64, collections, importlib.util, json, os, re, secrets, select, socket, stat, sys, time
-import traceback, unicodedata
+import argparse, base64, collections, importlib.util, json, os, re, secrets, select, shutil, socket, stat, subprocess
+import sys, time, traceback, unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HUB = os.path.dirname(HERE)
@@ -25,6 +27,15 @@ MAX_TEXT, MAX_LINE, MAX_ERROR = 200000, 2000, 1000   # the outline; the url and 
 MAX_FRAME = 80 * 1024 * 1024   # one frame from the host, which passes on up to 64 MiB from the browser
 POLL, MAX_WAIT = 0.25, 30      # seconds
 CONNECT_SECONDS, REGISTER_SECONDS, ANSWER_SECONDS = 5, 10, 35   # the host gives the browser 30 s
+LAUNCH_WAIT = 10               # story BX18: seconds for a browser just started to reach its host
+# story BX18, per browser: the macOS app, its default profile (under Application Support, under ~/.config) and the Linux
+# programs
+APPS = {"chrome": ("Google Chrome", "Google/Chrome", "google-chrome", ("google-chrome", "google-chrome-stable")),
+        "brave": ("Brave Browser", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser",
+                  ("brave-browser", "brave-browser-stable", "brave"))}
+# what a browser started here gets of this session's environment: the desktop's variables, never a key or CHROME_*
+DESKTOP_ENV = frozenset("HOME USER LOGNAME PATH SHELL LANG LANGUAGE TMPDIR DISPLAY WAYLAND_DISPLAY XAUTHORITY "
+                        "DESKTOP_SESSION DBUS_SESSION_BUS_ADDRESS".split())
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"            # no 0/O or 1/I to misread in the popup
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 RPC_FD = None                  # the real stdout, for JSON-RPC lines only
@@ -204,6 +215,53 @@ def render(result, pats):
     return text, title + "\n" + outline
 
 
+def browser_env(env):
+    return {k: v for k, v in env.items() if k in DESKTOP_ENV or k.startswith(("LC_", "XDG_"))}
+
+
+def launch_command(platform, browser, env, which=shutil.which):
+    """The command that starts the person's browser as their desktop does, with no argument of ours; None when this
+    computer has no screen or no such browser (story BX18)."""
+    app, _, _, programs = APPS[browser]
+    if platform == "darwin":
+        return ["/usr/bin/open", "-a", app]
+    if not platform.startswith("linux") or not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+        return None
+    for name in programs:
+        path = which(name)
+        if path and os.path.isabs(path):
+            return [path]
+    return None
+
+
+def launcher(browser, test_launch, env):
+    """What would start the browser, or None. Under AGENT_PLATFORM_TEST=1 only --test-launch is ever started."""
+    if env.get("AGENT_PLATFORM_TEST") != "1":
+        return launch_command(sys.platform, browser, env)
+    if test_launch is None:
+        return None
+    # the screen rule holds for the test's program too
+    return launch_command(sys.platform, browser, env, lambda name: test_launch) and [test_launch]
+
+
+def running(browser, env):
+    """True when the browser's default profile is held by a live process (its SingletonLock is a link <host>-<pid>)."""
+    _, mac, linux, _ = APPS[browser]
+    home = env.get("HOME") or os.path.expanduser("~")
+    base = (os.path.join(home, "Library", "Application Support", mac) if sys.platform == "darwin"
+            else os.path.join(env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), linux))
+    try:
+        pid = int(os.readlink(os.path.join(base, "SingletonLock")).rsplit("-", 1)[-1])
+        if pid <= 0:
+            return False
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, ValueError, OverflowError):
+        return False
+    return True
+
+
 class ToolError(Exception):
     """A tool's error. page: the text came from the browser or the host and may hold page text, so it is framed."""
 
@@ -224,8 +282,9 @@ class Browser:
     """The connection to the browser host: made, and the folder registered, when a call needs it and there is none (the
     host may start after this server, or restart with the browser); a connection the host closed is noticed first."""
 
-    def __init__(self, folder, browser, code):
+    def __init__(self, folder, browser, code, start=None, second=1.0):
         self.folder, self.browser, self.code = folder, browser, code
+        self.start, self.second = start, second
         self.sock = self.reader = None
         self.frames = collections.deque()
         self.last = 0
@@ -306,13 +365,9 @@ class Browser:
         if d is None:
             raise ToolError("no safe folder for the browser host's socket (/tmp/ade-<uid> or ~/.ade-run); this "
                             "server's log says why")
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(CONNECT_SECONDS)
-        try:
-            s.connect(os.path.join(d, bh.SOCK_NAME))
-        except OSError as ex:    # ENOENT, ECONNREFUSED: no host yet
-            s.close()
-            log("no browser host in %s (%s)" % (d, ex.strerror or ex.__class__.__name__))
+        path = os.path.join(d, bh.SOCK_NAME)
+        s = self.dial(path) or self.open_browser(path)
+        if s is None:
             raise ToolError(self.line())
         self.sock, self.reader = s, bh.FrameReader(MAX_FRAME)
         try:
@@ -327,6 +382,39 @@ class Browser:
         self.close()
         err = m.get("error") if isinstance(m, dict) and isinstance(m.get("error"), str) else "an answer that is not registered"
         raise ToolError("the browser host refused this server: " + one_line(err))
+
+    def dial(self, path):        # a connection to the host, or None
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(CONNECT_SECONDS)
+        try:
+            s.connect(path)
+        except OSError as ex:    # ENOENT, ECONNREFUSED: no host yet
+            s.close()
+            log("no browser host at %s (%s)" % (path, ex.strerror or ex.__class__.__name__))
+            return None
+        return s
+
+    def open_browser(self, path):
+        """Story BX18: the browser is closed, so start it and wait for its host; None when it was not started or no
+        host came."""
+        if self.start is None or running(self.browser, os.environ):
+            return None
+        try:
+            subprocess.Popen(self.start, env=browser_env(os.environ), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as ex:
+            log("%s could not be started (%s)" % (self.browser, ex.strerror or ex.__class__.__name__))
+            return None
+        log("%s was not running; started it" % self.browser)
+        end = time.monotonic() + LAUNCH_WAIT * self.second
+        while time.monotonic() < end:
+            time.sleep(POLL * self.second)
+            if os.path.exists(path):
+                s = self.dial(path)
+                if s is not None:
+                    return s
+        log("no browser host %d seconds after starting %s" % (LAUNCH_WAIT, self.browser))
+        return None
 
     def command(self, cmd, args=None, resend=True, plain=frozenset()):
         """The browser's result, or ToolError: the share line, the host's or the browser's error (framed: it may name a
@@ -455,8 +543,8 @@ def save(dfd, png):            # a new file in the folder, 0600, never over anot
 
 
 class Server:
-    def __init__(self, folder, out, browser, second):
-        self.b = Browser(folder, browser, "".join(secrets.choice(CODE_ALPHABET) for _ in range(4)))
+    def __init__(self, folder, out, browser, second, start=None):
+        self.b = Browser(folder, browser, "".join(secrets.choice(CODE_ALPHABET) for _ in range(4)), start, second)
         self.out, self.second = out, second
         self.tools = {"browser_snapshot": self.snapshot, "browser_take_screenshot": self.screenshot,
                       "browser_wait_for": self.wait_for}
@@ -663,12 +751,16 @@ def main(argv):
     p.add_argument("--output-dir", required=True, help="where screenshots are saved (not a link)")
     p.add_argument("--browser", choices=("chrome", "brave"), default="chrome")
     p.add_argument("--test-second", type=float, help=argparse.SUPPRESS)
+    p.add_argument("--test-launch", help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     if not bh.FOLDER_RE.fullmatch(a.folder):
         p.error("--folder must be projects/<x> or ops/<x>")
     if a.test_second is not None and (os.environ.get("AGENT_PLATFORM_TEST") != "1" or not 0 < a.test_second <= 1):
         p.error("--test-second is for tests only (AGENT_PLATFORM_TEST=1), more than 0 and at most 1")
-    srv = Server(a.folder, os.path.abspath(a.output_dir), a.browser, a.test_second or 1.0)
+    if a.test_launch is not None and os.environ.get("AGENT_PLATFORM_TEST") != "1":
+        p.error("--test-launch is for tests only (AGENT_PLATFORM_TEST=1)")
+    srv = Server(a.folder, os.path.abspath(a.output_dir), a.browser, a.test_second or 1.0,
+                 launcher(a.browser, a.test_launch, os.environ))
     log("serving %s for %s" % (a.folder, a.browser))
     stdin = sys.stdin.buffer
     while True:
