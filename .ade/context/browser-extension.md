@@ -368,6 +368,27 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   An item inside a closed shadow root fails the hit test (`something else covers that item`). BX2's `site not allowed`
   refusal still names the origin. `DOM.resolveNode` objects are not released.
 
+## Hub guards (story BX10)
+- **Ask rules**, never allow or deny (the owner works on these files from the same session), in `permissions.ask` of
+  `.claude/settings.json` (hub root) and `templates/folder-settings.json`, each file in its own style:
+  - `Edit` and `Write` of `bin/browser-extension-ids`, `bin/browser-host`, `bin/browser_host.py` and `bin/browser_mcp.py`
+    (root `/bin/<file>`, folder `//**/bin/<file>`), and of any path under `NativeMessagingHosts` or `Local Extension
+    Settings` (`//**/NativeMessagingHosts/**` and `//**/Local Extension Settings/**` in both files).
+  - `Bash` commands containing `bin/browser extension`, `NativeMessagingHosts`, `browser_mcp`, `browser_host`,
+    `browser.sock`, `.ade-run` or `/tmp/ade-`, each as `Bash(*<fragment>*)` (Claude Code's `*` matches any characters,
+    spaces included). `ade browser extension` is already under `Bash(*ade browser*)`.
+- **Doctor**: `bin/doctor` compares `bin/browser-extension-ids` and the three host files in the working tree with `git
+  ls-tree HEAD` (the blob and the kind, file or link; not the executable bit) and, for any that differ (edited, staged
+  but not committed, removed, never committed, a link in its place), prints `WARN browser extension the browser
+  extension files changed since the last commit: <files> (git status and git diff HEAD show how)`. Only a warning, exit
+  0. No row when the hub is not the top of a git repo or has no commit yet.
+- **Policy, not a boundary.** To say it plainly: this is policy, not a Unix boundary. The agent runs as the person and
+  could in principle reach the socket another way (a script it writes, a path it builds, a spelling no rule matches).
+  Ask-first holds only on the MCP path (`bin/browser_mcp.py` and the ask rules on its acts). A Bash call to the socket is
+  caught by the ask rule above, by the share being bound to its server and showing a code (BX3), since the extension
+  shares a tab only with the server that registered that folder and the person sees its code, and by Stop. A sandbox or
+  a separate user for the agent is not part of BX10.
+
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node
 fails it), checks one passing top-level test per acceptance criterion, then scans the history with gitleaks. `extension/package.json` says `"type":"module"`.

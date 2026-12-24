@@ -79,4 +79,41 @@ echo HUB_AUTO_SYNC=0 > hub.conf
 out=$(DOCTOR_OFFLINE=1 bin/doctor); assert_eq "$?" 0 "doctor exits 0 with auto sync off"
 echo "$out" | grep -qE '^WARN +linked hubs +links are not refreshed: auto sync is off .*bin/link --refresh' || fail "auto sync off: [$out]"
 rm -rf hubs hub.conf
+# story BX10 AC3 (doctor_warns_on_changed_files): the pinned extension id and the three host files against the last
+# commit. A change nobody committed is a WARN naming the files (never MISSING, exit 0); clean, no commit yet, or no git: no row
+doctor_warns_on_changed_files() {
+  local B="bin/browser-extension-ids bin/browser-host bin/browser_host.py bin/browser_mcp.py" f bl out rc
+  bx() { out=$(PATH=/usr/bin:/bin DOCTOR_OFFLINE=1 bin/doctor 2>&1); rc=$?; assert_eq "$rc" 0 "doctor_warns_on_changed_files: exit 0 ($1)"
+    bl="$(echo "$out" | grep -E '^[A-Z]+ +browser extension ')"; }
+  warns() { echo "$bl" | grep -qE '^WARN +browser extension +the browser extension files changed since the last commit: ' || fail "doctor_warns_on_changed_files: no WARN ($1): [$out]"
+    local n; for n in "${@:2}"; do echo " ${bl##*: } " | grep -qF " $n " || fail "doctor_warns_on_changed_files: $n not named ($1): [$bl]"; done; }
+  names() { echo "$bl" | grep -oE 'bin/browser[-_a-z.]*' | LC_ALL=C sort | tr '\n' ' '; }
+  for f in $B; do [ -f "$f" ] || fail "doctor_warns_on_changed_files: test setup: no $f in the hub"; done
+  # the fixture hub already has a commit, so "no commit yet" is set up with a fresh repo in its place
+  mv .git "$TMPDIR/hub.git" && git init -q
+  bx "no commit yet"; assert_eq "$bl" "" "doctor_warns_on_changed_files: no commit to compare with, no row"
+  mv .git "$TMPDIR/empty.git" && mv "$TMPDIR/hub.git" .git
+  git add -- $B && git commit -qm "browser files" -- $B || fail "doctor_warns_on_changed_files: commit the browser files"
+  bx clean; assert_eq "$bl" "" "doctor_warns_on_changed_files: clean, no row"
+  echo "# changed" >> bin/browser-extension-ids; bx "the id file edited"; warns "the id file edited" bin/browser-extension-ids
+  assert_eq "$(names)" "bin/browser-extension-ids " "doctor_warns_on_changed_files: only the edited file is named"
+  git add bin/browser-extension-ids; bx "staged, not committed"; warns "staged, not committed" bin/browser-extension-ids
+  git reset -q -- bin/browser-extension-ids && git checkout -q -- bin/browser-extension-ids; bx restored; assert_eq "$bl" "" "doctor_warns_on_changed_files: restored, no row"
+  for f in bin/browser-host bin/browser_host.py bin/browser_mcp.py; do echo "# changed" >> "$f"; done
+  bx "the host files edited"; warns "the host files edited" bin/browser-host bin/browser_host.py bin/browser_mcp.py
+  assert_eq "$(names)" "bin/browser-host bin/browser_host.py bin/browser_mcp.py " "doctor_warns_on_changed_files: the three host files, not the id file"
+  git checkout -q -- $B; bx restored; assert_eq "$bl" "" "doctor_warns_on_changed_files: restored, no row"
+  rm bin/browser_mcp.py; bx "a host file removed"; warns "a host file removed" bin/browser_mcp.py; git checkout -q -- bin/browser_mcp.py
+  # a link to the same bytes is still a change: what it points at can change later
+  mv bin/browser-host "$TMPDIR/host.real" && ln -s "$TMPDIR/host.real" bin/browser-host; bx "a link in place of the host"
+  warns "a link in place of the host" bin/browser-host; rm bin/browser-host; git checkout -q -- bin/browser-host
+  bx restored; assert_eq "$bl" "" "doctor_warns_on_changed_files: restored, no row"
+  # a file never committed: absent too, nothing to say; present, it is new since the last commit
+  git rm -q --cached bin/browser_mcp.py && git commit -qm "no mcp" && mv bin/browser_mcp.py "$TMPDIR/mcp.keep"
+  bx "not committed, not there"; assert_eq "$bl" "" "doctor_warns_on_changed_files: a file in neither, no row"
+  mv "$TMPDIR/mcp.keep" bin/browser_mcp.py; bx "there, never committed"; warns "there, never committed" bin/browser_mcp.py
+  mv .git "$TMPDIR/hub.git"; bx "not a git repo"; assert_eq "$bl" "" "doctor_warns_on_changed_files: not a git repo, no row"
+  mv "$TMPDIR/hub.git" .git
+}
+doctor_warns_on_changed_files
 echo ok
