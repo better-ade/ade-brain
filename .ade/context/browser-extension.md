@@ -390,6 +390,29 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   shares a tab only with the server that registered that folder and the person sees its code, and by Stop. A sandbox or
   a separate user for the agent is not part of BX10.
 
+## Automation mode (stories BX19, BX20)
+
+- The switch is one per hub id and folder, in the extension's storage under `|auto|<hub id>|<folder>`; only a stored
+  `true` is on. Only the popup page writes it (`{type: "automation", hub, folder, on}`), and only the person presses it:
+  no host message, command or hub file turns it on.
+- While on: any http or https site is allowed and the gate writes no rules; idle and screen lock do not end the share.
+  The person's Stop, the debugging bar's Cancel and switching it off end the share and switch it off. The agent's session
+  ending or closing the current tab ends the share and keeps the switch.
+- Commands: `auto_<command>` for every read and act, and `auto_tabs` `{action: list|open|switch|close, url, tab}`. Off,
+  each is refused: "automation mode is off for this folder; the person switches it on in the ADE Browser popup". Only the
+  shared tab and tabs the agent opened are ever attached, listed or closed; one is attached at a time. Tab refusals: "no
+  such tab of yours", "that is the only tab; it stays open", "the tab could not be opened", "that address is not an http
+  or https page", "the tab could not be attached". A tab a page opens is still closed (BX12).
+- `auto_press_key` of a printable key or Space checks the focus first, as `type` does: never into a password or secret
+  field.
+- Hub: one tool, `browser_auto` `{action, ...}`, sends only `auto_` commands. `templates/folder-settings.json` allows
+  `mcp__playwright__browser_auto`, so no prompt per act while the switch is on; every ask rule for the other tools stays.
+  The hub root's `.claude/settings.json` does not allow it. An existing folder gets the rule when the person runs
+  `bin/new --settings <folder>`.
+- Known limits: the switch is the only gate while on, so text on a page can lead the agent to act on the person's
+  signed-in sites with nobody asked; a tool that drives the person's screen could press the popup's switch; Enter can
+  submit a login form the browser autofilled. The extension must connect at browser start (`runtime.onStartup`) for BX18.
+
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node
 fails it), checks one passing top-level test per acceptance criterion, then scans the history with gitleaks. `extension/package.json` says `"type":"module"`.

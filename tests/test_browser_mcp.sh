@@ -34,7 +34,7 @@ assert r["capabilities"].get("tools") is not None and r["serverInfo"]["name"], r
 r = m.req("initialize", {"protocolVersion": "1999-01-01", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})["result"]
 assert r["protocolVersion"] in ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"), r   # one it supports
 tools = m.req("tools/list")["result"]["tools"]
-assert sorted(t["name"] for t in tools) == sorted($READS + $ACTS) and len(tools) == 9, tools
+assert sorted(t["name"] for t in tools) == sorted($READS + $ACTS + ("browser_auto",)) and len(tools) == 10, tools
 for t in tools:
     assert t["annotations"]["readOnlyHint"] is (t["name"] in $READS), t   # BX6: the acts are not read-only
     assert t["inputSchema"]["type"] == "object" and isinstance(t["inputSchema"].get("properties"), dict), t
@@ -308,15 +308,20 @@ tools = m.req("tools/list")["result"]["tools"]
 m.close()
 acts = [t["name"] for t in tools if t["annotations"]["readOnlyHint"] is not True]
 reads = [t["name"] for t in tools if t["annotations"]["readOnlyHint"] is True]
-assert sorted(acts) == sorted($ACTS) and sorted(reads) == sorted($READS), (acts, reads)
+assert sorted(acts) == sorted($ACTS + ("browser_auto",)) and sorted(reads) == sorted($READS), (acts, reads)
 for f in sys.argv[1:]:
     ask = json.load(open(f))["permissions"]["ask"]
     for srv in ("playwright", "plugin_browser_playwright"):
         for name in acts:
-            if name not in ("browser_navigate", "browser_navigate_back"):
+            if name not in ("browser_navigate", "browser_navigate_back", "browser_auto"):
                 assert "mcp__%s__%s" % (srv, name) in ask, "%s: %s does not ask first for %s" % (f, name, srv)
         for name in reads:
             assert "mcp__%s__%s" % (srv, name) not in ask, "%s: the read %s asks for %s" % (f, name, srv)
+# story BX20: the folder template allows browser_auto (the extension refuses it unless the person switched it on); no
+# other act is allowed, and the hub root's file does not allow it
+folder, root = (json.load(open(f))["permissions"] for f in sys.argv[1:])
+assert folder.get("allow") == ["mcp__playwright__browser_auto"], folder.get("allow")
+assert not any("browser_auto" in r for r in root.get("allow", [])), root.get("allow")
 PY
 }
 
@@ -738,6 +743,76 @@ assert u.close() == 2 and u.lines == [], "--test-launch is for tests only"
 PY
 }
 
-ALL="initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change late_command_not_run non_string_error_framed contract_lists_known_limits secret_shaped_text_refused act_results_fixed_text browser_opened_when_closed running_browser_not_reopened launch_commands"
+AUTO_OFF="automation mode is off for this folder; the person switches it on in the ADE Browser popup"
+
+auto_tool() {   # BX20: browser_auto sends only auto_ commands, with only that action's own arguments
+  kit <<PY || fail auto_tool
+$PRE
+WORDS = {"auto_click": "clicked", "auto_type": "typed", "auto_press_key": "pressed", "auto_select_option": "selected",
+         "auto_navigate": "navigated", "auto_navigate_back": "went back"}
+def answer(cmd, args, n):
+    if cmd in WORDS: return WORDS[cmd]
+    if cmd == "auto_tabs":
+        if args["action"] == "list":
+            return {"tabs": [{"tab": 7, "current": False, "site": "https://a.test"}, {"tab": 8, "current": True, "site": None}]}
+        return {"tab": args.get("tab", 8)}
+    assert cmd.startswith("auto_"), cmd
+    return page_answer()(cmd[5:], args, n)
+h = FakeHost(answer); m = Mcp(); m.init()
+calls = [({"action": "click", "ref": "e3"}, "auto_click", {"ref": "e3"}),
+         ({"action": "type", "ref": "e2", "text": "a@b.test", "submit": True}, "auto_type", {"ref": "e2", "text": "a@b.test", "submit": True}),
+         ({"action": "press_key", "key": "Enter"}, "auto_press_key", {"key": "Enter"}),
+         ({"action": "select_option", "ref": "e4", "values": ["ph"]}, "auto_select_option", {"ref": "e4", "values": ["ph"]}),
+         ({"action": "navigate", "url": "https://a.test/x"}, "auto_navigate", {"url": "https://a.test/x"}),
+         ({"action": "navigate_back"}, "auto_navigate_back", {}),
+         ({"action": "tab_open", "url": "https://b.test"}, "auto_tabs", {"action": "open", "url": "https://b.test"}),
+         ({"action": "tab_switch", "tab": 7}, "auto_tabs", {"action": "switch", "tab": 7}),
+         ({"action": "tab_close", "tab": 8}, "auto_tabs", {"action": "close", "tab": 8})]
+for a, cmd, sent in calls:
+    ok(m.call("browser_auto", a))
+    assert (h.cmds[-1]["cmd"], h.cmds[-1]["args"]) == (cmd, sent), (a, h.cmds[-1])
+t = ok(m.call("browser_auto", {"action": "tabs"}))
+assert "tab 7 https://a.test" in t and "tab 8 (current)" in t, t
+assert (h.cmds[-1]["cmd"], h.cmds[-1]["args"]) == ("auto_tabs", {"action": "list"}), h.cmds[-1]
+ok(m.call("browser_auto", {"action": "snapshot"})); assert h.cmds[-1]["cmd"] == "auto_snapshot", h.cmds[-1]
+ok(m.call("browser_auto", {"action": "wait_for", "time": 0})); assert h.cmds[-1]["cmd"] == "auto_snapshot", h.cmds[-1]
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+auto_checks() {   # BX20: refused here, before anything is sent
+  kit <<PY || fail auto_checks
+$PRE
+h = FakeHost(page_answer()); m = Mcp(); m.init()
+for a in [{}, {"action": "evaluate"}, {"action": 3}, {"action": ["click"]}, {"action": "click"},
+          {"action": "click", "ref": "e1", "url": "https://a.test"}, {"action": "tabs", "tab": 7},
+          {"action": "tab_open"}, {"action": "tab_switch", "tab": "7"}, {"action": "tab_close", "tab": True},
+          {"action": "snapshot", "ref": "e1"}, {"action": "type", "ref": "e2", "text": "ghp_" + "a1B2" * 9},
+          {"action": "press_key", "key": "sk-ant-" + "a1B2c3" * 3}]:
+    failed(m.call("browser_auto", a))
+assert h.cmds == [], h.cmds
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+auto_refused() {   # BX20: with the switch off every action is refused in the extension's words, shown as they are
+  kit "$AUTO_OFF" <<PY || fail auto_refused
+$PRE
+OFF = sys.argv[1]
+def answer(cmd, args, n):
+    raise Err(OFF)
+h = FakeHost(answer); m = Mcp(); m.init()
+for a in [{"action": "snapshot"}, {"action": "screenshot"}, {"action": "wait_for", "time": 0}, {"action": "click", "ref": "e1"},
+          {"action": "tabs"}, {"action": "tab_open", "url": "https://a.test"}]:
+    failed(m.call("browser_auto", a), OFF)
+assert all(c["cmd"].startswith("auto_") for c in h.cmds), h.cmds
+assert m.close() == 0 and m.bad is None
+h.stop()
+PY
+}
+
+ALL="auto_tool auto_checks auto_refused initialize_and_list page_text_framed_and_capped screenshot_saved_in_folder wait_for_text_and_time no_extension_message stdlib_and_quiet_stdout snapshot_secrets_masked reconnects_after_host_restart socket_dir_checked acts_covered_by_rules act_tools_send_fixed_commands act_never_resent secret_pattern_linear title_and_url_masked_before_cut screenshot_refuses_a_link_mid_path format_characters_replaced wait_never_matches_masked_text contract_records_the_change late_command_not_run non_string_error_framed contract_lists_known_limits secret_shaped_text_refused act_results_fixed_text browser_opened_when_closed running_browser_not_reopened launch_commands"
 for t in ${@:-$ALL}; do reset; "$t"; done
 echo ok

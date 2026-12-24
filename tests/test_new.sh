@@ -70,6 +70,13 @@ both_files_agree() {   # BX10 AC2: the same subjects (paths and Bash fragments) 
 }
 ask_rules_present; both_files_agree
 
+# story BX20: a folder allows the automation mode tool (the extension refuses it unless the person switched it on), a new
+# folder and one re-rendered by --settings
+auto_allow() { python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["permissions"].get("allow",[]); sys.exit(0 if a.count("mcp__playwright__browser_auto")==1 else 1)' "$1"; }
+auto_allow projects/demo/.claude/settings.json || fail "auto_allow: a folder bin/new renders"
+bin/new --settings projects/demo >/dev/null || fail "auto_allow: bin/new --settings failed"
+auto_allow projects/demo/.claude/settings.json || fail "auto_allow: bin/new --settings"
+
 # story P1: --repo fills the folder's Code table from the repo itself; the checkout is only read
 P="$(mktemp -d)"; export AGENT_STATE="$P/state"
 printf '%s\n' "HUB_NAME=p1-hub" "HUB_OWNER='Sam Lee'" "HUB_REPOS=acme/infra" > hub.conf
