@@ -5,6 +5,10 @@
 # ask-first rules stay unchanged (no form submit, purchase or message without the owner's word).
 #   run <folder>            the folder's MCP server: execs the pinned Playwright MCP (browser_mcp_pkg) with that folder's
 #                           arguments; each folder's .mcp.json (bin/new) names it as its `playwright` server
+#                           A folder whose committed hub.conf has HUB_BROWSER_REAL_<KEY>=chrome|brave uses the person's
+#                           own browser instead (story BX7): run execs bin/browser_mcp.py (no Node, no Chromium). Any
+#                           other value, or a profile switch too: exit 2. No screen, or a settings.json without the four
+#                           navigate ask rules (bin/new --settings <folder>): exit 1
 #   mcp <folder>            those arguments, one JSON object {"args": [...]}: headless Chromium (a window on an ADE
 #                           Computer's desktop: browser_desktop, story V6); --isolated (no logins) by
 #                           default; --user-data-dir <its profile> (and a --config keeping Chromium's disk cache in it)
@@ -31,6 +35,10 @@
 set -u; [ "${AGENT_PLATFORM_TEST:-}" = 1 ] || unset HUB
 BROWSER_DESKTOP_SW="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; printf %s "${HUB_BROWSER_DESKTOP:-off}"' _ "${HUB:-$(cd "$(dirname "$0")/.." && pwd)}/hub.conf" 2>/dev/null)"
 readonly BROWSER_DESKTOP_SW   # read before lib.sh sources .local/hub.conf: nothing there can reach it (story V6)
+# story BX7: the same way for the person's own browser: HUB_BROWSER_REAL_<folder> from the committed hub.conf only
+BROWSER_REAL_SW=""   # $2 is the folder of run and mcp; only a folder's name is looked up: ${!v} evaluates a subscript
+[[ "${2:-}" =~ ^(projects|ops)/[a-z0-9][a-z0-9-]*$ ]] && BROWSER_REAL_SW="$(/usr/bin/env -i /bin/bash -c '[ ! -f "$1" ] || . "$1" >/dev/null 2>&1; v="HUB_BROWSER_REAL_$2"; printf %s "${!v:-}"' _ "${HUB:-$(cd "$(dirname "$0")/.." && pwd)}/hub.conf" "$(printf '%s' "${2:-}" | tr 'a-z/-' 'A-Z__')" 2>/dev/null)"
+readonly BROWSER_REAL_SW
 . "$(dirname "$0")/lib.sh"; H="$(hub_root)"
 USAGE="usage: bin/browser run <folder> | mcp <folder> | login <folder> <url> | forget <folder> | install | status | extension install [--chromium] | extension status"
 folder() { [[ "${1:-}" =~ ^(projects|ops)/[a-z0-9][a-z0-9-]*$ ]] && [ -f "$H/$1/ACCESS.md" ] || { echo "browser: no folder '${1:-}'" >&2; exit 2; }; }
@@ -59,8 +67,17 @@ except OSError: sys.exit(1)' "$1"; }
 listening() { python3 -c 'import socket, sys
 try: socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=1).close()
 except OSError: sys.exit(1)' "$1"; }
-# mcp_args <folder>: ARGS, the Playwright MCP arguments for that folder
-mcp_args() { local o p; o="$(out_dir "$1")" || exit 1; ARGS=(--browser chromium)
+# mcp_args <folder>: ARGS, the MCP server's arguments for that folder; REAL=1 when it is bin/browser_mcp.py's
+mcp_args() { local o p r="$BROWSER_REAL_SW"; REAL=""
+  case "$r" in ""|chrome|brave) ;;   # story BX7: a typo is an error, not "off"
+    *) echo "browser: $(browser_real_var "$1") must be chrome or brave, not \"$r\"" >&2; exit 2 ;; esac
+  if [ -n "$r" ]; then
+    ! browser_profile_on "$1" || { echo "browser: $1 has both $(browser_profile_var "$1") and $(browser_real_var "$1"); keep one" >&2; exit 2; }
+    has_screen || { echo "browser: $1 uses your own $r, which needs a screen; this computer has none" >&2; exit 1; }
+    browser_real_asks check "$H/$1/.claude/settings.json" || { echo "browser: $1 lacks the navigate ask rules; run bin/new --settings $1" >&2; exit 1; }; fi
+  o="$(out_dir "$1")" || exit 1
+  [ -z "$r" ] || { REAL=1; ARGS=(--folder "$1" --browser "$r" --output-dir "$o"); return 0; }
+  ARGS=(--browser chromium)
   browser_desktop || ARGS+=(--headless)   # an ADE Computer, HUB_BROWSER_DESKTOP=on: a window the person watches (story V6)
   if browser_profile_on "$1"; then p="$(browser_profile_dir "$1")" || exit 1
     # Chromium keeps its disk cache in the profile (not ~/.cache), so forget deletes it too
@@ -85,6 +102,7 @@ hold() { local END why="closed" t0 r eof=0 s0=$SECONDS; END=$(( $(date +%s) + SE
 case "${1:-}" in
   install) [ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }; browser_ensure && echo "browser: Chromium is installed" ;;
   run) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
+    [ -z "$REAL" ] || exec python3 -I "$H/bin/browser_mcp.py" "${ARGS[@]}"   # story BX7: no Node, no Chromium of ours
     browser_ensure || exit 1; hub_node_path; exec npx -y "$(browser_mcp_pkg)" "${ARGS[@]}" ;;
   mcp) [ $# -eq 2 ] || { echo "$USAGE" >&2; exit 2; }; folder "$2"; mcp_args "$2"
     python3 -c 'import json, sys; print(json.dumps({"args": sys.argv[1:]}))' "${ARGS[@]}" ;;

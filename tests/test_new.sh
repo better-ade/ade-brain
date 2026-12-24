@@ -144,5 +144,11 @@ bin/new projects/x --repo >/dev/null 2>&1; assert_eq "$?" "2" "--repo needs a va
 # AC6: the checkouts are only read
 assert_eq "$(snap "$P/api")" "$API_BEFORE" "the api checkout unchanged"
 assert_eq "$(snap "$P/web")" "$WEB_BEFORE" "the web checkout unchanged"
+# story BX7: a new folder on the person's own browser is born with the navigate rules
+echo 'HUB_BROWSER_REAL_PROJECTS_OWN=chrome' >> hub.conf
+bin/new projects/own >/dev/null || fail "bin/new with the switch"
+assert_contains projects/own/.claude/settings.json '"mcp__playwright__browser_navigate"' "born asking"
+(unset DISPLAY WAYLAND_DISPLAY; AGENT_PLATFORM=linux AGENT_PLATFORM_TEST=1 bin/browser mcp projects/own >/dev/null 2>&1); assert_eq "$?" 1 "no screen"
+
 rm -f hub.conf
 echo ok

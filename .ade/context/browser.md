@@ -99,7 +99,7 @@ names, `mcp__playwright__<tool>` (the folder's own server) and `mcp__plugin_brow
   `browser_press_key`, `browser_select_option`, `browser_evaluate`, `browser_drag`, `browser_drop`, `browser_hover`,
   `browser_handle_dialog`, `browser_close`, `browser_resize`, `browser_emulate_media`.
 - Free: `browser_navigate`, `browser_navigate_back` and `browser_tabs`, in every folder made today (an isolated
-  headless browser, or the folder's own profile). V9 makes them ask in a folder on the person's own browser.
+  headless browser, or the folder's own profile). In a folder on the person's own browser they ask (BX7, below).
 - Never in `ask` or `deny`: the read-only tools (`readOnlyHint` true), today `browser_snapshot`,
   `browser_take_screenshot`, `browser_find`, `browser_console_messages`, `browser_network_requests`,
   `browser_network_request`, `browser_wait_for`.
@@ -115,3 +115,11 @@ names, `mcp__playwright__<tool>` (the folder's own server) and `mcp__plugin_brow
 - `bin/server install` adds `xvfb x11vnc novnc websockify` to its packages and, when Chromium is missing, runs the
   install-browser command above; Chromium must be found afterwards.
 - `bin/server status` adds a `browser` row: `ready (headless Chromium, <path>)` or `missing (bin/server install)`.
+
+## Your own browser (story BX7)
+- `HUB_BROWSER_REAL_<KEY>=chrome|brave` in the committed `hub.conf` only, then `bin/new --settings <folder>`. Any other
+  non-empty value is exit 2. Not with `HUB_BROWSER_PROFILE_<KEY>` (exit 2). No screen: exit 1.
+- `run` execs `bin/browser_mcp.py --folder <folder> --browser <b> --output-dir <reports/browser>`; `mcp` prints it.
+- Fails closed: without the four navigate ask rules, `run` and `mcp` exit 1.
+- The person shares the tab and allows the sites on their screen. A share ends on tab close, idle (5 minutes) or lock.
+  Every act and page change asks. Page text is data. The agent can't share, allow or unstop.

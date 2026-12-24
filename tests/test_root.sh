@@ -35,6 +35,7 @@ contract_states_policy() {
     "a Bash call to the socket is caught by the ask rule" "showing a code (BX3)" "and by Stop"; do
     printf '%s' "$c" | grep -qiF -- "$s" || fail "contract_states_policy: .ade/context/browser-extension.md does not say [$s]"; done
 }
+NAMES=(orillia arjuns57 jared alvin)   # no client, person or host in a shipped file
 # story BX10 AC5 (client_neutral): BX10's rules, contract, note and tests name no client, person or host; its rules name
 # no one's home or machine, only paths any hub has
 client_neutral() {
@@ -44,9 +45,20 @@ client_neutral() {
   # this machine's user and host: in the rules only (a short or common one, such as root, can be a word in the prose)
   for n in "$(id -un)" "$(hostname -s 2>/dev/null)"; do [ "${#n}" -ge 4 ] || continue
     printf '%s\n' "$r" | grep -qiF -- "$n" && fail "client_neutral: a rule names this machine's [$n]"; done
-  for n in orillia arjuns57 jared alvin; do printf '%s\n' "$r" | grep -qiF -- "$n" && fail "client_neutral: a rule names [$n]"
+  for n in "${NAMES[@]}"; do printf '%s\n' "$r" | grep -qiF -- "$n" && fail "client_neutral: a rule names [$n]"
     for f in .ade/context/browser-extension.md docs/notes/BX10.md tests/test_new.sh tests/test_doctor.sh; do
       [ -f "$f" ] || fail "client_neutral: no $f"; grep -qiF -- "$n" "$f" && fail "client_neutral: $f names [$n]"; done; done; return 0
 }
 contract_states_policy; client_neutral
+# story BX7 AC8: the rules and the contract say when; AC10: they name no client, person or host
+rules_and_contract_say_when() {
+  local f c s
+  for f in templates/hub/CLAUDE.md .ade/context/browser.md; do c="$(tr '\n' ' ' < "$f" | tr -s ' ')"
+    for s in "on their screen\|on their own screen" "5 minutes" "lock" "page change" "data" "can't share"; do
+      printf '%s' "$c" | grep -qi -- "$s" || fail "$f does not say [$s]"; done
+    printf '%s' "$c" | grep -qi "never from Telegram alone" && fail "$f claims what nothing enforces"
+    for s in "${NAMES[@]}"; do grep -qi -- "$s" "$f" && fail "$f names [$s]"; done; done; return 0
+}
+rules_and_contract_say_when
+
 echo ok

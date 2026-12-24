@@ -55,14 +55,18 @@ open(sys.argv[2], "w").write(s)
 PY
   echo "made $2"
 }
+# story BX7: a folder on the person's own browser asks before navigate and navigate_back
+real_asks() { local v; v="$(browser_real_var "$F")"; case "${!v:-}" in chrome|brave) browser_real_asks add "$H/$F/.claude/settings.json" || exit 1 ;; esac; }
 if [ "$SETTINGS" = 1 ]; then
   for S in "$H/$F/.claude/settings.json" "$H/$F/.mcp.json"; do
     if [ -f "$S" ]; then cp -p "$S" "$S.bak" || { echo "new: could not copy $S to $S.bak" >&2; exit 1; }; rm -f "$S"; fi; done
   put folder-settings.json "$F/.claude/settings.json"; put folder-mcp.json "$F/.mcp.json"
+  real_asks
   folder_local_write "$F" >/dev/null || exit 1; exit 0
 fi
 put CLAUDE.md "$F/CLAUDE.md"; put ACCESS.md "$F/ACCESS.md"; put STATE.md "$F/STATE.md"
 put MEMORY.md "$F/memory/MEMORY.md"; put folder-settings.json "$F/.claude/settings.json"; put folder-mcp.json "$F/.mcp.json"
+real_asks
 # this machine's part (the hub's CLAUDE.md excluded): gitignored, written for this hub's path (story I1)
 folder_local_write "$F" >/dev/null || exit 1
 put agent.md ".claude/agents/$AGENT.md"

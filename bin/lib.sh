@@ -662,13 +662,13 @@ method_repo() { echo "${AGENT_METHOD_REPO:-https://github.com/better-ade/ade-met
 # the template (ade-brain) a hub takes its releases from (story U1, ADR 0008); .ade/template.json's repo wins in bin/update
 template_repo() { echo "${AGENT_TEMPLATE_REPO:-https://github.com/better-ade/ade-brain}"; }
 # the keys only the committed hub.conf sets (never the environment, never .local/hub.conf)
-hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD HUB_BROWSER_DESKTOP $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); }
+hub_policy_vars() { echo HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD HUB_BROWSER_DESKTOP $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_) $(compgen -v HUB_BROWSER_REAL_); }
 # hub.conf (written by bin/init): who this agent is and what it can reach. Names and locations only, never secrets.
 # AGENT_* environment variables override it (tests use them). Provider choice, role tables, hub ownership, HUB_AGENT_ANTHROPIC_KEY,
 # HUB_PASTE_GUARD (bin/paste-guard, story K2), HUB_OP_VAULT (the 1password store, story OP1) and HUB_BROWSER_DESKTOP (story V6)
 # come only from hub.conf.
 unset HUB_PROVIDER HUB_PROVIDERS_ALLOWED HUB_OWNED_BY_OWNER HUB_GEMINI_CLIENT_APPROVED HUB_AGENT_ANTHROPIC_KEY HUB_SECRET_STORE HUB_OP_VAULT HUB_PASTE_GUARD HUB_BROWSER_DESKTOP
-for _v in $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_); do unset "$_v"; done; unset _v   # role tables and browser profile switches too
+for _v in $(compgen -v HUB_ROLE_) $(compgen -v HUB_BROWSER_PROFILE_) $(compgen -v HUB_BROWSER_REAL_); do unset "$_v"; done; unset _v   # role tables and browser switches too
 unset HUB_ADE_INSTALL   # story T1: the ade install switch comes from hub.conf / .local/hub.conf only
 unset HUB_UPDATE   # story U1: auto|ask|off comes from hub.conf / .local/hub.conf only
 unset HUB_USER   # story L1: <user> comes from hub.conf or the system user, never the environment
@@ -1133,6 +1133,26 @@ browser_profile_key() { echo "${1/\//-}"; }
 # browser_profile_var <folder>: HUB_BROWSER_PROFILE_<key upper-case, - as _> (projects/acme -> ..._PROJECTS_ACME)
 browser_profile_var() { printf 'HUB_BROWSER_PROFILE_%s' "$(browser_profile_key "$1" | tr 'a-z-' 'A-Z_')"; }
 browser_profile_on() { local v; v="$(browser_profile_var "$1")"; [ "${!v:-}" = 1 ]; }
+# the person's own browser (story BX7): HUB_BROWSER_REAL_<KEY>=chrome|brave
+browser_real_var() { printf 'HUB_BROWSER_REAL_%s' "$(browser_profile_key "$1" | tr 'a-z-' 'A-Z_')"; }
+has_screen() { [ "$(platform)" = macos ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+# browser_real_asks add|check <settings.json>: navigate and navigate_back ask, under both server names
+browser_real_asks() { python3 -I - "$1" "$2" <<'PY'
+import json, sys
+mode, path = sys.argv[1:]
+want = ["mcp__%s__browser_%s" % (s, t) for s in ("playwright", "plugin_browser_playwright") for t in ("navigate", "navigate_back")]
+try:
+    d = json.load(open(path)); ask = d["permissions"]["ask"]
+    assert isinstance(ask, list)
+except Exception:
+    sys.exit(1)
+missing = [r for r in want if r not in ask]
+if mode == "check":
+    sys.exit(1 if missing else 0)
+if missing:
+    ask.extend(missing); json.dump(d, open(path, "w"), indent=2); open(path, "a").write("\n")
+PY
+}
 browser_profile_path() { echo "$(browser_root)/$(browser_profile_key "$1")"; }
 # browser_mcp_pkg: the one pinned Playwright MCP: bin/browser run execs it, bin/server installs its own Playwright's Chromium
 browser_mcp_pkg() { echo "@playwright/mcp@0.0.84"; }
@@ -1448,7 +1468,7 @@ machine_conf_keys() { echo HUB_CLAUDE HUB_CLAUDE_CONFIG_DIR HUB_REMOTE_KEY HUB_B
 local_conf_header() {
   echo "# .local/hub.conf: this machine's values (story I1, .ade/context/per-machine.md). Never committed (.gitignore)."
   echo "# Read after hub.conf, so a key here wins; the shared policy (HUB_PROVIDER, HUB_PROVIDERS_ALLOWED, HUB_OWNED_BY_OWNER,"
-  echo "# HUB_GEMINI_CLIENT_APPROVED, HUB_AGENT_ANTHROPIC_KEY, HUB_SECRET_STORE, HUB_ROLE_*, HUB_BROWSER_PROFILE_*) is read"
+  echo "# HUB_GEMINI_CLIENT_APPROVED, HUB_AGENT_ANTHROPIC_KEY, HUB_SECRET_STORE, HUB_ROLE_*, HUB_BROWSER_PROFILE_*, HUB_BROWSER_REAL_*) is read"
   echo "# from hub.conf only. Names and paths, never secrets."
   echo "# HUB_CLAUDE (claude command), HUB_CLAUDE_CONFIG_DIR (empty: CLAUDE_CONFIG_DIR, else ~/.claude), HUB_REMOTE_KEY (ssh key"
   echo "# path), HUB_BRAIN_PATHS (extra paths for bin/brain), HUB_USER (this person's slug, bin/learn)."

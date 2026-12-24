@@ -14,8 +14,8 @@ storage key (BX2), the host and socket (BX3), the read commands and the MCP serv
   file; the first is the unpacked build's.
 - Native host name `dev.ade.browser` (`HOST` in `extension/background.js`); the service worker connects with
   `chrome.runtime.connectNative` when it starts. Messages are JSON objects, one per native-messaging frame.
-- Permissions: exactly `debugger`, `storage`, `nativeMessaging`, `activeTab`, `idle`. No host permissions, content
-  scripts, `externally_connectable`, `update_url` or web-accessible resources.
+- Permissions: exactly `debugger`, `storage`, `nativeMessaging`, `activeTab`, `idle`, `declarativeNetRequest`. No
+  host permissions, content scripts, `externally_connectable`, `update_url` or web-accessible resources.
 
 ## Extension to host
 - `{"type":"hello","browser":"chrome"|"brave"}` first, on connect. `brave` when `navigator.userAgentData.brands` names
@@ -178,7 +178,7 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   same content again is left as it is ("already in place"). `status` lists each folder: `none`, `this hub`, `another hub
   (<path>)`, `a link, not followed` or `unreadable (<why>)`.
 - The platform is `--platform`, else `sys.platform`; `browser_host.py` reads no platform variable. Other platforms: exit
-  1, "macOS and Linux only". No uninstall (it needs the owner's yes), doctor lines (BX7) or ask rules (BX10).
+  1, "macOS and Linux only". No uninstall (it needs the owner's yes). Doctor lines: BX7. Ask rules: BX10.
 
 ## Read commands (story BX5)
 - **Extension** (`extension/read.js`, `READ_COMMANDS`; both run under BX2's guard, before and after):
@@ -321,7 +321,8 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   sent again: take a new snapshot to see whether it happened`, and the act is not sent again. Reads keep BX5's one resend.
 - **Ask rules**: `browser_click`, `browser_type`, `browser_press_key`, `browser_select_option` are in `permissions.ask` for
   `mcp__playwright__` and `mcp__plugin_browser_playwright__` in `templates/folder-settings.json` and
-  `.claude/settings.json` (V9a); `browser_navigate` and `browser_navigate_back` get theirs in BX7. No read asks.
+  `.claude/settings.json` (V9a); `browser_navigate` and `browser_navigate_back` are added by `bin/new` to a folder on the
+  person's own browser (BX7). No read asks.
 
 ## Checks before an act (story BX9)
 - **Fixed functions** (`FIXED_FUNCTIONS` in `extension/cdp-policy.js`; `Runtime.callFunctionOn` on the ref's item with

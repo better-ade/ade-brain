@@ -116,4 +116,21 @@ doctor_warns_on_changed_files() {
   mv "$TMPDIR/hub.git" .git
 }
 doctor_warns_on_changed_files
+# story BX7 doctor_names_real_browser
+doctor_names_real_browser() {
+  local EH; EH="$(mktemp -d)"; mkdir -p "$EH/.config/google-chrome"; bin/new projects/own >/dev/null 2>&1
+  row() { HOME="$EH" XDG_CONFIG_HOME="$EH/.config" AGENT_PLATFORM=linux AGENT_PLATFORM_TEST=1 DISPLAY="${1-:0}" WAYLAND_DISPLAY= DOCTOR_OFFLINE=1 bin/doctor | grep -E '^[A-Z]+ +own browser '; }
+  assert_eq "$(row)" "" "no switch, no row"
+  echo 'HUB_BROWSER_REAL_PROJECTS_OWN=chrome' >> hub.conf
+  row | grep -q '^WARN.*projects/own: chrome.*no host manifest.*bin/new --settings projects/own' || fail "warns: $(row)"
+  HOME="$EH" XDG_CONFIG_HOME="$EH/.config" python3 -I bin/browser_host.py --extension install --platform linux >/dev/null || fail "install"
+  bin/new --settings projects/own >/dev/null
+  row | grep -qE '^OK +own browser +projects/own: chrome$' || fail "OK: $(row)"
+  row "" | grep -q 'no screen' || fail "no screen"
+  cp bin/browser-extension-ids "$EH/ids"; echo bad >> bin/browser-extension-ids; row | grep -q 'malformed' || fail "bad ids"; cp "$EH/ids" bin/browser-extension-ids
+  sed -i.b "s|\"path\": *\"[^\"]*\"|\"path\": \"/elsewhere/bin/browser-host\"|" "$EH/.config/google-chrome/NativeMessagingHosts/dev.ade.browser.json"
+  row | grep -q 'no host manifest for this hub' || fail "another hub"; rm -rf "$EH"
+}
+doctor_names_real_browser
+
 echo ok

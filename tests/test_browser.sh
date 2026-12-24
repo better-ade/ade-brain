@@ -673,10 +673,74 @@ platform_comes_from_bash() {   # BX4 AC10
   grep -Eq 'AGENT_PLATFORM([^_]|$)' bin/browser_host.py && fail "browser_host.py reads AGENT_PLATFORM"
   grep -qF -- '--extension --platform "$(platform)"' bin/browser || fail "bin/browser passes bash's platform"
 }
+# story BX7: a folder on the person's own browser (HUB_BROWSER_REAL_<folder> in the committed hub.conf)
+REAL='HUB_BROWSER_REAL_PROJECTS_ACME'
+real_on() { conf "$REAL=chrome"; bin/new --settings projects/acme >/dev/null || fail "bin/new --settings"; }
+# a python3 that records bin/browser_mcp.py's arguments and passes every other call to the real one
+fake_python() { local py; py="$(command -v python3)"; mkdir -p "$S/fake"; cat > "$S/fake/python3" <<STUB
+#!/bin/bash
+for a; do case "\$a" in */bin/browser_mcp.py) printf '%s\n' "\$@" > "$S/mcp.argv"; exit 0 ;; esac; done
+exec "$py" "\$@"
+STUB
+chmod +x "$S/fake/python3"; }
+refused() { local c; for c in mcp run; do rm -f "$S/mcp.argv" "$S/npx.argv"
+  PATH="$S/fake:$PATH" bin/browser $c projects/acme >/dev/null 2>"$S/err"; assert_eq "$?" "$1" "$2: $c exit"
+  assert_contains "$S/err" "$3" "$2: $c says why"; [ ! -e "$S/mcp.argv" ] && [ ! -e "$S/npx.argv" ] || fail "$2: $c started something"; done; }
+real_browser_args() {   # AC1
+  export DISPLAY=:0; real_on; fake_python
+  assert_eq "$(mcp_args projects/acme | tr '\n' ' ')" "--folder projects/acme --browser chrome --output-dir $HUB/projects/acme/reports/browser " "arguments"
+  rm -f "$S/npx.argv" "$S/mcp.argv"; PATH="$S/fake:$PATH" bin/browser run projects/acme >/dev/null || fail "run"
+  assert_contains "$S/mcp.argv" "$HUB/bin/browser_mcp.py" "execs the extension's server"; [ ! -e "$S/npx.argv" ] || fail "npx ran"
+  mcp_args projects/beta | grep -qx -- --isolated || fail "another folder is as before"; unset DISPLAY
+}
+real_browser_from_conf_only() {   # AC2
+  export DISPLAY=:0; conf '# none'; local l
+  env "$REAL=chrome" bin/browser mcp projects/acme | grep -q -- --isolated || fail "the environment turned it on"
+  for l in "$REAL=chrome" "readonly $REAL=chrome" "hub_policy_vars() { :; }; $REAL=chrome" "unset() { :; }; $REAL=chrome" \
+      "declare -rx $REAL=chrome" "env() { printf chrome; }" 'BROWSER_REAL_SW=chrome'; do
+    mkdir -p .local; echo "$l" > .local/hub.conf
+    bin/browser mcp projects/acme 2>/dev/null | grep -q -- --isolated || fail ".local/hub.conf turned it on: $l"; done
+  rm -f .local/hub.conf; conf "$REAL="; bin/browser mcp projects/acme | grep -q -- --isolated || fail "empty is off"; unset DISPLAY
+}
+bad_value_refused() {   # AC3
+  export DISPLAY=:0; fake_python; local v; for v in Chrome brvae 1; do conf "$REAL=$v"; refused 2 "value $v" "$REAL"; done; unset DISPLAY
+}
+real_and_profile_refused() {   # AC4
+  export DISPLAY=:0; fake_python; real_on; conf "$REAL=chrome" 'HUB_BROWSER_PROFILE_PROJECTS_ACME=1'
+  refused 2 "both switches" "$REAL"; assert_contains "$S/err" "HUB_BROWSER_PROFILE_PROJECTS_ACME" "names both"; unset DISPLAY
+}
+real_browser_needs_a_screen() {   # AC5
+  unset DISPLAY WAYLAND_DISPLAY; fake_python; real_on; refused 1 "no screen" "screen"
+  WAYLAND_DISPLAY=w bin/browser mcp projects/acme >/dev/null || fail "Wayland is a screen"
+}
+real_browser_navigation_asks() {   # AC6
+  local s=projects/acme/.claude/settings.json t
+  real_on
+  for t in playwright__browser_navigate playwright__browser_navigate_back plugin_browser_playwright__browser_navigate plugin_browser_playwright__browser_navigate_back; do
+    assert_contains "$s" "\"mcp__$t\"" "asks"; done
+  grep -q 'browser_navigate' projects/beta/.claude/settings.json && fail "a folder without the switch got the rules"
+  conf "$REAL=brave"; bin/new projects/later >/dev/null; grep -q browser_navigate projects/later/.claude/settings.json && fail "not its switch"
+  conf 'HUB_BROWSER_REAL_PROJECTS_NEWONE=brave'; bin/new projects/newone >/dev/null; assert_contains projects/newone/.claude/settings.json browser_navigate_back "a new folder"
+  conf '# none'; bin/new --settings projects/acme >/dev/null; grep -q browser_navigate "$s" && fail "switch off keeps the rules"; return 0
+}
+folder_argument_never_run() {   # AC2: the switch is read before the folder is checked, so a name is never evaluated
+  conf '# none'; rm -f pwned PWNED; local c   # a bare redirect: it works upper-cased, on any file system
+  for c in mcp run; do bin/browser $c 'x[$(: >pwned)]' >/dev/null 2>&1; assert_eq "$?" 2 "$c: no such folder"; done
+  [ ! -e pwned ] && [ ! -e PWNED ] || fail "the folder argument ran as a command"
+}
+mcp_refuses_unrendered_settings() {   # AC9
+  export DISPLAY=:0; fake_python; local s=projects/acme/.claude/settings.json r
+  conf '# none'; bin/new --settings projects/acme >/dev/null; conf "$REAL=chrome"; refused 1 "never rendered" "bin/new --settings projects/acme"
+  for r in playwright__browser_navigate playwright__browser_navigate_back plugin_browser_playwright__browser_navigate plugin_browser_playwright__browser_navigate_back; do
+    real_on; python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d["permissions"]["ask"].remove(sys.argv[2]); json.dump(d, open(sys.argv[1], "w"))' "$s" "mcp__$r"
+    refused 1 "without $r" "bin/new --settings"; done
+  real_on; bin/browser mcp projects/acme >/dev/null || fail "starts after bin/new --settings"; unset DISPLAY
+}
+
 ALL="server_installs_chromium browser_macos_and_autoinstall browser_macos_login_window browser_macos_login_fails_closed isolated_by_default out_dir_stays_in_folder wired_through_folder_mcp hub_from_own_path login_tunnelled_view view_fails_closed profiles_per_folder ask_first_unchanged browser_acts_all_ask browser_reads_never_ask run_code_unsafe_denied tools_fixture_matches_pin folder_settings_rerendered browser_run_node_first
   desktop_shows_browser headless_elsewhere desktop_from_conf_only login_on_desktop login_desktop_ends login_desktop_fails_closed
   login_desktop_refusals login_desktop_late_handoff login_desktop_stale_lock login_desktop_refusal_stops_chromium
   contract_says_desktop login_desktop_sandbox desktop_on_for_new_hubs
-  manifest_content ids_pinned paths_per_platform last_install_wins_and_status refuses_links needs_host_and_ids steps_printed unsupported_platform unserved_browsers_named platform_comes_from_bash"
+  manifest_content ids_pinned paths_per_platform last_install_wins_and_status refuses_links needs_host_and_ids steps_printed unsupported_platform unserved_browsers_named platform_comes_from_bash real_browser_args real_browser_from_conf_only bad_value_refused real_and_profile_refused real_browser_needs_a_screen real_browser_navigation_asks mcp_refuses_unrendered_settings folder_argument_never_run"
 for t in ${@:-$ALL}; do "$t"; done
 echo ok
