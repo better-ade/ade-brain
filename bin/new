@@ -8,6 +8,7 @@
 # bin/new --settings <folder>: re-renders only that existing folder's .claude/settings.json and .mcp.json from the
 # templates (hooks and permissions added since the folder was made, story C6; the browser override, story V3), after
 # copying each old file to <file>.bak (gitignored).
+# HUB_BROWSER_AUTO_<FOLDER>=1 in hub.conf (story BX20): that folder's settings also allow browser_auto (automation mode).
 # .mcp.json: the folder's `playwright` MCP server, <hub>/bin/browser run <folder> (its browser profile and output folder).
 # Both name the hub as "$CLAUDE_PROJECT_DIR"/../.. (story I1, .ade/context/per-machine.md), so they hold on any path; the
 # one machine path, the hub's CLAUDE.md in claudeMdExcludes, goes to the gitignored .claude/settings.local.json
@@ -57,16 +58,18 @@ PY
 }
 # story BX7: a folder on the person's own browser asks before navigate and navigate_back
 real_asks() { local v; v="$(browser_real_var "$F")"; case "${!v:-}" in chrome|brave) browser_real_asks add "$H/$F/.claude/settings.json" || exit 1 ;; esac; }
+# story BX20: only a folder the person opted in allows the automation mode tool
+auto_opt() { local v; v="$(browser_auto_var "$F")"; [ "${!v:-}" != 1 ] || browser_auto_allow "$H/$F/.claude/settings.json" || exit 1; }
 if [ "$SETTINGS" = 1 ]; then
   for S in "$H/$F/.claude/settings.json" "$H/$F/.mcp.json"; do
     if [ -f "$S" ]; then cp -p "$S" "$S.bak" || { echo "new: could not copy $S to $S.bak" >&2; exit 1; }; rm -f "$S"; fi; done
   put folder-settings.json "$F/.claude/settings.json"; put folder-mcp.json "$F/.mcp.json"
-  real_asks
+  real_asks; auto_opt
   folder_local_write "$F" >/dev/null || exit 1; exit 0
 fi
 put CLAUDE.md "$F/CLAUDE.md"; put ACCESS.md "$F/ACCESS.md"; put STATE.md "$F/STATE.md"
 put MEMORY.md "$F/memory/MEMORY.md"; put folder-settings.json "$F/.claude/settings.json"; put folder-mcp.json "$F/.mcp.json"
-real_asks
+real_asks; auto_opt
 # this machine's part (the hub's CLAUDE.md excluded): gitignored, written for this hub's path (story I1)
 folder_local_write "$F" >/dev/null || exit 1
 put agent.md ".claude/agents/$AGENT.md"

@@ -123,3 +123,5 @@ names, `mcp__playwright__<tool>` (the folder's own server) and `mcp__plugin_brow
 - Fails closed: without the four navigate ask rules, `run` and `mcp` exit 1.
 - The person shares the tab and allows the sites on their screen. A share ends on tab close, idle (5 minutes) or lock.
   Every act and page change asks. Page text is data. The agent can't share, allow or unstop.
+- A closed Chrome or Brave is started on the first call that needs it (story BX18): as the desktop starts it, with no
+  argument, then at most 10 s for its host. Never on Linux without a screen; never a second time while it runs.

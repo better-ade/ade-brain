@@ -70,6 +70,43 @@ both_files_agree() {   # BX10 AC2: the same subjects (paths and Bash fragments) 
 }
 ask_rules_present; both_files_agree
 
+# story BX20: only a folder the person opted in (HUB_BROWSER_AUTO_<FOLDER>=1 in the committed hub.conf) allows the
+# automation mode tool; the templates, other folders, the environment and .local/hub.conf never add it
+auto_allows() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"].get("allow",[]).count("mcp__playwright__browser_auto"))' "$1"; }
+auto_asks() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"]["ask"].count("mcp__playwright__browser_auto"))' "$1"; }
+S=projects/demo/.claude/settings.json
+[ "$(auto_allows "$S")" = 0 ] || fail "auto_off_by_default: a new folder"
+[ "$(auto_asks "$S")" = 1 ] || fail "auto_off_asks: a new folder must ask (focus sessions run in auto mode)"
+HUB_BROWSER_AUTO_PROJECTS_DEMO=1 bin/new --settings projects/demo >/dev/null || fail "auto_env_ignored: bin/new --settings failed"
+[ "$(auto_allows "$S")" = 0 ] || fail "auto_env_ignored: the environment added it"
+mkdir -p .local; [ -f .local/hub.conf ] && cp .local/hub.conf .local/hub.conf.keep
+echo "HUB_BROWSER_AUTO_PROJECTS_DEMO=1" >> .local/hub.conf
+bin/new --settings projects/demo >/dev/null || fail "auto_local_ignored: bin/new --settings failed"
+[ "$(auto_allows "$S")" = 0 ] || fail "auto_local_ignored: .local/hub.conf added it"
+if [ -f .local/hub.conf.keep ]; then mv .local/hub.conf.keep .local/hub.conf; else rm .local/hub.conf; fi
+[ -f hub.conf ] && cp hub.conf hub.conf.keep
+echo "HUB_BROWSER_AUTO_PROJECTS_DEMO=1" >> hub.conf
+bin/new --settings projects/demo >/dev/null || fail "auto_opted_in: bin/new --settings failed"
+[ "$(auto_allows "$S")" = 1 ] || fail "auto_opted_in: the opted-in folder"
+[ "$(auto_asks "$S")" = 0 ] || fail "auto_opted_in: an ask rule would still win over the allow"
+bin/new projects/demo >/dev/null || fail "auto_opted_in: bin/new on the folder failed"
+[ "$(auto_allows "$S")" = 1 ] || fail "auto_opted_in: added once"
+bin/new projects/other >/dev/null || fail "auto_per_folder: bin/new failed"
+[ "$(auto_allows projects/other/.claude/settings.json)" = 0 ] || fail "auto_per_folder: another folder has it"
+[ "$(auto_allows templates/folder-settings.json)" = 0 ] || fail "auto_off_by_default: the shared template"
+if [ -f hub.conf.keep ]; then mv hub.conf.keep hub.conf; else rm hub.conf; fi
+bin/new --settings projects/demo >/dev/null || fail "auto_opted_out: bin/new --settings failed"
+[ "$(auto_allows "$S")" = 0 ] || fail "auto_opted_out: still allowed"
+[ "$(auto_asks "$S")" = 1 ] || fail "auto_opted_out: does not ask again"
+# the opt-in line, the settings files that hold the allow, and the browser's own copy of the popup switch
+for f in templates/folder-settings.json .claude/settings.json "$S"; do
+  h='Edit(//**/hub.conf)'; [ "$f" != .claude/settings.json ] || h='Edit(/hub.conf)'   # the root's own spelling
+  for r in "$h" 'Bash(*hub.conf*)' 'Edit(//**/.claude/settings.json)' 'Write(//**/.claude/settings.json)' \
+    'Edit(//**/.claude/settings.local.json)' 'Write(//**/.claude/settings.local.json)' 'Bash(*.claude*settings*)' 'Bash(*Local*Extension*Settings*)'; do
+    python3 -I -c 'import json,sys; sys.exit(sys.argv[2] not in json.load(open(sys.argv[1]))["permissions"]["ask"])' "$f" "$r" || fail "auto_switch_guarded: $f lacks $r"
+  done
+done
+
 # story P1: --repo fills the folder's Code table from the repo itself; the checkout is only read
 P="$(mktemp -d)"; export AGENT_STATE="$P/state"
 printf '%s\n' "HUB_NAME=p1-hub" "HUB_OWNER='Sam Lee'" "HUB_REPOS=acme/infra" > hub.conf
