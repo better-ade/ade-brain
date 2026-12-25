@@ -22,7 +22,7 @@ full_by_default() {
 }
 each_file_in_one_shard() {
   local n i
-  for n in 1 2 3 7; do
+  for n in 1 2 3 6; do
     : > "$F/ran"; i=1
     while [ "$i" -le "$n" ]; do TEST_SHARD=$i/$n bash "$F/run.sh" >/dev/null || fail "shard $i/$n failed"; i=$((i + 1)); done
     assert_eq "$(ran)" "$EVERY" "the $n shards run every file exactly once"
@@ -50,6 +50,23 @@ bad_shard_runs_nothing() {
     assert_eq "$rc" 2 "TEST_SHARD=[$s] is refused: $out"
     [ -s "$F/ran" ] && fail "TEST_SHARD=[$s] ran tests"
   done
+}
+# a selector that picks nothing must not pass: CI would be green with no test run
+empty_shard_fails() {
+  local out rc
+  : > "$F/ran"; out=$(TEST_SHARD=7/7 bash "$F/run.sh" 2>&1); rc=$?
+  assert_eq "$rc" 1 "a shard with no file fails: $out"
+  case "$out" in *"FAIL  shard 7/7 selected no test file"*) ;; *) fail "no reason given: $out" ;; esac
+  TEST_SHARD=7/7 bash "$F/run.sh" --list >/dev/null 2>&1 && fail "--list of an empty shard passed"
+  [ -s "$F/ran" ] && fail "an empty shard ran tests"
+}
+# a run of part of the suite says so, and bin/update's gate never takes a shard from the caller
+shard_is_announced() {
+  local out
+  out=$(TEST_SHARD=1/2 bash "$F/run.sh" 2>&1) || fail "shard 1/2 failed"
+  case "$out" in *"shard 1/2: 3 of 6 files"*) ;; *) fail "shard run not announced: $out" ;; esac
+  out=$(bash "$F/run.sh" 2>&1); case "$out" in *"shard "*) fail "full run announced a shard: $out" ;; esac
+  grep -q '^CLEAN=(.*-u TEST_SHARD' "$REPO/bin/update" || fail "bin/update's gate keeps TEST_SHARD"
 }
 # a test file that runs its own copy of run.sh (test_update, test_run_timeout) must get the full run there
 shard_not_inherited() {
@@ -81,6 +98,7 @@ for shard_job, check in (("ci", "ci / verify"), ("ci-linux", "ci-linux / verify"
     assert re.search(r"^    needs: %s$" % shard_job, g, re.M), (check, "needs")
     assert re.search(r"^    if: always\(\)$", g, re.M), (check, "must run whatever the shards did")
     assert "continue-on-error" not in g + s, check
+    assert len(re.findall(r"\bif:", g)) == 1, (check, "only the job's if: always(); a step condition could skip the check")
     assert 'RESULT: "${{ needs.%s.result }}"' % shard_job in g, (check, "result")
     run = re.search(r"run: '([^']*)'", g).group(1)
     for result, ok in (("success", True), ("failure", False), ("skipped", False), ("cancelled", False), ("", False)):
@@ -90,7 +108,7 @@ assert 'command: "bash tests/run.sh"' in release and "TEST_SHARD" not in release
 PY
 }
 
-ALL="full_by_default each_file_in_one_shard real_suite_split balanced_by_time bad_shard_runs_nothing shard_not_inherited shard_fails_on_a_red_file ci_workflow"
+ALL="full_by_default each_file_in_one_shard real_suite_split balanced_by_time bad_shard_runs_nothing shard_not_inherited shard_fails_on_a_red_file empty_shard_fails shard_is_announced ci_workflow"
 for t in ${@:-$ALL}; do "$t"; done
 rm -rf "$F"
 echo ok

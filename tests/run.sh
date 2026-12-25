@@ -16,6 +16,7 @@ if [ -n "$shard" ]; then
     awk -v i="$i" -v n="$n" '{ m = 1; for (j = 2; j <= n; j++) if (load[j] + 0 < load[m] + 0) m = j; load[m] += $1; if (m == i) print $2 }' | tr '\n' ' ')"
   all=("${files[@]}"); files=()
   for t in "${all[@]}"; do case "$pick" in *" $t "*) files+=("$t") ;; esac; done
+  [ "${#files[@]}" -gt 0 ] || { echo "FAIL  shard $shard selected no test file" >&2; exit 1; }
 fi
 [ "${1:-}" = --list ] && { for t in ${files[@]+"${files[@]}"}; do echo "$t"; done; exit 0; }
 # $1 and every process under it, from one ps snapshot (children, theirs, ...)
@@ -23,6 +24,7 @@ tree() { ps -A -o pid= -o ppid= | awk -v root="$1" '{ kids[$2] = kids[$2] " " $1
   END { n = 1; q[1] = root; for (i = 1; i <= n; i++) { print q[i]; m = split(kids[q[i]], k, " "); for (j = 1; j <= m; j++) q[++n] = k[j] } }'; }
 # stop the whole tree first (so nothing forks while it is collected), then kill it
 kill_tree() { local all="" p r; for r in 1 2 3; do p=$(tree "$1"); all="$all $p"; kill -STOP $p 2>/dev/null; done; kill -KILL $all 2>/dev/null; }
+[ -n "$shard" ] && echo "shard $shard: ${#files[@]} of ${#all[@]} files"
 for t in ${files[@]+"${files[@]}"}; do
   T=$(mktemp -d "${TMPDIR:-/tmp}/ade-test.XXXXXX"); O=$(mktemp "${TMPDIR:-/tmp}/ade-test-out.XXXXXX")
   ADE_TEST_TMP_OWNED=1 TMPDIR="$T" bash "$t" < /dev/null > "$O" 2>&1 & pid=$!
