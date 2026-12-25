@@ -254,7 +254,7 @@ if [ -n "${LOCK:-}" ] && [ "$MODE" != ask ]; then sync_lock_release "$LOCK"; LOC
 GATE=(); FAILED=""
 # the tests get none of the owner's environment but HOME: no HUB, AGENT_* (the state dir, the overrides) or Claude's
 # config dir, so a test never writes into this hub's state
-CLEAN=(-u HUB -u CLAUDE_CONFIG_DIR -u CLAUDE_HOME); for v in $(compgen -e); do case "$v" in AGENT_*) CLEAN+=(-u "$v") ;; esac; done
+CLEAN=(-u HUB -u CLAUDE_CONFIG_DIR -u CLAUDE_HOME -u TEST_SHARD); for v in $(compgen -e); do case "$v" in AGENT_*) CLEAN+=(-u "$v") ;; esac; done
 gate_test() { local t="$1" o="$TMP/out.$RANDOM" d; GATE+=("$t")
   d="$(mktemp -d "$TMP/tmp.XXXXXX")" && [ -d "$d" ] || { echo "update: no temporary folder for the checks (nothing changed)" >&2; exit 1; }
   (cd "$REL/tests" && env "${CLEAN[@]}" TMPDIR="$d" bash "$t" </dev/null >"$o" 2>&1) && [ "$(tail -n 1 "$o")" = ok ] && return 0
