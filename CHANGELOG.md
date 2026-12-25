@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0
+
+ADE Browser for focus agents.
+
+- **The extension in a folder (BX7):** a folder that opts in uses your own browser through the ADE Browser extension.
+- **Browser opened when closed (BX18):** the hub starts Chrome or Brave when it is not running, never headless.
+- **Automation mode (BX19, BX20):** off by default. A folder needs `HUB_BROWSER_AUTO_<FOLDER>=1` in `hub.conf` and the
+  switch on in the extension's popup; other folders are asked for every act. Existing folders get a doctor warning until
+  `bin/new --settings <folder>`. Not yet tried in a real browser.
+- **Ask rules (BX10):** bot, browser and computer tools stay ask-first in auto mode.
+
 ## 1.5.0
 
 The first parts of ADE Browser, more model providers, and a proactive scan.
