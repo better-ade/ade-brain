@@ -170,7 +170,7 @@ ci_has_linux_job() {   # AC7
   python3 - "$REPO/.github/workflows/ci.yml" <<'PY' || fail "ci.yml runs the suite on ubuntu-latest: $(cat "$REPO/.github/workflows/ci.yml")"
 import re, sys
 t = open(sys.argv[1]).read()
-jobs = re.findall(r"uses: better-ade/\.github/\.github/workflows/verify\.yml@\S+\s*\n\s*with: \{([^}]*)\}", t)
+jobs = re.findall(r"uses: better-ade/\.github/\.github/workflows/verify\.yml@\S+\s*\n\s*with: \{(.*)\}$", t, re.M)   # a command may hold ${{ }}
 assert any("ubuntu-latest" in j and "bash tests/run.sh" in j for j in jobs), jobs
 assert any("macos-latest" in j and "bash tests/run.sh" in j for j in jobs), jobs
 PY

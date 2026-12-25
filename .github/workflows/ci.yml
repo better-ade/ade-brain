@@ -7,12 +7,36 @@ concurrency:
   cancel-in-progress: true
 # Both setups install gitleaks, so the tests that use it run (the shared workflow deletes its own copy first). Ubuntu
 # 24.04 packages gitleaks 8.16, older than the `gitleaks stdin` bin/learn runs: the pinned release, as bin/server pins it.
-# The suite takes about 60 minutes on GitHub's macOS runner and 36 on Linux (December 2026); the shared workflow's
-# default limit is 45 minutes.
+# The suite takes about 60 minutes on GitHub's macOS runner and 40 on Linux in one job (December 2026), so each OS runs it
+# as 4 shards (TEST_SHARD, tests/run.sh). The ruleset requires "ci / verify" and "ci-linux / verify": those are the gate
+# jobs below, green only when every shard of that OS succeeded (failed, skipped or cancelled is red). release.yml runs
+# the whole suite in one job.
 jobs:
   ci:
+    name: macos ${{ matrix.shard }}
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4] } }
     uses: better-ade/.github/.github/workflows/verify.yml@v1
-    with: { command: "bash tests/run.sh", runs-on: macos-latest, timeout-minutes: 90, setup: "brew install age gitleaks" }
+    with: { command: "TEST_SHARD=${{ matrix.shard }}/4 bash tests/run.sh", runs-on: macos-latest, timeout-minutes: 45, setup: "brew install age gitleaks" }
   ci-linux:
+    name: linux ${{ matrix.shard }}
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4] } }
     uses: better-ade/.github/.github/workflows/verify.yml@v1
-    with: { command: "bash tests/run.sh", runs-on: ubuntu-latest, timeout-minutes: 60, setup: "sudo apt-get update -q && sudo apt-get install -y -q age && curl -sSLo /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz && echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz' | sha256sum -c - && sudo tar xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks" }
+    with: { command: "TEST_SHARD=${{ matrix.shard }}/4 bash tests/run.sh", runs-on: ubuntu-latest, timeout-minutes: 45, setup: "sudo apt-get update -q && sudo apt-get install -y -q age && curl -sSLo /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz && echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz' | sha256sum -c - && sudo tar xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks" }
+  ci-required:
+    name: ci / verify
+    needs: ci
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env: { RESULT: "${{ needs.ci.result }}" }
+        run: 'echo "shards: $RESULT"; [ "$RESULT" = success ]'
+  ci-linux-required:
+    name: ci-linux / verify
+    needs: ci-linux
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env: { RESULT: "${{ needs.ci-linux.result }}" }
+        run: 'echo "shards: $RESULT"; [ "$RESULT" = success ]'
