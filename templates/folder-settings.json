@@ -1,7 +1,6 @@
 {
   "attribution": { "commit": "", "pr": "" },
   "permissions": {
-    "allow": ["mcp__playwright__browser_auto"],
     "ask": [
       "Bash(*bin/dispatch --approve*)",
       "Bash(*ade dispatch --approve*)",

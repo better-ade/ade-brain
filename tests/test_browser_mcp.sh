@@ -317,10 +317,10 @@ for f in sys.argv[1:]:
                 assert "mcp__%s__%s" % (srv, name) in ask, "%s: %s does not ask first for %s" % (f, name, srv)
         for name in reads:
             assert "mcp__%s__%s" % (srv, name) not in ask, "%s: the read %s asks for %s" % (f, name, srv)
-# story BX20: the folder template allows browser_auto (the extension refuses it unless the person switched it on); no
+# story BX20: no shared settings file allows browser_auto; bin/new adds it only for a folder the person opted in, no
 # other act is allowed, and the hub root's file does not allow it
 folder, root = (json.load(open(f))["permissions"] for f in sys.argv[1:])
-assert folder.get("allow") == ["mcp__playwright__browser_auto"], folder.get("allow")
+assert not any("browser_auto" in r for r in folder.get("allow", [])), folder.get("allow")
 assert not any("browser_auto" in r for r in root.get("allow", [])), root.get("allow")
 PY
 }

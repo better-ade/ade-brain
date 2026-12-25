@@ -405,10 +405,11 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   or https page", "the tab could not be attached". A tab a page opens is still closed (BX12).
 - `auto_press_key` of a printable key or Space checks the focus first, as `type` does: never into a password or secret
   field.
-- Hub: one tool, `browser_auto` `{action, ...}`, sends only `auto_` commands. `templates/folder-settings.json` allows
-  `mcp__playwright__browser_auto`, so no prompt per act while the switch is on; every ask rule for the other tools stays.
-  The hub root's `.claude/settings.json` does not allow it. An existing folder gets the rule when the person runs
-  `bin/new --settings <folder>`.
+- Hub: one tool, `browser_auto` `{action, ...}`, sends only `auto_` commands. No shared template allows it. A folder
+  with `HUB_BROWSER_AUTO_<FOLDER>=1` in the committed `hub.conf` (the person's line; edits there ask) gets
+  `mcp__playwright__browser_auto` in its own `permissions.allow` from `bin/new` or `bin/new --settings <folder>`, so
+  no prompt per act while the switch is on; the environment and `.local/hub.conf` do not count. Other folders ask per
+  call. Removing the line and re-running `--settings` takes the rule out. Every ask rule for the other tools stays.
 - Known limits: the switch is the only gate while on, so text on a page can lead the agent to act on the person's
   signed-in sites with nobody asked; a tool that drives the person's screen could press the popup's switch; Enter can
   submit a login form the browser autofilled. The extension must connect at browser start (`runtime.onStartup`) for BX18.
