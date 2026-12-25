@@ -35,10 +35,8 @@ only, not the agent session's (no keys, no `CHROME_*` that could pick another pr
    started (`launch_commands`).
 
 ## Limits
-- The extension must connect when the browser starts. Its code (ade-browser-extension `b7af55f`,
-  `extension/background.js`) calls `connectNative` when the service worker starts but has no
-  `chrome.runtime.onStartup` listener, so Chrome is not told to start the worker at launch. It needs one (extension
-  repo, not this story). Until checked live, a first call may answer the share line; opening the extension's button
+- The extension must connect when the browser starts. BX19 adds the `chrome.runtime.onStartup` listener for this
+  (ade-browser-extension, branch `bx19-automation-mode`); it is not checked live. Until then, a first call may answer the share line; opening the extension's button
   connects it.
 - A browser that shows its profile picker loads no extension until a profile is picked.
 - Flatpak and Snap browsers are not served (BX4).

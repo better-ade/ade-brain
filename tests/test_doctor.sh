@@ -133,4 +133,27 @@ doctor_names_real_browser() {
 }
 doctor_names_real_browser
 
+# story BX20: settings that allow browser_auto without the person's hub.conf line are reported, and so is a folder
+# from before the ask rule
+doctor_names_automation_allow() {
+  local S=projects/auto/.claude/settings.json L=projects/auto/.claude/settings.local.json
+  row() { DOCTOR_OFFLINE=1 bin/doctor | grep -E "projects/auto" | grep -E "browser_auto"; }
+  bin/new projects/auto >/dev/null 2>&1; bin/setup >/dev/null 2>&1
+  row && fail "a new folder warned"
+  cp hub.conf hub.conf.keep 2>/dev/null; echo 'HUB_BROWSER_AUTO_PROJECTS_AUTO=1' >> hub.conf
+  bin/new --settings projects/auto >/dev/null || fail "opt in failed"
+  row && fail "an opted-in folder warned"
+  if [ -f hub.conf.keep ]; then mv hub.conf.keep hub.conf; else rm hub.conf; fi
+  row | grep -q '^WARN.*still allow.*bin/new --settings projects/auto' || fail "opted out, still allowed: [$(row)]"
+  bin/new --settings projects/auto >/dev/null || fail "opt out failed"
+  row && fail "still warned after --settings"
+  printf '%s\n' '{"permissions":{"allow":["mcp__playwright__browser_auto"]}}' > "$L.tmp"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.update(json.load(open(sys.argv[2]))); json.dump(d, open(sys.argv[1],"w"))' "$L" "$L.tmp"; rm "$L.tmp"
+  row | grep -q '^WARN.*settings.local.json still allows' || fail "allowed in settings.local.json: [$(row)]"
+  bin/setup >/dev/null 2>&1
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["permissions"]["ask"].remove("mcp__playwright__browser_auto"); json.dump(d, open(sys.argv[1],"w"))' "$S"
+  DOCTOR_OFFLINE=1 bin/doctor | grep -qE "^WARN +settings projects/auto +.*mcp__playwright__browser_auto.*bin/new --settings" || fail "no warning for a missing ask"
+}
+doctor_names_automation_allow
+
 echo ok

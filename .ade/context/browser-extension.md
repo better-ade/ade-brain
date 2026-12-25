@@ -397,7 +397,9 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
   no host message, command or hub file turns it on.
 - While on: any http or https site is allowed and the gate writes no rules; idle and screen lock do not end the share.
   The person's Stop, the debugging bar's Cancel and switching it off end the share and switch it off. The agent's session
-  ending or closing the current tab ends the share and keeps the switch.
+  ending or closing the current tab ends the share and keeps the switch. Stop switches it off also while the share is
+  still starting or when storage won't remove the key; with no session waiting, the popup lists each folder that is on
+  and switches it off.
 - Commands: `auto_<command>` for every read and act, and `auto_tabs` `{action: list|open|switch|close, url, tab}`. Off,
   each is refused: "automation mode is off for this folder; the person switches it on in the ADE Browser popup". Only the
   shared tab and tabs the agent opened are ever attached, listed or closed; one is attached at a time. Tab refusals: "no
@@ -408,11 +410,16 @@ In the hub. `bin/browser-host` (sh) runs `python3 -I bin/browser_host.py <origin
 - Hub: one tool, `browser_auto` `{action, ...}`, sends only `auto_` commands. No shared template allows it. A folder
   with `HUB_BROWSER_AUTO_<FOLDER>=1` in the committed `hub.conf` (the person's line; edits there ask) gets
   `mcp__playwright__browser_auto` in its own `permissions.allow` from `bin/new` or `bin/new --settings <folder>`, so
-  no prompt per act while the switch is on; the environment and `.local/hub.conf` do not count. Other folders ask per
-  call. Removing the line and re-running `--settings` takes the rule out. Every ask rule for the other tools stays.
+  no prompt per act while the switch is on; the environment and `.local/hub.conf` do not count. Other folders have it in
+  `permissions.ask` (focus sessions run in auto mode, so no rule would mean no prompt). Removing the line and re-running
+  `--settings` swaps the allow back for the ask; until then `bin/doctor` reports the allow. Edits and shell writes to a
+  folder's `.claude/settings*.json`, and shell commands naming the browser's `Local Extension Settings`, ask. Every ask
+  rule for the other tools stays.
 - Known limits: the switch is the only gate while on, so text on a page can lead the agent to act on the person's
   signed-in sites with nobody asked; a tool that drives the person's screen could press the popup's switch; Enter can
-  submit a login form the browser autofilled. The extension must connect at browser start (`runtime.onStartup`) for BX18.
+  submit a login form the browser autofilled; outside automation mode `press_key` has no focus check, so it can put a
+  key into a password field after its own ask (the BX9 limit); the shell ask rules match command text, so a command that
+  does not name the path is not caught.
 
 ## Tests
 The extension repo's `tests/run.sh` runs `node --test extension/test/*.test.mjs` (node 20 or newer; a missing node

@@ -1155,7 +1155,8 @@ PY
 }
 # automation mode (story BX20): HUB_BROWSER_AUTO_<KEY>=1 in the committed hub.conf, the person's own line
 browser_auto_var() { printf 'HUB_BROWSER_AUTO_%s' "$(browser_profile_key "$1" | tr 'a-z-' 'A-Z_')"; }
-# browser_auto_allow <settings.json>: that folder's own settings allow the browser_auto tool; no template does
+# browser_auto_allow <settings.json>: that folder's own settings allow the browser_auto tool, and stop asking for it
+# (an ask rule wins over an allow); no template allows it
 browser_auto_allow() { python3 -I - "$1" <<'PY'
 import json, sys
 path, rule = sys.argv[1], "mcp__playwright__browser_auto"
@@ -1164,8 +1165,12 @@ try:
     assert isinstance(allow, list)
 except Exception:
     sys.exit(1)
-if rule not in allow:
-    allow.append(rule); json.dump(d, open(path, "w"), indent=2); open(path, "a").write("\n")
+ask = d["permissions"].get("ask", [])
+if rule not in allow or rule in ask:
+    if rule not in allow:
+        allow.append(rule)
+    d["permissions"]["ask"] = [r for r in ask if r != rule]
+    json.dump(d, open(path, "w"), indent=2); open(path, "a").write("\n")
 PY
 }
 browser_profile_path() { echo "$(browser_root)/$(browser_profile_key "$1")"; }

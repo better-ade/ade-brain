@@ -27,8 +27,12 @@ Replaces: BX14's tab listing and naming (draft PR ade-brain#185), for folders in
    (`tests/test_new.sh`, `tests/test_browser_mcp.sh`).
 5. **auto_opted_in / auto_per_folder / auto_opted_out**: the line adds the rule once, to that folder only; removing it
    and re-running `--settings` takes it out (`tests/test_new.sh`).
-6. **auto_env_ignored / auto_local_ignored / auto_switch_guarded**: the environment and `.local/hub.conf` never add it,
-   and edits to `hub.conf` ask (`tests/test_new.sh`).
+6. **auto_env_ignored / auto_local_ignored / auto_switch_guarded**: the environment and `.local/hub.conf` never add it;
+   edits to `hub.conf`, to a folder's `.claude/settings*.json` and shell commands naming the extension's storage ask
+   (`tests/test_new.sh`).
+7. **auto_off_asks**: a folder that is not opted in asks before every `browser_auto` call, also after opting out
+   (`tests/test_new.sh`, `tests/test_browser_mcp.sh`); `bin/doctor` reports an allow left without the line, and a folder
+   without the ask (`tests/test_doctor.sh`).
 
 ## Limits
 - Policy, not a boundary: a process of this user that can drive the screen can press the popup's switch.

@@ -313,7 +313,7 @@ for f in sys.argv[1:]:
     ask = json.load(open(f))["permissions"]["ask"]
     for srv in ("playwright", "plugin_browser_playwright"):
         for name in acts:
-            if name not in ("browser_navigate", "browser_navigate_back", "browser_auto"):
+            if name not in ("browser_navigate", "browser_navigate_back"):
                 assert "mcp__%s__%s" % (srv, name) in ask, "%s: %s does not ask first for %s" % (f, name, srv)
         for name in reads:
             assert "mcp__%s__%s" % (srv, name) not in ask, "%s: the read %s asks for %s" % (f, name, srv)
