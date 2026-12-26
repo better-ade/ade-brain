@@ -16,8 +16,8 @@ BOTTOM = "End of the text from someone else."
 # its own line: an unfinished one loses only its control characters, so it never swallows the text after it.
 ESCAPES = re.compile(
     r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
-    r"|(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n]*(?:\x07|\x9c|\x1b\\)"
-    r"|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x9c\n]*(?:\x9c|\x1b\\)"
+    r"|(?:\x1b\]|\x9d)[^\x07\x1b\x80-\x9f\n]*(?:\x07|\x9c|\x1b\\)"   # no opener in a body: linear on a flood
+    r"|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x80-\x9f\n]*(?:\x9c|\x1b\\)"
     r"|\x1b[ -/]*[0-~]")
 # characters that show nothing but are not in the Cf category (Unicode's default-ignorable ones): variation selectors
 # and the like can carry hidden text
@@ -47,19 +47,20 @@ def read(path):
 
 
 def clean(text):
-    text = text.replace("\u2028", "\n").replace("\u2029", "\n")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
     text = HIDDEN.sub("", ESCAPES.sub("", text))
     return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf"))
 
 
-def plain(line):
-    return " ".join(unicodedata.normalize("NFKC", line).split()).casefold()
+def words(line):
+    """The line's words alone, spaced and lower-cased: punctuation, spacing and width forms do not tell two apart."""
+    return " %s " % " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", line).casefold()))
 
 
 def spoofed(lines):
-    """A line that holds a marker or one of load's banner lines, however it is spaced, cased or width-formed."""
-    marks = [plain(m) for m in (BEGIN, END, TOP, BOTTOM)]
-    return any(m in plain(line) for line in lines for m in marks)
+    """A line that holds the words of a marker or of one of load's banner lines."""
+    marks = [words(m) for m in (BEGIN, END, TOP, BOTTOM)]
+    return any(m in words(line) for line in lines for m in marks)
 
 
 def scan(guard, text):
@@ -97,6 +98,7 @@ def share(raw, guard):
     out = block(lines)
     scan(guard, raw)   # as given and as printed: stripping characters can join the two halves of a key
     scan(guard, out)
+    scan(guard, re.sub(r"(?m)^[ \t]*(?:>[ \t]*)+", "", out))   # a key wrapped inside a quoted mail
     return out
 
 
@@ -123,7 +125,8 @@ def save(hub, name, text):
         raise Refused(".local, .local/prompts or the file is a symlink")
     if os.path.lexists(target):
         raise Refused("a prompt is already saved under that name")
-    ignored = subprocess.run(["git", "-C", hub, "check-ignore", "-q", ".local/prompts/%s.prompt" % name],
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}   # GIT_DIR would answer for another repo
+    ignored = subprocess.run(["git", "-C", hub, "check-ignore", "-q", ".local/prompts/%s.prompt" % name], env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     if ignored != 0:
         raise Refused("git does not ignore .local/ in this hub, so a saved prompt would be synced")
@@ -165,8 +168,16 @@ def main(argv):
             scan(guard, kept)
             save(hub, name, kept)
         out = "".join(x + "\n" for x in [TOP] + body + [BOTTOM])
-    sys.stdout.buffer.write(out.encode("utf-8"))
-    sys.stdout.buffer.flush()
+    try:
+        sys.stdout.buffer.write(out.encode("utf-8"))
+        sys.stdout.buffer.flush()
+    except OSError:
+        if saving != "1":
+            raise
+        # the file is written: say so, never "refused" (a retry would find the name taken)
+        print("prompt: saved to .local/prompts/%s.prompt, but the text could not be printed" % name, file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(1)
     if mode == "share":
         print("prompt: Read it before you send it: the check finds key shapes only, not passwords, names or "
               "client data.", file=sys.stderr)
