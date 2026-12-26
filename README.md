@@ -328,6 +328,8 @@ hosts ask first. Details: `.ade/context/access.md`.
 - **It lives in a real secret store.** The macOS Keychain by default; on Linux a file store only you can read
   (folders `0700`, files `0600`; `bin/doctor` calls it the weaker store). Choose `pass` with `HUB_SECRET_STORE` in
   `hub.conf`, the only place that can set it (pass commits the encrypted entry to its own git repo, if you keep one).
+  `HUB_SECRET_STORE=1password` with `HUB_OP_VAULT` reads keys from that 1Password vault through `op` and keeps no copy;
+  you add and delete items in 1Password.
 - **`bin/keys` never prints it.** A value moves only on stdin or in the script's own variables: never the environment,
   a log, git, or a file outside the store. `bin/keys` shows only stored or missing; `bin/keys forget <tool>` removes
   one.
@@ -516,6 +518,15 @@ Model Studio), GLM (Z.ai), MiniMax, OpenRouter and Ollama (a model on this machi
   model (default Opus 5.5); review scales with risk (low none, medium the quick review, high the thorough review on the
   builder's model); quick-review lenses pass no model, so they run on the subagent default (ADE's, else
   `HUB_SUBAGENT_MODEL`), and `bmad-code-review` is quick unless you ask for a thorough review.
+- **ADE Browser**: a folder can use your own Chrome or Brave instead of the hub's own browser
+  (`HUB_BROWSER_REAL_<FOLDER>=chrome|brave` in `hub.conf`, with the
+  [ADE Browser extension](https://github.com/better-ade/ade-browser-extension); `bin/browser extension install` adds its
+  host). You share one tab from the extension and every act asks; automation mode, off by default
+  (`HUB_BROWSER_AUTO_<FOLDER>=1` plus the popup's switch), drops the ask per act (`.ade/context/browser-extension.md`).
+- **Linked hubs**: `bin/link <name> <git-url>` links another hub you can read, read-only; `bin/context hubs/<name>` is
+  how its text reaches an agent, and `bin/sync --auto` keeps it fresh (`.ade/context/linked-hubs.md`).
+- **Proactive scan**: `bin/proactive scan` reads the hub, its repos on GitHub and only the other tools you allowed
+  (`bin/proactive tools --allow`), and asks you about each task it finds; it starts no work (`.ade/context/proactive.md`).
 - **Access tools**: `bin/remote` (SSH to the box), `bin/secret` (macOS Keychain), `bin/doctor` (what this Mac can reach).
 
 Does a checkout know my work? Yes, as far as the hub's files go: STATE.md, memory, the journal and ACCESS.md are
