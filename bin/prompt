@@ -1,0 +1,34 @@
+#!/bin/bash
+# bin/prompt: hand a prompt to another person, or read one they sent you, by paste or file (story PS1; contract
+# .ade/context/prompt-share.md). Nothing is sent, started or run here. Exit 1: refused (one line). Exit 2: usage.
+. "$(dirname "$0")/lib.sh"; H="$(hub_root)"; D="$(dirname "$0")"
+usage() { cat <<'EOF'
+usage: bin/prompt share [file]
+       bin/prompt load [--save <name>] [file]
+Without a file, the text is read from stdin. A line typed or pasted straight into a terminal is cut off at about
+1000 characters (macOS): for a long one pipe it in (pbpaste | bin/prompt load) or give a file.
+share   prints the text as a block to copy and send. A text holding a key is refused. The check knows key shapes only,
+        not passwords, names or client data: read it before you send it.
+load    prints the text of a block someone sent you, under a warning; control and hidden characters are removed.
+        Refused inside an agent session. --save <name> also keeps it in .local/prompts/<name>.prompt (never synced).
+EOF
+}
+bad() { usage >&2; exit 2; }
+help() { usage; exit 0; }
+
+mode="${1:-}"
+case "$mode" in share|load) shift ;; -h|--help) [ $# -eq 1 ] && help; bad ;; *) bad ;; esac
+save=0; name=""
+case "${1:-}" in
+  -h|--help) [ $# -eq 1 ] && help; bad ;;
+  --save) [ "$mode" = load ] && [ $# -ge 2 ] || bad; save=1; name="$2"; shift 2 ;;
+esac
+[ $# -le 1 ] || bad
+if [ $# -eq 1 ]; then case "$1" in ""|-*) bad ;; esac; fi
+
+# a text from someone else is for a person to read: refused before any of it is read (story PS1, AC8)
+if [ "$mode" = load ] && in_agent_session; then
+  echo "prompt: refused: load does not run inside an agent session; run it in your own terminal" >&2; exit 1
+fi
+command -v python3 >/dev/null 2>&1 || { echo "prompt: refused: python3 not found" >&2; exit 1; }
+python3 -I "$D/prompt.py" "$mode" "$H" "$D/paste-guard" "$save" "$name" "$@"
