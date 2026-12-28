@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.0
+
+Share a prompt with someone, or load one they sent you.
+
+- **Share a prompt (PS1):** `bin/prompt share [file]` prints a text as one block to copy and send. It refuses a text
+  that holds a key.
+- **Load a prompt (PS1):** `bin/prompt load [--save <name>] [file]` prints a block you received under a warning, with
+  control and hidden characters removed.
+
 ## 1.6.0
 
 ADE Browser for focus agents.
