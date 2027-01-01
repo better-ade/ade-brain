@@ -1,7 +1,8 @@
 # BX13: the person shares several tabs, and every guard holds for each
 
-Status: **Draft** (2026-12-24, asked by the owner: "also ade-extension should support multiple tabs"). The design below
-needs the owner's yes before any build.
+Status: **Replaced, do not build** (2027-01-01). Automation mode took its place: BX19 (extension) and BX20 (hub). Kept
+as a record of the design. It was a draft of 2026-12-24, asked by the owner: "also ade-extension should support multiple
+tabs".
 
 Risk: **high**. More of the person's signed-in browser is reachable at once, and a guard written for one tab can leak
 between two.

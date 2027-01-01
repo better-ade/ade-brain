@@ -1,6 +1,7 @@
 # BX14: the agent lists and names the shared tabs, and the store text says several
 
-Status: **Draft** (2026-12-24). Goes with BX13, whose design needs the owner's yes first.
+Status: **Replaced, do not build** (2027-01-01). Goes with BX13; automation mode took the place of both: BX19 (extension)
+and BX20 (hub). Kept as a record of the design. It was a draft of 2026-12-24.
 
 Risk: **high**. It decides which signed-in tab an act goes to.
 
